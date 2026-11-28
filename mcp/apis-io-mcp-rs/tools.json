@@ -1,0 +1,597 @@
+[
+ {
+  "name": "apis_io_search",
+  "description": "START HERE. Federated search over the apis.io catalog (43,900+ providers, 213,000+ APIs): the top matching APIs, providers AND tags in one call, each with its total match count. Filter by tags, artifact types, industry, region, rating band. Use find_apis / find_providers / find_tags to page one kind; get_api / get_provider for one entity.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "q": {
+     "type": "string",
+     "description": "Free text over name + description, e.g. \"sms\"."
+    },
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Tag slugs, e.g. [\"payments\"]. On providers: what the company does."
+    },
+    "match": {
+     "type": "string",
+     "enum": [
+      "any",
+      "all"
+     ],
+     "description": "How `tags` combine. Default: any."
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Provider slugs to restrict to, e.g. [\"stripe\"]."
+    },
+    "artifact_types": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Artifact types required, e.g. [\"OpenAPI\"]."
+    },
+    "band": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Rating bands: exemplar | strong | developing | thin | minimal."
+    },
+    "min_score": {
+     "type": "number",
+     "description": "Minimum Kin Score composite (0-100), e.g. 60."
+    },
+    "industry": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Industry slugs."
+    },
+    "region": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Region slugs."
+    },
+    "area": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Area slugs."
+    },
+    "sort": {
+     "type": "string",
+     "description": "Sort order (API-specific; omit for the default ranking)."
+    },
+    "return": {
+     "type": "string",
+     "enum": [
+      "apis",
+      "providers",
+      "tags"
+     ],
+     "description": "Return only this kind of match. Default: every kind."
+    },
+    "page": {
+     "type": "integer",
+     "description": "Page number, 1-based."
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum items returned.",
+     "default": 5
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "find_providers",
+  "description": "List and filter API providers across the network (the companies publishing APIs), paginated.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "q": {
+     "type": "string",
+     "description": "Free text over name + description, e.g. \"sms\"."
+    },
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Tag slugs, e.g. [\"payments\"]. On providers: what the company does."
+    },
+    "match": {
+     "type": "string",
+     "enum": [
+      "any",
+      "all"
+     ],
+     "description": "How `tags` combine. Default: any."
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Provider slugs to restrict to, e.g. [\"stripe\"]."
+    },
+    "artifact_types": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Artifact types required, e.g. [\"OpenAPI\"]."
+    },
+    "band": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Rating bands: exemplar | strong | developing | thin | minimal."
+    },
+    "min_score": {
+     "type": "number",
+     "description": "Minimum Kin Score composite (0-100), e.g. 60."
+    },
+    "industry": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Industry slugs."
+    },
+    "region": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Region slugs."
+    },
+    "area": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Area slugs."
+    },
+    "sort": {
+     "type": "string",
+     "description": "Sort order (API-specific; omit for the default ranking)."
+    },
+    "api_tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Tags of the provider's APIs, as opposed to the provider's own tags."
+    },
+    "country": {
+     "type": "string",
+     "description": "Country code or slug."
+    },
+    "platform": {
+     "type": "string",
+     "description": "Platform vendors the provider runs on, comma-separated."
+    },
+    "page": {
+     "type": "integer",
+     "description": "Page number, 1-based."
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum items returned.",
+     "default": 25
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "get_provider",
+  "description": "Get one provider by slug: identity, links, tags, rating band and a summary of its APIs. Resolve a domain or company name to a slug with apis_io_search first.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "slug": {
+     "type": "string",
+     "description": "Provider slug, e.g. \"twilio\"."
+    },
+    "view": {
+     "type": "string",
+     "description": "Response view (e.g. full)."
+    },
+    "fields": {
+     "type": "string",
+     "description": "Comma-separated field groups to include."
+    }
+   },
+   "required": [
+    "slug"
+   ]
+  }
+ },
+ {
+  "name": "get_provider_artifacts",
+  "description": "Every artifact one provider publishes, grouped by type: OpenAPI, AsyncAPI, GraphQL, Postman, Arazzo, MCP, AgentSkill, Plans, Pricing, RateLimits, Rules, Security and more. Ask this rather than assuming what a provider ships.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "slug": {
+     "type": "string",
+     "description": "Provider slug."
+    },
+    "type": {
+     "type": "string",
+     "description": "Restrict to one artifact type, e.g. \"MCP\"."
+    }
+   },
+   "required": [
+    "slug"
+   ]
+  }
+ },
+ {
+  "name": "get_provider_operations",
+  "description": "Every operation across all of a provider's OpenAPIs in one call (method, path, operationId, summary, API, deprecation, agentic consequence). Replaces fetching and parsing dozens of specs. Filter by method, api, path, consequence or free text.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "slug": {
+     "type": "string",
+     "description": "Provider slug."
+    },
+    "method": {
+     "type": "string",
+     "description": "HTTP method, e.g. GET."
+    },
+    "api": {
+     "type": "string",
+     "description": "Restrict to one API, by aid or api slug."
+    },
+    "path": {
+     "type": "string",
+     "description": "Substring match on the operation path."
+    },
+    "consequence": {
+     "type": "string",
+     "description": "Agentic consequence, e.g. read (safe surface) or write."
+    },
+    "action_class": {
+     "type": "string",
+     "description": "Agentic action class."
+    },
+    "q": {
+     "type": "string",
+     "description": "Free text over summary/operationId."
+    },
+    "page": {
+     "type": "integer",
+     "description": "Page number, 1-based."
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum items returned.",
+     "default": 50
+    }
+   },
+   "required": [
+    "slug"
+   ]
+  }
+ },
+ {
+  "name": "find_apis",
+  "description": "List and filter individual APIs across the network (the core cross-provider discovery endpoint), paginated.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "q": {
+     "type": "string",
+     "description": "Free text over name + description, e.g. \"sms\"."
+    },
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Tag slugs, e.g. [\"payments\"]. On providers: what the company does."
+    },
+    "match": {
+     "type": "string",
+     "enum": [
+      "any",
+      "all"
+     ],
+     "description": "How `tags` combine. Default: any."
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Provider slugs to restrict to, e.g. [\"stripe\"]."
+    },
+    "artifact_types": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Artifact types required, e.g. [\"OpenAPI\"]."
+    },
+    "band": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Rating bands: exemplar | strong | developing | thin | minimal."
+    },
+    "min_score": {
+     "type": "number",
+     "description": "Minimum Kin Score composite (0-100), e.g. 60."
+    },
+    "industry": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Industry slugs."
+    },
+    "region": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Region slugs."
+    },
+    "area": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Area slugs."
+    },
+    "sort": {
+     "type": "string",
+     "description": "Sort order (API-specific; omit for the default ranking)."
+    },
+    "page": {
+     "type": "integer",
+     "description": "Page number, 1-based."
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum items returned.",
+     "default": 25
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "get_api",
+  "description": "Get one API by aid, shaped provider:api-slug (e.g. twilio:twilio-accounts-api). Pass include=content to inline artifact bodies, narrowed by artifact_types.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "aid": {
+     "type": "string",
+     "description": "API id, provider:api-slug."
+    },
+    "artifact_types": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Artifact types to inline, e.g. [\"OpenAPI\"]."
+    },
+    "include": {
+     "type": "string",
+     "description": "Use \"content\" to inline artifact bodies."
+    }
+   },
+   "required": [
+    "aid"
+   ]
+  }
+ },
+ {
+  "name": "get_openapi",
+  "description": "An API's primary OpenAPI: the reference (url) and, with include=content, the document body. Use it to inspect operations or generate code.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "aid": {
+     "type": "string",
+     "description": "API id, provider:api-slug."
+    },
+    "include": {
+     "type": "string",
+     "description": "Use \"content\" to inline the spec body."
+    }
+   },
+   "required": [
+    "aid"
+   ]
+  }
+ },
+ {
+  "name": "find_tags",
+  "description": "The tag taxonomy with network-wide ranking metadata (composite, frequency): what capabilities exist in the catalog and how big each is.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "q": {
+     "type": "string",
+     "description": "Free text over tag name."
+    },
+    "band": {
+     "type": "string",
+     "description": "Filter by quality band."
+    },
+    "min_api_count": {
+     "type": "integer",
+     "description": "Only tags applied to at least this many APIs."
+    },
+    "sort": {
+     "type": "string",
+     "description": "Sort order."
+    },
+    "page": {
+     "type": "integer",
+     "description": "Page number, 1-based."
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum items returned.",
+     "default": 50
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "find_cohorts",
+  "description": "Every scored cohort (population) in the catalog: tags, industries, regions, areas and VC portfolios as one browsable index. Use to size a market before exploring it.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "description": "Restrict to one roster source: tag | industry | region | area | vc."
+    },
+    "tier": {
+     "type": "string",
+     "description": "Promotion tier: report | brief | data."
+    },
+    "q": {
+     "type": "string",
+     "description": "Free text."
+    },
+    "min_providers": {
+     "type": "integer",
+     "description": "Only cohorts with at least this many providers."
+    },
+    "page": {
+     "type": "integer",
+     "description": "Page number, 1-based."
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum items returned.",
+     "default": 25
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "get_cohort",
+  "description": "One cohort: identity plus its full member roster, each member with its Kin Score and agent readiness. Free.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "description": "Cohort kind: tag | industry | region | area | vc."
+    },
+    "slug": {
+     "type": "string",
+     "description": "Cohort slug."
+    }
+   },
+   "required": [
+    "kind",
+    "slug"
+   ]
+  }
+ },
+ {
+  "name": "apis_request",
+  "description": "Raw read-only passthrough to the apis.io REST API v1 (path relative to /api/v1, e.g. /providers/twilio/rating or /ratings/rubric): full coverage for endpoints without a typed tool. GET is always allowed; POST/PUT/PATCH/DELETE write only to your own apis.io workspace, need an API key, APIS_IO_ALLOW_WRITES=1 and confirm=true, and otherwise return a dry-run preview.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "method": {
+     "type": "string",
+     "enum": [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE"
+     ],
+     "description": "HTTP method. Default: GET."
+    },
+    "path": {
+     "type": "string",
+     "description": "Path relative to /api/v1, e.g. /ratings/rubric."
+    },
+    "query": {
+     "type": "object",
+     "description": "Query parameters as a JSON object; array values repeat the parameter."
+    },
+    "body": {
+     "type": "object",
+     "description": "JSON body for mutating methods."
+    },
+    "confirm": {
+     "type": "boolean",
+     "description": "Required, with APIS_IO_ALLOW_WRITES=1, to actually send a mutating request."
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "apis_official_tools",
+  "description": "List the tools of the OFFICIAL apis.io MCP server (153 tools: ratings, cohorts, insights, VC portfolios, agent-readiness, saved searches, listing management) filtered by keyword. Use when the typed tools above are not enough, then call one with apis_official_call.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "description": "Keyword matched against tool names and descriptions, e.g. \"insights\" or \"rating\". Empty lists the first tools."
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum tools listed.",
+     "default": 20
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "apis_official_call",
+  "description": "Call any tool of the OFFICIAL apis.io MCP server by name with its arguments (get the name from apis_official_tools). Paid-tier tools answer upgrade_required instead of failing.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Official tool name, e.g. get_provider_rating."
+    },
+    "arguments": {
+     "type": "object",
+     "description": "Arguments object, as declared by the official tool's inputSchema."
+    }
+   },
+   "required": [
+    "name"
+   ]
+  }
+ }
+]

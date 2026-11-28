@@ -109,6 +109,15 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # DKIM signing key of the mail server (services/stalwart): the domain
+  # signature is declared on the VPS only, so the file is encrypted for
+  # anywhere alone. Dedicated file on purpose: anywhere.yml can only be
+  # edited on the VPS itself (the agent has no access to the age key), while
+  # a file whose rule lists a PUBLIC key can be written from anywhere.
+  - path_regex: secrets/stalwart-dkim\.yml$
+    key_groups:
+      - age:
+          - *anywhere
   - path_regex: secrets/hermes_api_server_env\.yml$
     key_groups:
       - age:

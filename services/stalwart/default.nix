@@ -46,6 +46,18 @@
       owner = "root";
       group = "root";
     };
+    # DKIM signing key of marcpartensky.com, in a DEDICATED file: the rule in
+    # .sops.yaml names only the anywhere PUBLIC key, so the agent can write the
+    # file from tower, whereas anywhere.yml (every other stalwart secret) can
+    # only be edited on the VPS itself. Flat name, so the file lands directly
+    # in /run/secrets/ instead of a subdirectory.
+    stalwart_dkim_private_key = {
+      key = "stalwart_dkim_private_key";
+      sopsFile = ../../secrets/stalwart-dkim.yml;
+      owner = "root";
+      group = "root";
+      mode = "0400";
+    };
   };
 
   # ---------------------------------------------------------------------------
@@ -76,6 +88,7 @@
       admin-pw = config.sops.secrets."stalwart/admin".path;
       bob-pw = config.sops.secrets."stalwart/bob".path;
       acme-secret = config.sops.secrets."stalwart/acme".path;
+      dkim-key = config.sops.secrets.stalwart_dkim_private_key.path;
     };
 
     settings = {
@@ -153,6 +166,62 @@
       session.auth = {
         mechanisms = "[plain]";
         directory = "'in-memory'";
+      };
+
+      # -------------------------------------------------------------------
+      # DKIM: outgoing mail from marcpartensky.com is signed.
+      #
+      # Without these two blocks NOTHING was signed, and since the domain
+      # publishes `p=reject; adkim=s; aspf=s`, every message whose SPF does
+      # not align was rejected by our own server: 172 records
+      # `reject/fail/fail` from 127.0.0.1 in the DMARC reports of 28/11/2026,
+      # all of them the uptime alerts Kuma injects locally on 127.0.0.1:25
+      # (SPF `v=spf1 mx -all` cannot designate a loopback). DKIM is the second
+      # mechanism DMARC accepts, and it is also what Google and Microsoft
+      # expect from a domain that rejects everything unsigned.
+      #
+      # `auth.dkim.sign` is the rule that decides WHICH messages get signed;
+      # without it the `signature` block below is inert. The condition is the
+      # one from the 0.15 documentation, so the signature applies to every
+      # message whose envelope sender is one of our local domains, whoever
+      # injected it.
+      auth.dkim.sign = [
+        {
+          "if" = "is_local_domain('', sender_domain)";
+          "then" = "['marcpartensky']";
+        }
+        # The list MUST end with an `else` entry. Without it Stalwart 0.15.5
+        # refuses the whole setting ("Failed to parse setting
+        # auth.dkim.sign: Missing 'else'"), and a refused rule signs NOTHING,
+        # silently: the server starts, mail flows, no signature is added.
+        { "else" = false; }
+      ];
+
+      # RSA 2048, selector `mail` -> TXT at mail._domainkey.marcpartensky.com.
+      # The key is a systemd credential (never in the store, never in git).
+      # `canonicalization` and the header list are the ones recommended by the
+      # 0.15 documentation. `set-body-length` is deliberately absent: the
+      # option does not exist in the 0.15.5 binary.
+      signature."marcpartensky" = {
+        private-key = "%{file:/run/credentials/stalwart.service/dkim-key}%";
+        domain = "marcpartensky.com";
+        selector = "mail";
+        headers = [
+          "From"
+          "To"
+          "Cc"
+          "Date"
+          "Subject"
+          "Message-ID"
+          "MIME-Version"
+          "Content-Type"
+          "In-Reply-To"
+          "References"
+          "List-Id"
+          "User-Agent"
+        ];
+        algorithm = "rsa-sha256";
+        canonicalization = "relaxed/relaxed";
       };
 
       storage.directory = "in-memory";

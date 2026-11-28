@@ -1,0 +1,17 @@
+[package]
+name = "apis-io-mcp-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Rust stdio MCP server for the apis.io API catalog"
+
+[dependencies]
+serde_json = "1"
+# HTTPS client: rustls (ring) + bundled webpki roots, plus gzip for the
+# large catalog responses. No tokio, no openssl.
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+
+[profile.release]
+strip = true
+lto = true
+panic = "abort"
+codegen-units = 1
