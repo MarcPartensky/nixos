@@ -394,7 +394,15 @@ in {
   # With a capped cache and zram, no point in pushing anonymous pages
   # out at 60%: we keep them in RAM.
   boot.kernel.sysctl."vm.swappiness" = 10;
-  systemd.settings.Manager.RuntimeWatchdogSec = "30s";
+
+  # Hardware watchdog. 30 s was short enough for a legitimate long stall (ZFS
+  # scrub, a big swap-in, a journal flush) to look like a hang and become a
+  # hard reset: 15 boots between 2026-11-10 and 2026-11-24, most of them
+  # unclean, each one cutting the newt tunnel and putting every domain in
+  # 502/503/504 for a few minutes, tower itself unreachable. 2 min keeps the
+  # safety net without the false positives. `panic=10` above stays: a real
+  # panic must not leave a headless host hung.
+  systemd.settings.Manager.RuntimeWatchdogSec = "2min";
   boot.kernelModules = ["vkms"];
   boot.initrd.secrets."/etc/secrets/zfs-root.key" = "/etc/secrets/zfs-root.key";
 
