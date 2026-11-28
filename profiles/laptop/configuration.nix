@@ -28,6 +28,10 @@
     # module for the override chain). The Immich server stays on tower and
     # comes to fetch the embeddings on 100.64.0.4:3003.
     ../../services/immich-ml
+
+    # Gaming and game streaming (Steam on the 3060, Sunshine -> Moonlight on
+    # the Mac over the tailnet, GPU game mode). See the module.
+    ../../hosts/laptop/gaming.nix
   ];
 
   # Voice MCP server: the engines live in the ~/tts-bench test bench
