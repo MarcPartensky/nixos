@@ -136,6 +136,15 @@ in
     options = [
       "bind"
       "ro"
+      # RequiresMountsFor alone is NOT enough here: /home/marc/media is a ZFS
+      # dataset, so its .mount unit comes from systemd-zfs-generator, and on
+      # 24/11/2026 at 17:38:03 the bind came up ONE SECOND before it. The bind
+      # then resolved to the empty shadow directory /home/marc/media/photos of
+      # the root dataset (device nixos/root instead of nixos/marc/media):
+      # Immich indexed an empty tree (external library assetCount = 0,
+      # /var/lib/immich = 8.5 KB after 14 days). The explicit unit dependency
+      # makes the race impossible.
+      "x-systemd.requires=home-marc-media.mount"
       "x-systemd.requires-mounts-for=${photosSource}"
     ];
   };
@@ -276,8 +285,11 @@ in
 
   # Forces the (re)start of the server at the next switch: without that, a unit
   # stopped by hand stays so, and this module would only set timers
-  # with no service to drive.
+  # with no service to drive. Second trigger (28/11/2026): the server must be
+  # restarted whenever the /srv/photos bind is repaired, because the bind is
+  # applied in the unit's own namespace at start (see the fileSystems block).
   systemd.services.immich-server.restartTriggers = [
     (pkgs.writeText "immich-job-schedule" "night-only-v4-4h")
+    (pkgs.writeText "immich-photos-bind" "srv-photos-explicit-requires-v1")
   ];
 }
