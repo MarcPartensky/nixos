@@ -100,8 +100,7 @@ let
     paneru.bind("alt - f", function() sh("open -a LibreWolf") end)          -- niri Mod+F (Cmd+F = find)
     paneru.bind("alt - l", function() sh("open -a Finder " .. HOME) end)     -- niri Alt+L nautilus
     paneru.bind("cmd + shift - s", function()                                -- niri Print
-      sh("mkdir -p " .. HOME .. "/media/screenshots && screencapture -i " ..
-         HOME .. "/media/screenshots/$(date +%Y-%m-%d_%H-%M-%S).png")
+      sh(HOME .. "/.local/bin/mac-screenshot")
     end)
     paneru.bind("cmd + shift - m", function() sh([[open -a "Mission Control"]]) end)
 
@@ -119,4 +118,13 @@ let
 in
 {
   xdg.configFile."paneru/init.lua".source = initLua;
+
+  # Cmd+Shift+S : ecrit le PNG dans ~/media/screenshots ET le copie dans le
+  # presse-papiers (voir le script : `screencapture -c` est exclusif d'un chemin
+  # de fichier, il faut deux etapes). Appele par chemin absolu : le PATH de
+  # paneru est celui de launchd, pas celui du shell de marc.
+  home.file.".local/bin/mac-screenshot" = {
+    source = ./mac-screenshot.sh;
+    executable = true;
+  };
 }
