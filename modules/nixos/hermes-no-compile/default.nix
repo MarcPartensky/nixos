@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 # Compilation ban for the hermes user, on tower only.
@@ -70,7 +71,9 @@ lib.mkIf (config.networking.hostName == "tower") {
     # (markers) then append the current version. An extended tool list
     # therefore propagates on the next switch, without manual editing of .bashrc.
     if grep -qF '>>> hermes-no-compile >>>' "$f"; then
-      sed -i '/^# >>> hermes-no-compile >>>$/,/^# <<< hermes-no-compile <<<$/d' "$f"
+      # Absolute path: the activation PATH has coreutils but NOT gnused, so a
+      # bare `sed` aborted the whole activation with 127 (seen 27/11/2026).
+      ${pkgs.gnused}/bin/sed -i '/^# >>> hermes-no-compile >>>$/,/^# <<< hermes-no-compile <<<$/d' "$f"
     fi
     cat ${./no-compile.sh} >> "$f"
     chown hermes:hermes "$f"
