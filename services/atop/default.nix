@@ -36,11 +36,19 @@ in
   # The nixpkgs unit runs `atop -w .../atop_$(date +%Y%m%d) $LOGINTERVAL` with
   # LOGINTERVAL=600 by default. A NixOS drop-in overrides these variables
   # (last assignment wins in systemd).
+  #
+  # LOGOPTS stays EMPTY on purpose: `-a` ("show all processes and cgroups,
+  # i.s.o. active only") is a DISPLAY flag. In write mode with no TTY, atop
+  # then dumps its whole process table to stdout at EVERY sample: 54 000
+  # journal lines per 20 minutes, 134 MB of journal every 20 min against the
+  # 1 GB cap, so 13 h of history instead of a week, plus the write churn.
+  # The raw file does not change: 11 608 PRC records with `-a` versus 11 607
+  # without, over the same two samples (measured 2026-11-28).
   systemd.services.atop = {
     environment = {
       LOGINTERVAL = toString logInterval;
       LOGGENERATIONS = toString generations;
-      LOGOPTS = "-a"; # CPU + memory + disk + network per process
+      LOGOPTS = "";
     };
     # Background telemetry: yields to interactive work under contention.
     serviceConfig = {
