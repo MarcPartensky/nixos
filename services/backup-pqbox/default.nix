@@ -37,7 +37,9 @@ let
 
   mkService = name: extra: {
     description = "Encrypted pqbox backup (${name}) to marc's public key";
-    # pq_dump/pg_dump, zstd and coreutils: the rest (tar, sha256) is in Python
+    # pg_dump, zstd and coreutils: the rest (tar, sha256) is in Python.
+    # No openssh here on purpose: the remote dumps (REMOTE_DBS) go through
+    # paramiko, so the unit does not depend on an `ssh` binary in its PATH.
     path = with pkgs; [ coreutils zstd postgresql ];
     environment = {
       PUB = "${./backup.pub}";

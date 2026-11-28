@@ -163,7 +163,9 @@
 </table>
 <p>Retention is enforced on every destination after each successful copy, so disk usage is bounded by policy rather than by luck.</p>
 
-<h2><span class="num">6</span>Transport</h2>
+<h2><span class="num">6</span>Transport, and who does the work</h2>
+<p>The producer is the <strong>laptop</strong>, not the server. It pulls the dumps from the host over SSH as a stream, compresses and encrypts them with its own idle CPU, and pushes the result to the VPS. The database host runs a second job at 05:00 that <strong>does nothing if an archive younger than four hours already exists</strong>, so it is a safety net for the nights the laptop is asleep, not a second copy of the same work. Nothing expensive runs on the machine someone is using.</p>
+<p>Two consequences worth stating. The database host never exposes PostgreSQL on the network: its authentication file refuses anything outside loopback, so the dumps travel inside the SSH stream. And the vault database no longer lives on that host at all, it lives on the VPS, so the tool pulls that one from where it actually is and ignores the stale local copy on purpose. A backup of the wrong copy is worse than no backup, because it looks like one.</p>
 <p>Early versions shelled out to <code>ssh</code> and <code>scp</code>. That is fragile by nature: it depends on a binary in PATH, on exit codes surfaced through pipes, and on remote command quoting. The transfer layer is now a library, <code>paramiko</code>, driven from Python:</p>
 <ul>
   <li>reads <code>~/.ssh/config</code>, including <code>ProxyJump</code> chaining, so a destination behind a bastion needs no extra glue;</li>
@@ -199,11 +201,12 @@ pqbox selftest                       # crypto + tamper + interop</code></pre>
   <li><strong>The volume tier has a single destination.</strong> The mirror machine only has about 6 GB free, so it receives the core tier only.</li>
   <li><strong>No third-party copy yet.</strong> Both destinations belong to the same person, on two machines and two networks. A cheap object store would close that gap.</li>
   <li><strong>Some state is out of reach</strong> of the backup user: cloud storage files, the password vault's attachments, and the bridges' SQLite stores live under directories that require root. They need a system-level extension, not this tool.</li>
+  <li><strong>A silent outage happened, and it is the most instructive entry here.</strong> On 2026-11-25 the remote dump was wired through the <code>ssh</code> binary, which is not in a systemd unit's minimal PATH. Every nightly run died on the first remote database while the service reported a clean failure nobody read, and the newest core archive went from daily to a week old without a single alert. The call now goes through the SSH library, in the same process, with no external binary to be missing. The lesson is not about SSH: it is that a backup that fails silently is indistinguishable from one that works, so the next step is an alert on archive age, not another tier.</li>
   <li><strong>The disk itself raised a flag during this work:</strong> the pool reported three data errors and one scratch file became unreadable. The affected file was disposable, and a fresh dump of the same database read back cleanly, but a single-disk pool cannot repair a bad block. Scrubbing is overdue.</li>
 </ul>
 
 <footer>
-  Generated from live measurements on 2026-11-11. Figures come from <code>pg_database_size()</code> across 64 databases, <code>pg_stat_wal</code> over an 11.6 hour window, per-database line-by-line comparison of two consecutive dumps, and the archive sizes actually produced and mirrored. No internal addresses, ports, hostnames or credentials appear in this document on purpose.
+  Generated from live measurements on 2026-11-11, updated 2026-11-28 after the producer moved to the laptop and a silent week-long outage was found and fixed. Figures come from <code>pg_database_size()</code> across 64 databases, <code>pg_stat_wal</code> over an 11.6 hour window, per-database line-by-line comparison of two consecutive dumps, and the archive sizes actually produced and mirrored. No internal addresses, ports, hostnames or credentials appear in this document on purpose.
 </footer>
 
 </div>

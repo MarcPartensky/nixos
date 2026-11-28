@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pqbox flow map</title>
+<style>
+  .pq { color: var(--foreground); font-size: 13px; line-height: 1.45; }
+  .pq h3 { margin: 0 0 2px; font-size: 15px; font-weight: 650; }
+  .pq .sub { color: var(--muted-foreground); font-size: 12px; margin-bottom: 10px; }
+  .pq .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  .pq button {
+    font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+    background: transparent; color: var(--muted-foreground);
+    border: 1px solid var(--border); border-radius: 999px;
+  }
+  .pq button:hover { color: var(--foreground); }
+  .pq button.on { color: var(--foreground); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .pq svg { display: block; width: 100%; height: auto; }
+  .pq .node { cursor: pointer; }
+  .pq .node rect { transition: opacity .15s, stroke-width .15s; }
+  .pq .link { fill: none; stroke-linecap: round; transition: opacity .15s, stroke-width .15s; }
+  .pq .dim { opacity: .16; }
+  .pq .lbl { font-size: 11.5px; fill: var(--foreground); }
+  .pq .lbl2 { font-size: 10px; fill: var(--muted-foreground); }
+  .pq .colhead { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; fill: var(--muted-foreground); }
+  .pq .panel {
+    border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    background: color-mix(in srgb, var(--card) 70%, transparent); min-height: 96px;
+  }
+  .pq .panel b { color: var(--foreground); }
+  .pq .panel ul { margin: 6px 0 0 16px; padding: 0; }
+  .pq .panel li { margin: 2px 0; color: var(--muted-foreground); }
+  .pq .panel .k { color: var(--accent); }
+  .pq .keys { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
+  .pq .chip {
+    cursor: pointer; border: 1px dashed var(--border); border-radius: 8px;
+    padding: 5px 9px; font-size: 11.5px; color: var(--muted-foreground);
+  }
+  .pq .chip:hover, .pq .chip.on { color: var(--foreground); border-color: var(--accent); border-style: solid; }
+  .pq .chip i { font-style: normal; color: var(--accent); }
+  .pq .foot { color: var(--muted-foreground); font-size: 11px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="pq" id="pq">
+  <h3>What gets backed up, where it lands, and under which keys</h3>
+  <div class="sub">Hover a box to trace its flow. Click a box, a key or a destination for the detail. Filters below narrow the map by tier.</div>
+  <div class="bar" id="filters"></div>
+  <svg id="map" role="img" aria-label="Backup flow map"></svg>
+  <div class="keys" id="keys"></div>
+  <div class="panel" id="panel"></div>
+  <div class="foot">Every archive is produced already encrypted: the machine that builds it never sees a decryption key. Sizes are measured, not estimated.</div>
+</div>
+<script>
+(function () {
+  const C = {
+    core: "#a6e3a1", volume: "#f9e2af", dead: "#f38ba8",
+    crypt: "#b4befe", dest: "#89b4fa", prod: "#cba6f7"
+  };
+
+  // ---- data -------------------------------------------------------------
+  const sources = [
+    { id: "pg-tower", col: 0, label: "PostgreSQL on tower", sub: "15 live databases", tier: "core",
+      color: C.core, detail: {
+        title: "PostgreSQL on tower, 15 live databases",
+        lines: ["cloud storage 88 MB", "file sync 10 MB", "task queue 12 MB", "cluster catalogs 3.7 MB",
+                "identity provider 2.3 MB", "source control 9.2 MB", "password vault, legacy copy 1.0 MB",
+                "workflow engine 1.4 MB", "notifications 0.1 MB", "agent database, music, website, resume, reactive-resume, link shortener"],
+        note: "Dumped one by one with pg_dump -Fp, streamed out through paramiko, never through a shared filesystem."
+      } },
+    { id: "pg-vps", col: 0, label: "PostgreSQL on the VPS", sub: "the live vault (1 database)", tier: "core",
+      color: C.core, detail: {
+        title: "PostgreSQL on the VPS, the vault that matters",
+        lines: ["password vault, 1.1 MB, 2548 lines of dump"],
+        note: "Since 2026-11-14 the vault lives on the VPS. Tower only keeps an old copy, so the backup pulls this one over SSH with sudo -u postgres pg_dump and ignores the local one on purpose."
+      } },
+    { id: "hermes-tower", col: 0, label: "Agent state on tower", sub: "config, keys, cron, skills, sessions, profiles", tier: "core",
+      color: C.core, detail: {
+        title: "Agent state, the part that is not in a database",
+        lines: ["config.yaml, auth.json, credentials", "cron jobs, skills, plugins", "session history, per-profile memories"],
+        note: "Small and text-heavy, so it compresses very well at level 19."
+      } },
+    { id: "volume", col: 0, label: "Bulk data on tower", sub: "scraped dataset, chat server, agent blobs", tier: "volume",
+      color: C.volume, detail: {
+        title: "Bulk data, weekly",
+        lines: ["scraped recipe dataset (winnie)", "chat server database (matrix-synapse)", "agent state.db, 330 MB of vectors", "chat attachments, 345 MB"],
+        note: "Attachments compress at 0.3%, so this tier runs at level 3 only: more CPU buys nothing here."
+      } },
+    { id: "dead", col: 0, label: "Abandoned databases", sub: "46 databases, archived before dropping", tier: "dead",
+      color: C.dead, detail: {
+        title: "Abandoned databases",
+        lines: ["46 databases kept only so they can be dropped safely", "391 MB raw, 51 MB encrypted"],
+        note: "Includes the old wiki, media stack, mail, home automation, several Matrix bridges and a few experiments. One manual run, retention of two."
+      } }
+  ];
+
+  const producers = [
+    { id: "laptop", col: 1, label: "The laptop", sub: "primary, 03:10 daily", tier: "*",
+      color: C.prod, detail: {
+        title: "The laptop is the producer",
+        lines: ["pulls the dumps from tower over SSH, streaming", "runs zstd -19 --long=27 on 8 threads, then ML-KEM encryption", "ships to the VPS, then mirrors to the Mac"],
+        note: "The heavy CPU work runs where it is idle, not on the machine in use. Tower's database is never exposed on the network: the dump travels inside the SSH stream."
+      } },
+    { id: "tower-net", col: 1, label: "Tower", sub: "safety net, 05:00 daily", tier: "*",
+      color: C.prod, detail: {
+        title: "Tower is the safety net",
+        lines: ["does nothing if an archive younger than 4 h already exists", "otherwise it produces the same archive locally"],
+        note: "This is what covers the case where the laptop is asleep or off. It failed from 2026-11-25 to 2026-11-28 because the remote dump called an ssh binary that is not in a systemd unit's PATH; the call now goes through paramiko, and the fix needs one rebuild to take effect."
+      } }
+  ];
+
+  const destinations = [
+    { id: "rack", col: 2, label: "VPS, public", sub: "marcpartensky.com, /var/backups/pqbox", tier: "*",
+      color: C.dest, detail: {
+        title: "VPS, the always-on destination",
+        lines: ["public hostname, reached over SSH", "retention: 30 core, 3 bulk, 2 abandoned", "a failed upload fails the whole run"],
+        note: "Off-site from tower and off the same disk. 7.6 GB free, and the retention policy bounds what it can ever hold."
+      } },
+    { id: "mac", col: 2, label: "Mac, tailnet", sub: "mac.ts.marcpartensky.com, ~/backups-pqbox", tier: "*",
+      color: C.dest, detail: {
+        title: "Mac, the second machine",
+        lines: ["reached on the mesh, not the public internet", "retention: 7 core archives", "best effort: a sleeping Mac does not fail the backup"],
+        note: "Only the core tier is mirrored, because the Mac has about 6 GB free. Different site, different network, different failure mode than the VPS."
+      } },
+    { id: "local", col: 2, label: "Tower, local", sub: "/var/lib/hermes/backups/pqbox", tier: "*",
+      color: C.dest, detail: {
+        title: "Tower keeps its own copies",
+        lines: ["same retention as the VPS", "convenient for a restore without network"],
+        note: "It is the same disk as the source data, so this copy is convenience, not protection."
+      } }
+  ];
+
+  const keys = [
+    { id: "pub", label: "backup.pub", kind: "public, ML-KEM-768 + X25519",
+      detail: { title: "backup.pub, the public key",
+        lines: ["ML-KEM-768 (FIPS 203) plus X25519, mixed with HKDF-SHA256", "lives in the git repository, readable by anyone including the agent", "can only seal; it cannot open anything"],
+        note: "Encryption is the only direction this key allows. That is what lets an automated job write archives it can never read." } },
+    { id: "content", label: "per-archive key", kind: "random, ephemeral",
+      detail: { title: "The per-archive content key",
+        lines: ["32 random bytes generated for each archive", "wrapped to the hybrid public key, stored in the archive header", "drives AES-256-GCM over 1 MiB chunks"],
+        note: "Because the session secret is ephemeral on both sides, there is nothing to harvest today and decrypt later." } },
+    { id: "priv", label: "backup.key", kind: "private, sealed, held by marc",
+      detail: { title: "The sealed private key",
+        lines: ["holds the ML-KEM-768 and X25519 private halves", "sealed with PBKDF2-HMAC-SHA256, 1,000,000 iterations, then AES-256-GCM", "kept in one place, opened only by a passphrase typed by hand"],
+        note: "The only thing that can decrypt an archive. No copy exists on tower, on the VPS or on the Mac in a usable form." } },
+    { id: "ssh", label: "SSH ed25519", kind: "transport only",
+      detail: { title: "SSH keys, the transport",
+        lines: ["one key per machine pair, no passwords", "protects the transfer, not the file"],
+        note: "An attacker who owns the transport still gets ciphertext: the two layers are independent on purpose." } }
+  ];
+
+  const tiers = [
+    { id: "*", label: "Everything" },
+    { id: "core", label: "Core" },
+    { id: "volume", label: "Bulk" },
+    { id: "dead", label: "Abandoned" }
+  ];
+
+  const links = [
+    { from: "pg-tower", to: "laptop", tier: "core", w: 7 },
+    { from: "pg-vps", to: "laptop", tier: "core", w: 3 },
+    { from: "hermes-tower", to: "laptop", tier: "core", w: 3 },
+    { from: "pg-tower", to: "tower-net", tier: "core", w: 5 },
+    { from: "volume", to: "laptop", tier: "volume", w: 5 },
+    { from: "volume", to: "tower-net", tier: "volume", w: 4 },
+    { from: "dead", to: "tower-net", tier: "dead", w: 3 },
+    { from: "laptop", to: "rack", tier: "*", w: 8 },
+    { from: "laptop", to: "mac", tier: "*", w: 4 },
+    { from: "laptop", to: "local", tier: "*", w: 3 },
+    { from: "tower-net", to: "rack", tier: "*", w: 6 },
+    { from: "tower-net", to: "mac", tier: "*", w: 3 },
+    { from: "tower-net", to: "local", tier: "*", w: 3 }
+  ];
+
+  const all = sources.concat(producers, destinations);
+  const byId = {};
+  all.forEach(n => byId[n.id] = n);
+
+  let activeTier = "*";
+  let selected = "rack";
+
+  // ---- render -----------------------------------------------------------
+  const svg = document.getElementById("map");
+  const panel = document.getElementById("panel");
+  const host = document.getElementById("pq");
+
+  function visible(node) {
+    return activeTier === "*" || node.tier === "*" || node.tier === activeTier;
+  }
+
+  function layout(w) {
+    const pad = 6;
+    const colW = (w - pad * 2) / 3;
+    const boxW = Math.min(220, colW - 26);
+    const heights = { 0: 44, 1: 48, 2: 48 };
+    const gap = 16;
+    const pos = {};
+    for (let col = 0; col < 3; col++) {
+      const nodes = all.filter(n => n.col === col && visible(n));
+      let y = 34;
+      nodes.forEach(n => {
+        const h = n.sub ? heights[col] + 12 : heights[col];
+        pos[n.id] = { x: pad + col * colW + 6, y: y, w: boxW, h: h, cx: pad + col * colW + 6 + boxW, cy: y + h / 2 };
+        y += h + gap;
+      });
+    }
+    return { pos, pad, colW, boxW, bottom: 34 + Math.max(
+      ...[0, 1, 2].map(c => all.filter(n => n.col === c && visible(n))
+        .reduce((a, n) => a + (n.sub ? heights[c] + 12 : heights[c]) + gap, 0))) };
+  }
+
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+  function draw() {
+    const w = Math.max(360, host.clientWidth || 720);
+    const L = layout(w);
+    const h = Math.min(560, Math.max(320, L.bottom));
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("height", h);
+    const out = [];
+
+    ["Sources", "Producer", "Encrypted copies"].forEach((t, i) => {
+      out.push(`<text class="colhead" x="${L.pad + i * L.colW + 6}" y="18">${t}</text>`);
+    });
+
+    const sel = selected;
+    const trace = {};
+    if (sel) {
+      trace[sel] = true;
+      links.forEach(l => {
+        if (l.from === sel) trace[l.to] = true;
+        if (l.to === sel) trace[l.from] = true;
+      });
+    }
+
+    links.forEach(l => {
+      const a = L.pos[l.from], b = L.pos[l.to];
+      if (!a || !b) return;
+      const on = !sel || (l.from === sel || l.to === sel);
+      const dim = sel && !on;
+      const tone = l.tier === "*" ? C.crypt : C[l.tier];
+      const x1 = a.x + a.w, y1 = a.cy, x2 = b.x, y2 = b.cy;
+      const dx = Math.max(30, (x2 - x1) * 0.45);
+      const d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+      out.push(`<path class="link${dim ? " dim" : ""}" d="${d}" stroke="${tone}" stroke-width="${dim ? 1 : l.w}" stroke-opacity="${dim ? .35 : .55}"/>`);
+    });
+
+    all.filter(visible).forEach(n => {
+      const p = L.pos[n.id];
+      if (!p) return;
+      const dim = sel && !trace[n.id];
+      const isSel = n.id === sel;
+      out.push(`<g class="node${dim ? " dim" : ""}" data-id="${n.id}">`);
+      out.push(`<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="9" fill="color-mix(in srgb, ${n.color} 18%, transparent)" stroke="${n.color}" stroke-width="${isSel ? 2 : 1}" stroke-opacity="${isSel ? 1 : .7}"/>`);
+      out.push(`<text class="lbl" x="${p.x + 11}" y="${p.y + 19}">${esc(n.label)}</text>`);
+      out.push(`<text class="lbl2" x="${p.x + 11}" y="${p.y + 35}">${esc(n.sub)}</text>`);
+      out.push(`</g>`);
+    });
+
+    svg.innerHTML = out.join("");
+    Array.from(svg.querySelectorAll(".node")).forEach(g => {
+      g.addEventListener("click", () => {
+        selected = g.dataset.id;
+        render();
+      });
+    });
+  }
+
+  function renderPanel() {
+    const k = keys.find(x => x.id === selected);
+    const n = byId[selected];
+    const d = k ? k.detail : (n ? n.detail : null);
+    if (!d) { panel.innerHTML = ""; return; }
+    panel.innerHTML = `<b>${esc(d.title)}</b><ul>${d.lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>` +
+      (d.note ? `<div class="foot">${esc(d.note)}</div>` : "");
+  }
+
+  function renderFilters() {
+    const el = document.getElementById("filters");
+    el.innerHTML = tiers.map(t =>
+      `<button data-t="${t.id}" class="${t.id === activeTier ? "on" : ""}">${t.label}</button>`).join("") +
+      `<span class="lbl2" style="margin-left:6px">click a box to isolate its path</span>`;
+    Array.from(el.querySelectorAll("button")).forEach(b => {
+      b.addEventListener("click", () => { activeTier = b.dataset.t; render(); });
+    });
+  }
+
+  function renderKeys() {
+    const el = document.getElementById("keys");
+    el.innerHTML = keys.map(k =>
+      `<span class="chip ${k.id === selected ? "on" : ""}" data-k="${k.id}"><i>${k.label}</i> &middot; ${k.kind}</span>`).join("");
+    Array.from(el.querySelectorAll(".chip")).forEach(c => {
+      c.addEventListener("click", () => { selected = c.dataset.k; render(); });
+    });
+  }
+
+  function render() { renderFilters(); renderKeys(); draw(); renderPanel(); }
+
+  if (window.ResizeObserver) new ResizeObserver(() => draw()).observe(host);
+  window.addEventListener("resize", draw);
+  render();
+})();
+</script>
+</body>
+</html>

@@ -408,11 +408,14 @@ def resolve_host(alias: str, hosts: dict[str, dict] | None = None) -> dict:
 class Remote:
     """Robust SSH connection: timeout, keepalive, retries, atomic upload."""
 
-    def __init__(self, alias: str, path: str = "", accept_new: bool = False, retries: int = 3):
+    def __init__(self, alias: str, path: str = "", accept_new: bool = False, retries: int = 3,
+                 user: str | None = None):
         self.alias = alias
         self.path = path
         self.accept_new = accept_new
         self.retries = retries
+        # explicit user wins over ~/.ssh/config (REMOTE_DBS entries are "user@alias")
+        self.user = user
         self._client = None
         self._jump = None
         self._sftp = None
@@ -420,6 +423,8 @@ class Remote:
     # -- connection --------------------------------------------------------
     def _connect_once(self):
         cfg = resolve_host(self.alias)
+        if self.user:
+            cfg["user"] = self.user
         if cfg.get("proxyjump"):
             jump_cfg = resolve_host(cfg["proxyjump"])
             self._jump = self._open(jump_cfg)
@@ -740,20 +745,26 @@ def do_tier(tier: str, cfg: dict, outdir: Path, rack: str, mirror: str, no_rack:
             # tower, and dumped from tower it would be the OLD copy (942
             # elements instead of the 1000 of the VPS instance).
             if db in REMOTE_DBS:
-                remote = REMOTE_DBS[db]
-                with open(target, "wb") as handle:
-                    result = subprocess.run(
-                        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", remote,
-                         f"sudo -u postgres pg_dump -w -Fp --clean --if-exists -d {db}"],
-                        stdout=handle, stderr=subprocess.PIPE, text=False,
-                    )
-                stderr = (result.stderr or b"").decode(errors="replace").strip()
-                if result.returncode != 0:
+                user, _, alias = REMOTE_DBS[db].rpartition("@")
+                label = f"{user}@{alias}" if user else alias
+                # paramiko, never the `ssh` binary: a systemd unit has a minimal
+                # PATH, and the tool must not depend on a process it does not
+                # control (missing `ssh` in PATH = the whole nightly run fails).
+                try:
+                    with Remote(alias, ".", accept_new=accept_new,
+                                user=user or None) as remote:
+                        remote.stream_to(
+                            "sudo -u postgres pg_dump -w -Fp --clean --if-exists "
+                            f"-d {shlex.quote(db)}",
+                            target,
+                        )
+                except (RemoteError, OSError) as exc:
                     target.unlink(missing_ok=True)
-                    print(f"  !! {db} ({remote}): {stderr.splitlines()[-1] if stderr else 'failure'}")
+                    detail = str(exc).strip().splitlines()
+                    print(f"  !! {db} ({label}): {detail[-1] if detail else 'failure'}")
                     failed.append(db)
                     continue
-                print(f"  {db} ({remote}) {target.stat().st_size / 1e6:.1f} MB")
+                print(f"  {db} ({label}) {target.stat().st_size / 1e6:.1f} MB")
                 continue
             if pg_src is not None:
                 # everything comes from the remote host, in streaming, without exposing PG
