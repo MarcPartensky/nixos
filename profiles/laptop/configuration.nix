@@ -36,6 +36,12 @@
     # Gaming and game streaming (Steam on the 3060, Sunshine -> Moonlight on
     # the Mac over the tailnet, GPU game mode). See the module.
     ../../hosts/laptop/gaming.nix
+
+    # Windmill worker: the ad-hoc job runner for this machine. Jobs are PULLED
+    # from the fleet's Postgres on tower (100.64.0.3), never pushed by a git
+    # server, and they run with the host's own toolchains: /nix, /etc/nix and
+    # /run/current-system are mounted into the worker container.
+    ../../services/windmill
   ];
 
   my.chromiumHermesPolicies.enable = true;
@@ -44,6 +50,16 @@
   # so `nixos-rebuild switch` never reaches it: install the browser itself
   # system-wide instead. Same core as the macOS side.
   my.chromiumHermesPolicies.browser.enable = true;
+
+  services.windmillFleet = {
+    enable = true;
+    role = "worker";
+    dbHost = "100.64.0.3";
+    workerGroup = "laptop";
+    # One worker: the 3060 and the RAM are shared with the LLM pool and tts-mcp.
+    workers = 1;
+    baseUrl = "https://windmill.marcpartensky.com";
+  };
 
   # Voice MCP server: the engines live in the ~/tts-bench test bench
   # (pip venvs, weights already downloaded) and the worker runs IN the interpreter

@@ -112,24 +112,68 @@ in
     virtualisation.oci-containers.containers."windmill-${cfg.role}" = {
       inherit image;
       environmentFiles = [ config.sops.templates."windmill.env".path ];
+      volumes =
+        [ "${stateDir}:/tmp/windmill" ]
+        ++ lib.optionals (cfg.role == "worker") [
+          # Host toolchains for build jobs. The worker image ships no nix, no
+          # rustc, no JDK: without these mounts a job can only run bash and
+          # python. Mounting the store plus the daemon socket lets a job call
+          # the HOST's nix (root inside the container is a trusted user, so
+          # `nix build` lands in the host store, and the host's builders are
+          # used as usual).
+          "/nix:/nix"
+          "/nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket"
+          # /etc/nix carries the flake registry and nix.conf: without it the
+          # container's nix does not know the `nixpkgs` flake, so a job could
+          # only use explicit paths.
+          "/etc/nix:/etc/nix:ro"
+          # On NixOS /etc/nix/* are symlinks into /etc/static/nix/*, itself a
+          # link into the store: without this mount the container sees dangling
+          # links, so nix has no experimental-features, no substituters and no
+          # registry (a job then dies on `nix-command is disabled`).
+          "/etc/static:/etc/static:ro"
+          # The host's system profile, which is where nix itself lives on these
+          # hosts: there is no /nix/var/nix/profiles/default on the deck (its
+          # profiles are system-N-link), so PATH must point at the running
+          # system. Mounted read-only: a job gets the host's exact nix and the
+          # packages of systemPackages, nothing else.
+          "/run/current-system:/run/current-system:ro"
+          # Same absolute paths as on the host: sources, cargo caches, build
+          # outputs, and the builder key that nix.conf points at.
+          "/var/lib/hermes:/var/lib/hermes"
+          "/home/marc:/home/marc:ro"
+        ];
       environment =
-        if cfg.role == "server" then {
-          MODE = "server";
-          BASE_URL = cfg.baseUrl;
-          PORT = toString cfg.port;
-        } // lib.optionalAttrs cfg.noAuth {
-          NO_AUTH = "true";
-        } else {
-          MODE = "worker";
-          WORKER_GROUP = cfg.workerGroup;
-          # In 1.864.1 the pull filters on worker_ping.custom_tags, NOT on
-          # worker_group: without WORKER_TAGS, a job `?tag=<group>` stays in
-          # the queue indefinitely. So we advertise the group AND the languages.
-          WORKER_TAGS = "${cfg.workerGroup},bash,python3";
-          NUM_WORKERS = toString cfg.workers;
-          BASE_INTERNAL_URL = cfg.baseUrl;
+        (
+          if cfg.role == "server" then
+            {
+              MODE = "server";
+              BASE_URL = cfg.baseUrl;
+              PORT = toString cfg.port;
+            }
+            // lib.optionalAttrs cfg.noAuth {
+              NO_AUTH = "true";
+            }
+          else
+            {
+              MODE = "worker";
+              WORKER_GROUP = cfg.workerGroup;
+              # In 1.864.1 the pull filters on worker_ping.custom_tags, NOT on
+              # worker_group: without WORKER_TAGS, a job `?tag=<group>` stays in
+              # the queue indefinitely. So we advertise the group AND the languages.
+              WORKER_TAGS = "${cfg.workerGroup},bash,python3";
+              NUM_WORKERS = toString cfg.workers;
+              BASE_INTERNAL_URL = cfg.baseUrl;
+            }
+        )
+        // lib.optionalAttrs (cfg.role == "worker") {
+          # The image's PATH first, then the host's system profile: a job can
+          # call `nix` and `nix shell` directly, which is how a build job gets
+          # rustc, the JDK or the Android SDK (they stay in the store, nothing
+          # is installed in the image).
+          PATH = "/run/current-system/sw/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+          NIX_REMOTE = "daemon";
         };
-      volumes = [ "${stateDir}:/tmp/windmill" ];
       # `host` so that the server (8000) and the workers (Postgres) reach the
       # machine's loopback without extra podman NAT.
       extraOptions = [ "--network=host" ];
