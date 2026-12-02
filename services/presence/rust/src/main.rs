@@ -225,6 +225,7 @@ async fn main() {
         // (Hermes cron, systemd timer, home-grown script) and read access for the UI.
         .route("/api/automation/runs", post(automation_ingest).get(api_automation))
         .route("/api/automation", get(api_automation))
+        .route("/api/windows", get(api_windows))
         .route("/healthz", get(|| async { "ok\n" }))
         .with_state(sh.clone());
 
@@ -300,6 +301,35 @@ async fn automation_ingest(
 
 async fn api_automation(State(sh): State<Arc<Shared>>) -> impl IntoResponse {
     let body = automation::summary(&sh.state_dir, 24).to_string();
+    (
+        StatusCode::OK,
+        [("content-type", "application/json; charset=utf-8")],
+        body,
+    )
+}
+
+/// Effective automation windows, and where the current time falls. Same rule
+/// as the `within-window` cron gate (`~/.hermes/scripts/within-window.py`),
+/// exposed so it can be checked from outside.
+async fn api_windows(State(sh): State<Arc<Shared>>) -> impl IntoResponse {
+    let conf = conf::load(&sh.state_dir);
+    let t = util::now();
+    let (slot, window) = match conf.slot(t) {
+        conf::Slot::Unrestricted => ("unrestricted", Value::Null),
+        conf::Slot::Inside(label) => ("inside", Value::from(label)),
+        conf::Slot::Outside => ("outside", Value::Null),
+    };
+    let body = serde_json::json!({
+        "at": t,
+        "iso_local": model::iso_local(t),
+        "slot": slot,
+        "window": window,
+        "allowed": conf.allows(t),
+        "windows": conf.windows_json(),
+        "windows_text": conf.windows_text(),
+        "conf_path": format!("{}/presence.json", sh.state_dir),
+    })
+    .to_string();
     (
         StatusCode::OK,
         [("content-type", "application/json; charset=utf-8")],

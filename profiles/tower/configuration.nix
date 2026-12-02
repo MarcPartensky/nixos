@@ -271,6 +271,35 @@ in {
   # marc's presence (Rust): devices, location, forecast, CPU reservation.
   services.presence.enable = true;
 
+  # Hard limits: outside these hours no Hermes automation may run.
+  #   weekday (Mon-Fri): 02:00-08:00, 10:00-12:00, 14:00-17:00
+  #   weekend (Sat-Sun): 03:30-08:00
+  # Written to /var/lib/hermes/presence-dashboard/presence.json, read by the
+  # presence service (verdict of automatic runs) and by the `within-window`
+  # gate that opens every frequent cron script.
+  services.presence.automationWindows = [
+    {
+      days = "1-5";
+      start = "02:00";
+      end = "08:00";
+    }
+    {
+      days = "1-5";
+      start = "10:00";
+      end = "12:00";
+    }
+    {
+      days = "1-5";
+      start = "14:00";
+      end = "17:00";
+    }
+    {
+      days = "0,6";
+      start = "03:30";
+      end = "08:00";
+    }
+  ];
+
   # UCPA stays finder (ucpa.marcpartensky.com): dated sessions,
   # price and spots, package/age/duration/price filters on the browser side.
   services.ucpaApp.enable = true;

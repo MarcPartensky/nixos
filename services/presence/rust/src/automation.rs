@@ -22,13 +22,20 @@ pub fn is_absent(state: &str) -> bool {
 }
 
 /// Relevance verdict. Computed at ingestion, never guessed after the fact:
-/// `exit` and the presence state at startup are the only inputs.
+/// `exit`, the presence state at startup and the automation window are the
+/// only inputs.
 pub fn verdict(
     state_at_start: &str,
     needs_absence: bool,
     class: &str,
     exit: Option<i64>,
+    in_window: bool,
 ) -> &'static str {
+    if !in_window {
+        // Outside the declared windows: nothing is allowed to run there,
+        // whatever the class or the presence state. That is a hard limit.
+        return "a_revoir";
+    }
     if matches!(exit, Some(code) if code != 0) {
         // A failure stays a failure, even at the right time: the
         // time slot does not explain it.
@@ -108,6 +115,15 @@ pub fn ingest(state_dir: &str, body: &Value) -> Value {
         .unwrap_or("inconnu");
     let exit = body.get("exit").and_then(|v| v.as_i64());
     let started = body.get("started").and_then(|v| v.as_i64()).unwrap_or_else(now);
+    // The allowed hours come from presence.json: same rule as the
+    // `within-window` cron gate, read again here so that a change takes
+    // effect without restarting the service.
+    let slot = crate::conf::load(state_dir).slot(started);
+    let (in_window, window, window_state) = match &slot {
+        crate::conf::Slot::Unrestricted => (true, Value::Null, "unrestricted"),
+        crate::conf::Slot::Inside(label) => (true, Value::from(label.clone()), "inside"),
+        crate::conf::Slot::Outside => (false, Value::Null, "outside"),
+    };
     let run = json!({
         "job": job,
         "kind": body.get("kind").and_then(|v| v.as_str()).unwrap_or("cron"),
@@ -117,7 +133,10 @@ pub fn ingest(state_dir: &str, body: &Value) -> Value {
         "ended": body.get("ended").and_then(|v| v.as_i64()),
         "exit": exit,
         "presence_at_start": state_at_start,
-        "verdict": verdict(state_at_start, needs_absence, class, exit),
+        "verdict": verdict(state_at_start, needs_absence, class, exit, in_window),
+        "in_window": in_window,
+        "window": window,
+        "window_state": window_state,
         "device": body.get("device").cloned().unwrap_or(Value::Null),
         "note": body.get("note").and_then(|v| v.as_str()).unwrap_or(""),
     });
@@ -132,7 +151,7 @@ pub fn summary(state_dir: &str, hours: i64) -> Value {
     let t = now();
     let since = t - hours * 3600;
     let runs = load(state_dir, 500);
-    let (mut ok, mut revoir, mut sans) = (0u32, 0u32, 0u32);
+    let (mut ok, mut revoir, mut sans, mut hors) = (0u32, 0u32, 0u32, 0u32);
     let mut during_absence: Vec<Value> = Vec::new();
     let mut last: Option<Value> = None;
     for r in runs.iter().rev() {
@@ -148,15 +167,28 @@ pub fn summary(state_dir: &str, hours: i64) -> Value {
             "a_revoir" => revoir += 1,
             _ => sans += 1,
         }
+        // `in_window` only exists on runs ingested after the windows were
+        // declared: an older run is not counted as out of window.
+        if r.get("in_window").and_then(|v| v.as_bool()) == Some(false) {
+            hors += 1;
+        }
         let state = r.get("presence_at_start").and_then(|v| v.as_str()).unwrap_or("");
         if is_absent(state) && during_absence.len() < 40 {
             during_absence.push(r.clone());
         }
     }
+    let conf = crate::conf::load(state_dir);
     json!({
         "window_h": hours,
-        "counts": {"pertinent": ok, "a_revoir": revoir, "sans_objet": sans},
+        "counts": {"pertinent": ok, "a_revoir": revoir, "sans_objet": sans, "hors_fenetre": hors},
         "total": ok + revoir + sans,
+        "windows": conf.windows_json(),
+        "windows_text": conf.windows_text(),
+        "now_slot": match conf.slot(t) {
+            crate::conf::Slot::Unrestricted => "unrestricted",
+            crate::conf::Slot::Inside(_) => "inside",
+            crate::conf::Slot::Outside => "outside",
+        },
         "last": last.unwrap_or(Value::Null),
         "during_absence": during_absence,
         "note": "un run automatique n'est jamais un signal de presence",

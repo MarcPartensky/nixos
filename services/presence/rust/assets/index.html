@@ -661,16 +661,18 @@ function renderDevices(d){
 const AUTO_LABELS = {pertinent:['on','pertinent'], a_revoir:['warn','to review'], sans_objet:['off','pointless']};
 const AUTO_WHY = {
   pertinent: "ran at the right time",
-  a_revoir: "questionable slot (too early, during presence, or failed)",
+  a_revoir: "outside the allowed windows, during presence, or failed",
   sans_objet: "nothing to gain from running it at that time",
 };
 function renderAutomation(a){
   a = a || {};
   const c = a.counts || {};
   $('auto-counts').textContent = (a.total || 0) + ' run(s) over ' + (a.window_h || 24) + ' h · '
-    + (c.pertinent || 0) + ' relevant · ' + (c.a_revoir || 0) + ' to review · '
+    + (c.pertinent || 0) + ' relevant · ' + (c.a_revoir || 0) + ' to review ('
+    + (c.hors_fenetre || 0) + ' out of window) · '
     + (c.sans_objet || 0) + ' pointless · shown: ' + (a.during_absence || []).length
-    + ' (started during absence, the others ran outside absence)';
+    + ' (started during absence, the others ran outside absence)'
+    + (a.windows_text ? ' · allowed hours: ' + a.windows_text : '');
   const rows = (a.during_absence || []).map(r => {
     const v = AUTO_LABELS[r.verdict] || ['off', r.verdict || '—'];
     const d = new Date((r.started || 0) * 1000);

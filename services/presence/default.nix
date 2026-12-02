@@ -70,6 +70,46 @@ in {
         in the next 30 minutes: background jobs stay throttled.
       '';
     };
+
+    automationWindows = lib.mkOption {
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          days = lib.mkOption {
+            type = lib.types.str;
+            default = "*";
+            description = "Cron weekdays: 0 = Sunday .. 6 = Saturday (\"1-5\", \"0,6\", \"*\").";
+          };
+          start = lib.mkOption {
+            type = lib.types.str;
+            description = "Window start, local time HH:MM, inclusive.";
+          };
+          end = lib.mkOption {
+            type = lib.types.str;
+            description = "Window end, local time HH:MM, exclusive.";
+          };
+        };
+      });
+      default = [];
+      description = ''
+        Hours during which Hermes automation may run; outside them a job must
+        do nothing. They are written to `presence.json` in the state dir, which
+        is the single source of truth for the Rust service (relevance verdict
+        of automatic runs, `/api/windows`), for the `within-window` cron gate
+        (`~/.hermes/scripts/within-window.py`, first line of every frequent
+        cron script) and for the cron schedules.
+        Empty list = no restriction (historical behaviour).
+      '';
+    };
+
+    conf = lib.mkOption {
+      type = lib.types.attrs;
+      default = {};
+      description = ''
+        Extra `presence.json` keys (devices, channels, automation_sources...).
+        The file is managed by Nix: a hand edit is overwritten at the next
+        activation.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -163,6 +203,16 @@ in {
         assertion = !(lib.elem cfg.port config.networking.firewall.allowedTCPPorts);
         message = "presence: port ${toString cfg.port} must not be open in the firewall.";
       }
+    ];
+
+    # presence.json: the allowed hours live here, so the Rust service and the
+    # cron gate read the same rule. `F+` = authoritative content, written as is
+    # (no escaping): a hand edit does not survive an activation.
+    systemd.tmpfiles.rules = [
+      "d ${cfg.stateDir} 2755 hermes hermes -"
+      "F+ ${cfg.stateDir}/presence.json 0644 hermes hermes - ${
+        builtins.toJSON (cfg.conf // {automation_windows = cfg.automationWindows;})
+      }"
     ];
   };
 }
