@@ -200,7 +200,7 @@ in {
     inputs.typer.nixosModules.default
     inputs.infra-atlas.nixosModules.default
     # mnemo.marcpartensky.com: retention engine (conversation scoring,
-    # explanation sheets, podcast and typing sources). Standalone flake
+    # explanation sheets, podcast and typing sources). Standalone flake in its
     # own repo (/home/marc/git/mnemo); k3s pod + dedicated database come from
     # the module.
     inputs.mnemo.nixosModules.default
@@ -1183,7 +1183,7 @@ in {
 
   # -- Container migration guard -------------------------------
   # The four containers below were MOVED OUT of the host conf (blocks
-  # virtualisation.oci-containers removed, cf. deploy/containers.nix). A
+  # virtualisation.oci-containers removed, cf. services/quadlets/containers.nix). A
   # switch deletes them, so the podman quadlet must exist BEFORE. This
   # assertion turns a switch that would break four services into an explicit
   # eval failure, including for another session that would switch tower
@@ -1198,13 +1198,13 @@ in {
   # has only two honest forms: be false, or read the repo.
   #
   # It therefore reads the repo: each name must have a `migrated = true` entry
-  # in deploy/containers.nix, that is, a quadlet written and its takeover
+  # in services/quadlets/containers.nix, that is, a quadlet written and its takeover
   # done at the time the oci-containers block was removed. Assumed limitation: it
   # proves the replacement is DECLARED in the repo, not that it is rendered on
   # the machine. The real verification is after the switch:
   #   systemctl --user is-active aonsoku arr-mcp nextcloud-mcp shlink-web-client
   # (rootless hermes quadlets, podman generator + linger). Failing that, render them:
-  #   deploy/render.sh <name>   then  systemctl --user start <name>
+  #   services/quadlets/render.sh <name>   then  systemctl --user start <name>
   assertions = let
     containers = import ../../services/quadlets/containers.nix;
   in
@@ -1212,10 +1212,10 @@ in {
       assertion = (containers ? ${name}) && (containers.${name}.migrated or false);
       message = ''
         The container ${name} is no longer declared in the NixOS conf (the
-        oci-containers block removed) and deploy/containers.nix does not mark it
+        oci-containers block removed) and services/quadlets/containers.nix does not mark it
         `migrated = true`: the switch would remove its unit without a replacement.
-        Write the quadlet (deploy/render.sh ${name}) and set migrated to true
-        in deploy/containers.nix BEFORE this switch.
+        Write the quadlet (services/quadlets/render.sh ${name}) and set migrated to true
+        in services/quadlets/containers.nix BEFORE this switch.
       '';
     }) ["aonsoku" "arr-mcp" "nextcloud-mcp" "shlink-web-client"];
 

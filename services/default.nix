@@ -176,7 +176,7 @@
     # Warning: a switch starting from this state REMOVES the winnie units
     # (backend, front, dev, ingest, schema, bucket, jwt-secret) and its
     # Postgres provisioning. Winnie must therefore be redeployed outside the host
-    # config BEFORE the next switch (same scheme as deploy/containers.nix).
+    # config BEFORE the next switch (same scheme as services/quadlets/containers.nix).
     # ./winnie
     ./wise-mcp
     ./bank-mcp
