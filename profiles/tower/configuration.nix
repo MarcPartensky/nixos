@@ -951,7 +951,11 @@ in {
   };
 
   services.monero-miner = {
-    enable = true;
+    # Mining stopped on 30/11/2026 (marc: "retire tout le xmrig, je veux plus
+    # m'en servir"). The module stays imported so the option keeps working, but
+    # nothing is defined while it is off: no XMRig unit, no scheduler, no
+    # thermal guard. Setting this back to true is all it takes.
+    enable = false;
     walletFile = config.sops.secrets."monero/wallet".path;
     pool = "gulf.moneroocean.stream:10008";
     tls = false;

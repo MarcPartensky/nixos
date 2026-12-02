@@ -114,7 +114,12 @@
   sops.defaultSopsFile = ../../secrets/common.yml;
 
   sops.secrets."monero/wallet" = {
-    sopsFile = ../../secrets/monero-deck.yml;
+    # Single home for the miner's secrets: the wallet address was stored
+    # byte-identical in secrets/monero.yml (tower) and secrets/monero-deck.yml
+    # (deck only). monero.yml now carries the deck's age keys (*deck and
+    # *deck-host, the one headscale.yml proves the deck actually holds), so
+    # both hosts read the same file and monero-deck.yml is gone.
+    sopsFile = ../../secrets/monero.yml;
     key = "wallet";
     owner = "root";
     mode = "0400";
@@ -274,11 +279,13 @@
   #   "gtk-4.0/gtk.css".force = true;
   # };
 
-  # Monero mining (RandomX, CPU only). 8 threads = max hashrate on the
-  # 4 cores / 8 threads of the Van Gogh; the thermal ceiling and the
-  # charge ceiling protect the machine over the long term.
+  # Monero mining (RandomX, CPU only) removed on 30/11/2026 (marc: "retire tout
+  # le xmrig, je veux plus m'en servir"). The block is kept for reference only:
+  # with `enable = false` the module defines nothing, so the miner, its
+  # scheduler, its thermal guard AND the 80% battery charge ceiling are all
+  # gone from the deck. Re-enable by flipping this one flag.
   services.monero-miner = {
-    enable = true;
+    enable = false;
     walletFile = config.sops.secrets."monero/wallet".path;
     pool = "gulf.moneroocean.stream:10008";
     tls = false;

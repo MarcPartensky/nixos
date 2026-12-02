@@ -32,11 +32,6 @@ creation_rules:
     key_groups:
       - age:
           - *tower
-  - path_regex: secrets/monero-deck\.yml$
-    key_groups:
-      - age:
-          - *tower
-          - *deck-host
   # Switch keys (prod.keys) for Eden on the deck (placed in marc's home)
   - path_regex: secrets/switch-keys\.yml$
     key_groups:
@@ -48,6 +43,7 @@ creation_rules:
       - age:
           - *tower
           - *deck
+          - *deck-host
   - path_regex: secrets/common\.yml$
     key_groups:
       - age:
