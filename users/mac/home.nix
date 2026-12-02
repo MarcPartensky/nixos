@@ -10,6 +10,7 @@
     inputs.typer.homeManagerModules.default
 
     ../../modules/home/claude-commit
+    ../../modules/home/jujutsu
     ../../modules/home/ssh
     ../../modules/home/eternal-terminal
     ../../modules/home/zsh
@@ -129,8 +130,11 @@
   programs.git = {
     enable = true;
     settings.user.name = "Marc Partensky";
-    settings.user.email = "marc.partensky@gmail.com";
+    settings.user.email = "marc@marcpartensky.com";
   };
+
+  # Same jj config as the NixOS hosts (modules/home/jujutsu), identity included:
+  # one address everywhere, never a machine-derived one.
 
   programs.zsh.enable = true;
 

@@ -65,6 +65,8 @@
     wget
     p7zip
     git
+    jujutsu
+    jjui
     gh
     codeberg-cli
     bluetuith

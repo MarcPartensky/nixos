@@ -62,6 +62,8 @@ in {
     pkgs.vim
     pkgs.neovim
     pkgs.git
+    pkgs.jujutsu
+    pkgs.jjui
     pkgs.eternal-terminal
     # Native Touch ID (LocalAuthentication) used as the root approval channel
     # by the Hermes broker on the Mac (see services/hermes-broker).

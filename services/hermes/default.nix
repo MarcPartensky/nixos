@@ -215,6 +215,11 @@ in {
     programs.git = {
       enable = true;
       config.safe.directory = ["/home/marc/git/nixos"];
+      # Commits made by the agent in marc's repos must carry HIS identity.
+      # A machine-derived one (hermes@tower.local) makes the history
+      # unattributable and is never what he wants to publish.
+      config.user.name = "marc";
+      config.user.email = "marc@marcpartensky.com";
     };
     }
 

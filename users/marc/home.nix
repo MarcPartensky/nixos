@@ -20,6 +20,7 @@
     # inputs.option-pricer.packages.${pkgs.system}.default
 
     ../../modules/home/git
+    ../../modules/home/jujutsu
     ../../modules/home/zsh
     ../../modules/home/ssh
     ../../modules/home/eternal-terminal

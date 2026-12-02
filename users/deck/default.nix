@@ -10,6 +10,7 @@
 
     # CLI, no impact on the session
     ../../modules/home/git
+    ../../modules/home/jujutsu
     ../../modules/home/zsh
     ../../modules/home/ssh
     ../../modules/home/starship
