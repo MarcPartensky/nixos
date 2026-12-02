@@ -36,5 +36,17 @@
   # Shared media: files being downloaded (then at rest,
   # for seeding) must remain readable and writable by the *arrs and by
   # marc. The module does not set a UMask, so it is set here.
-  systemd.services.qbittorrent.serviceConfig.UMask = "0002";
+  #
+  # Memory: libtorrent 2 dropped the bounded disk cache and mmaps the seeded
+  # files instead ("cache_size is no longer used, caching is handled by the
+  # OS"). Every page it touches therefore stays resident and is charged to
+  # this unit as RssFile, so qBittorrent reached ~8 GiB of cgroup memory on a
+  # host with 7 torrents while its real heap (RssAnon) stayed under 50 MiB.
+  # MemoryHigh makes the kernel reclaim those clean mapped pages (they fault
+  # back in from disk, nothing is lost); MemoryMax is only a runaway guard.
+  systemd.services.qbittorrent.serviceConfig = {
+    UMask = "0002";
+    MemoryHigh = "768M";
+    MemoryMax = "2G";
+  };
 }
