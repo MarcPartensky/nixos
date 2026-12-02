@@ -81,7 +81,7 @@ in {
                     }
                     {
                       title = "File";
-                      url = "https://fichier.marcpartensky.com";
+                      url = "https://file.marcpartensky.com";
                       icon = "si:filebrowser";
                     }
                     {
@@ -166,7 +166,7 @@ in {
                     }
                     {
                       title = "RentScout";
-                      url = "https://rentscout.marcpartensky.com";
+                      url = "https://rent.marcpartensky.com";
                       icon = "si:googlemaps";
                     }
                     {

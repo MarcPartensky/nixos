@@ -101,7 +101,6 @@
             url = "https://navidrome.marcpartensky.com";
             target = "_blank";
           }
-
           {
             name = "Aonsoku";
             subtitle = "Music web client";
@@ -109,7 +108,27 @@
             url = "https://music.marcpartensky.com";
             target = "_blank";
           }
-
+          {
+            name = "Feishin";
+            subtitle = "Music client";
+            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/feishin.png";
+            url = "https://feishin.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Immich";
+            subtitle = "Photos and videos";
+            logo = "https://cdn.simpleicons.org/immich";
+            url = "https://immich.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Octo";
+            subtitle = "Subsonic proxy";
+            logo = "https://api.iconify.design/mdi/music-note.svg";
+            url = "https://octo.marcpartensky.com";
+            target = "_blank";
+          }
         ];
       }
       {
@@ -131,24 +150,10 @@
             target = "_blank";
           }
           {
-            name = "RustFS";
-            subtitle = "S3 object storage";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/rustfs.png";
-            url = "https://rustfs.marcpartensky.com";
-            target = "_blank";
-          }
-          {
-            name = "MinIO";
-            subtitle = "Legacy object storage";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/minio.png";
-            url = "https://store.marcpartensky.com";
-            target = "_blank";
-          }
-          {
             name = "Fichier";
             subtitle = "File sharing";
             logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/filebrowser.png";
-            url = "https://fichier.marcpartensky.com";
+            url = "https://file.marcpartensky.com";
             target = "_blank";
           }
           {
@@ -165,7 +170,6 @@
             url = "https://s.marcpartensky.com";
             target = "_blank";
           }
-
           {
             name = "Shlink admin";
             subtitle = "Links console";
@@ -173,7 +177,13 @@
             url = "https://shlink.marcpartensky.com";
             target = "_blank";
           }
-
+          {
+            name = "Wiki";
+            subtitle = "Knowledge base";
+            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/wikijs.png";
+            url = "https://wiki.marcpartensky.com";
+            target = "_blank";
+          }
         ];
       }
       {
@@ -209,31 +219,10 @@
             target = "_blank";
           }
           {
-            name = "Hermes Anna";
-            subtitle = "Guest";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/chatgpt.png";
-            url = "https://hermes-anna.marcpartensky.com";
-            target = "_blank";
-          }
-          {
-            name = "Hermes Yves";
-            subtitle = "Guest";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/chatgpt.png";
-            url = "https://hermes-yves.marcpartensky.com";
-            target = "_blank";
-          }
-          {
             name = "Open Notebook";
             subtitle = "AI notebooks";
             logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/jupyter.png";
             url = "https://notebook.marcpartensky.com";
-            target = "_blank";
-          }
-          {
-            name = "n8n";
-            subtitle = "Automations";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/n8n.png";
-            url = "https://n8n.marcpartensky.com";
             target = "_blank";
           }
           {
@@ -250,7 +239,96 @@
             url = "https://usage.marcpartensky.com";
             target = "_blank";
           }
-
+          {
+            name = "Hermes Voice";
+            subtitle = "Voice assistant";
+            logo = "https://api.iconify.design/mdi/microphone.svg";
+            url = "https://voice.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Thclaws";
+            subtitle = "Agent harness";
+            logo = "https://cdn.simpleicons.org/rust";
+            url = "https://thclaws.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Broker";
+            subtitle = "Agent broker";
+            logo = "https://api.iconify.design/mdi/swap-horizontal.svg";
+            url = "https://broker.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Presence";
+            subtitle = "Presence tracking";
+            logo = "https://api.iconify.design/mdi/motion-sensor.svg";
+            url = "https://presence.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Mnemo";
+            subtitle = "Agent memory";
+            logo = "https://api.iconify.design/mdi/brain.svg";
+            url = "https://mnemo.marcpartensky.com";
+            target = "_blank";
+          }
+        ];
+      }
+      {
+        name = "Apps";
+        icon = "fas fa-mobile-alt";
+        items = [
+          {
+            name = "City events";
+            subtitle = "NYC events";
+            logo = "https://api.iconify.design/mdi/city-variant.svg";
+            url = "https://event.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Maps";
+            subtitle = "Hiking maps";
+            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/openstreetmap.png";
+            url = "https://maps.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "UCPA";
+            subtitle = "Ski stays";
+            logo = "https://api.iconify.design/mdi/ski.svg";
+            url = "https://ucpa.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Karaoke";
+            subtitle = "Karaoke player";
+            logo = "https://api.iconify.design/mdi/microphone-variant.svg";
+            url = "https://karaoke.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Typer";
+            subtitle = "Typing race";
+            logo = "https://api.iconify.design/mdi/keyboard.svg";
+            url = "https://typer.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Fin";
+            subtitle = "Spending tracker";
+            logo = "https://api.iconify.design/mdi/wallet.svg";
+            url = "https://fin.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Finance";
+            subtitle = "Finance dashboard";
+            logo = "https://api.iconify.design/mdi/chart-line.svg";
+            url = "https://finance.marcpartensky.com";
+            target = "_blank";
+          }
         ];
       }
       {
@@ -269,13 +347,6 @@
             subtitle = "Notebooks";
             logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/jupyter.png";
             url = "https://lab.marcpartensky.com";
-            target = "_blank";
-          }
-          {
-            name = "Taskq";
-            subtitle = "Task queue";
-            logo = "https://cdn.simpleicons.org/task";
-            url = "https://taskq.marcpartensky.com";
             target = "_blank";
           }
           {
@@ -303,7 +374,7 @@
             name = "RentScout";
             subtitle = "Rental listings";
             logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/home-assistant.png";
-            url = "https://rentscout.marcpartensky.com";
+            url = "https://rent.marcpartensky.com";
             target = "_blank";
           }
           {
@@ -341,7 +412,13 @@
             url = "https://windmill.marcpartensky.com";
             target = "_blank";
           }
-
+          {
+            name = "Atlas";
+            subtitle = "Infra atlas";
+            logo = "https://api.iconify.design/mdi/server-network.svg";
+            url = "https://atlas.marcpartensky.com";
+            target = "_blank";
+          }
         ];
       }
       {
@@ -370,10 +447,10 @@
             target = "_blank";
           }
           {
-            name = "Guacamole";
-            subtitle = "Web remote desktop";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/guacamole.png";
-            url = "https://guac.marcpartensky.com";
+            name = "Termix";
+            subtitle = "Terminal web UI";
+            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/terminal.png";
+            url = "https://termix.marcpartensky.com";
             target = "_blank";
           }
         ];
@@ -411,13 +488,6 @@
             target = "_blank";
           }
           {
-            name = "Headscale";
-            subtitle = "Mesh WireGuard";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/tailscale.png";
-            url = "https://ts.marcpartensky.com";
-            target = "_blank";
-          }
-          {
             name = "Gotify";
             subtitle = "Notifications";
             logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/gotify.png";
@@ -446,27 +516,40 @@
             target = "_blank";
           }
           {
-            name = "Kanidm";
-            subtitle = "VPS directory";
-            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/keycloak.png";
-            url = "https://idm.vps.marcpartensky.com";
-            target = "_blank";
-          }
-          {
-            name = "Legal";
-            subtitle = "Legal pages";
-            logo = "https://cdn.simpleicons.org/linktree";
-            url = "https://legal.marcpartensky.com";
-            target = "_blank";
-          }
-          {
             name = "Mesh";
             subtitle = "Tailnet nodes";
             logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/tailscale.png";
             url = "https://mesh.marcpartensky.com";
             target = "_blank";
           }
-
+          {
+            name = "AdGuard";
+            subtitle = "DNS filtering";
+            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/adguard-home.png";
+            url = "https://adguard.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Zabbix";
+            subtitle = "Monitoring";
+            logo = "https://api.iconify.design/mdi/monitor-dashboard.svg";
+            url = "https://zabbix.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Uptime Kuma";
+            subtitle = "Uptime monitoring";
+            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/uptime-kuma.png";
+            url = "https://uptime.marcpartensky.com";
+            target = "_blank";
+          }
+          {
+            name = "Homarr";
+            subtitle = "Dashboard";
+            logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/homarr.png";
+            url = "https://homarr.marcpartensky.com";
+            target = "_blank";
+          }
         ];
       }
     ];

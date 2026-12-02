@@ -110,8 +110,8 @@ in {
           }
           {
             title = "File";
-            description = "File sharing";
-            url = "https://fichier.marcpartensky.com";
+            description = "File manager";
+            url = "https://file.marcpartensky.com";
             icon = "filebrowser";
             target = "newtab";
           }
@@ -237,7 +237,7 @@ in {
           {
             title = "RentScout";
             description = "Rental listings";
-            url = "https://rentscout.marcpartensky.com";
+            url = "https://rent.marcpartensky.com";
             icon = "link";
             target = "newtab";
           }
