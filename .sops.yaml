@@ -366,3 +366,23 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # Firefox Sync storage (services/syncserver): the two secrets of the
+  # syncstorage-rs unit (SYNC_MASTER_SECRET, the signing key of the tokens it
+  # hands out, and SYNC_TOKENSERVER__FXA_METRICS_HASH_SECRET, the uid hash of
+  # the metrics). Dedicated file rather than tower.yml: it is written from
+  # tower with the PUBLIC key alone (no age private key needed).
+  # Tower only: the server (and its MariaDB) runs there.
+  - path_regex: secrets/firefox-sync\.yml$
+    key_groups:
+      - age:
+          - *tower
+  # Firefox Accounts self-hosted (services/fxa): the three shared secrets of
+  # the FxA stack (authsecret = the HMAC shared between the auth server and the
+  # oauth server, flowidkey, and the profile server bearer token). Written from
+  # tower with the public key alone; they end up in the compose file that the
+  # unit generates at activation time, never in the store.
+  # Tower only: the whole stack runs there.
+  - path_regex: secrets/fxa\.yml$
+    key_groups:
+      - age:
+          - *tower

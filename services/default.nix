@@ -177,7 +177,15 @@
     # first valid proof wins, everything is audited. See services/hermes-broker.
     ./hermes-broker
     # ./kanidm
-    # ./syncserver
+    # Firefox Sync storage + tokenserver (services/syncserver): sync.marcpartensky.com
+    # via Pangolin, MariaDB on tower, secrets in secrets/firefox-sync.yml.
+    ./syncserver
+    # Firefox Accounts self-hosted (services/fxa): the account server the Sync
+    # storage above verifies its tokens against, on
+    # www/api/oauth/profile.fxa.marcpartensky.com. It exists because the client
+    # has no OIDC option: signing in to Sync means the FxA WebChannel flow, and
+    # the tokenserver only knows FxA OAuth tokens. Secrets in secrets/fxa.yml.
+    ./fxa
     # ./newt # wait for flakes update
 
     # Remote desktop gateway & access (WIP, not enabled on any profile: the
