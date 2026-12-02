@@ -292,6 +292,13 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # FileBrowser Quantum (services/filebrowser-quantum): admin password of the
+  # file manager served on file.marcpartensky.com. Tower only: the container
+  # and the rendered dotenv live there.
+  - path_regex: secrets/filebrowser\.yml$
+    key_groups:
+      - age:
+          - *tower
 
   # Hermes AGENT secrets, mutualized: a single file for everything the
   # gateway needs (dashboard env, LLM keys, Matrix token, Pangolin key,

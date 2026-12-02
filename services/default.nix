@@ -150,6 +150,10 @@
     # Garage: S3 for build artifacts (replaces rustfs, removed for its
     # idle CPU) + S3 MCP on the hermes side.
     ./garage
+    # File manager on file.marcpartensky.com: FileBrowser Quantum (fork of
+    # filebrowser), replaces the legacy filebrowser of the old docker repo.
+    # The container itself lives in services/quadlets/containers.nix.
+    ./filebrowser-quantum
     # Phone photos (camera, WhatsApp, Messenger): tree on the
     # media dataset + S3 mirror in Garage, one bucket per source.
     ./photos

@@ -27,6 +27,26 @@
 {
   # ── Migrated (module already removed from the host conf) ────────────────────────
 
+  # FileBrowser Quantum (services/filebrowser-quantum): file manager served on
+  # file.marcpartensky.com. SYSTEM quadlet run as marc (uid 1000:100): a
+  # rootless container owned by hermes cannot read /home/marc (hermes has only
+  # --x on the directory). State and config.yaml in
+  # /var/lib/filebrowser-quantum, refreshed by the tmpfiles rule of the module.
+  filebrowser-quantum = {
+    migrated = true;
+    description = "FileBrowser Quantum (file.marcpartensky.com)";
+    image = "docker.io/gtstef/filebrowser:stable";
+    publish = ["127.0.0.1:8091:8080"];
+    user = "1000:100";
+    volumes = [
+      "/home/marc:/srv/home"
+      "/var/lib/filebrowser-quantum:/home/filebrowser/data"
+    ];
+    envFiles = ["/run/secrets/rendered/filebrowser.env"];
+    # No HealthCmd: the image guarantees neither curl nor wget. Health is
+    # checked by Pangolin on /health (declared in the module's blueprint).
+  };
+
   # ── To migrate (step 1 done by hand, step 2 not yet) ─────────────
 
   shlink-web-client = {
