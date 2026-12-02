@@ -3,6 +3,9 @@
   pkgs,
   lib,
   config,
+  # Which host this home is deployed on (flake.nix homeConfigurations): the
+  # agent browser is enabled on the laptop, not on tower.
+  hostName ? "tower",
   ...
 }: {
   imports = [
@@ -57,6 +60,11 @@
     ../../modules/home/kodi
     ../../modules/home/mpv
     ../../modules/home/zen-browser
+
+    # Ungoogled-Chromium driven over CDP by Hermes (the Zen prefs ported:
+    # policies, addons, Catppuccin theme). Enabled on the laptop only, cf
+    # `hostName` above; tower keeps its Kasm browser untouched.
+    ../../modules/home/chromium-hermes
     ../../modules/home/tor-browser
     # ../../modules/home/nxbt
     ../../modules/home/batsignal
@@ -77,6 +85,8 @@
     ../../modules/home/portfolio-optimizer
     ../../modules/home/option-pricer
   ];
+
+  my.chromiumHermes.enable = hostName != "tower";
 
   nixpkgs.config.electron.commandLineArgs =
     "--ozone-platform-hint=auto "

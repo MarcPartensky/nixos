@@ -1,6 +1,10 @@
 {inputs, config, lib, pkgs, ...}: {
   imports = [
     ../../hosts/laptop/disko.nix
+
+    # Mandatory Chromium policies of the agent browser (marc's Zen prefs
+    # ported): Chromium only reads them from the system.
+    ../../modules/nixos/chromium-hermes.nix
     ../../hosts/laptop/hardware-configuration.nix
     # Voice synthesis MCP server (Phonon, Kokoro, OmniVoice, Ming,
     # Chatterbox, Breeze): the engines, the weights and the RTX 3060 are on the
@@ -33,6 +37,13 @@
     # the Mac over the tailnet, GPU game mode). See the module.
     ../../hosts/laptop/gaming.nix
   ];
+
+  my.chromiumHermesPolicies.enable = true;
+
+  # marc's home profile is standalone on this host (HM=marc@laptop just home),
+  # so `nixos-rebuild switch` never reaches it: install the browser itself
+  # system-wide instead. Same core as the macOS side.
+  my.chromiumHermesPolicies.browser.enable = true;
 
   # Voice MCP server: the engines live in the ~/tts-bench test bench
   # (pip venvs, weights already downloaded) and the worker runs IN the interpreter

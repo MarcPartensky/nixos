@@ -7,6 +7,10 @@
 }: {
   imports = [
     inputs.steam-config-nix.nixosModules.default
+
+    # Mandatory Chromium policies of the agent browser (marc's Zen prefs
+    # ported): Chromium only reads them from the system.
+    ../../modules/nixos/chromium-hermes.nix
     inputs.disko.nixosModules.disko
     inputs.sops.nixosModules.sops
     ../../modules/nixos/nixos-rebuild-gated
@@ -44,6 +48,13 @@
     ../../modules/nixos/panel-idle-off
     ./switch-emu.nix
   ];
+
+  my.chromiumHermesPolicies.enable = true;
+
+  # marc's home profile is standalone on this host (HM=marc@deck just home),
+  # so `nixos-rebuild switch` never reaches it: install the browser itself
+  # system-wide instead. Same core as the macOS side.
+  my.chromiumHermesPolicies.browser.enable = true;
 
   services.windmillFleet = {
     enable = true;

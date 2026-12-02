@@ -32,7 +32,14 @@
     ../../modules/home/mpv
     ../../modules/home/zathura
     ../../modules/home/zen-browser
+
+    # Ungoogled-Chromium driven over CDP by Hermes, with marc's Zen prefs
+    # ported (policies, addons, Catppuccin theme). Started on demand:
+    # `ssh deck chromium-hermes-ensure`.
+    ../../modules/home/chromium-hermes
   ];
+
+  my.chromiumHermes.enable = true;
 
   programs.direnv = {
     enable = true;

@@ -29,7 +29,15 @@
     ../../modules/home-mac/hermes-skins
     ../../modules/home-mac/winnie
     # ../../modules/home-mac/autossh
+
+    # Ungoogled-Chromium driven over CDP by Hermes, with marc's Zen prefs
+    # ported (policies, addons, Catppuccin theme). It keeps port 9222, so the
+    # Mac stays the default browser target of the tunnels and scripts
+    # (modules/home-mac/chrome-hermes is now unused, left for reference).
+    ../../modules/home/chromium-hermes
   ];
+
+  my.chromiumHermes.enable = true;
 
   home.username = "marc";
   home.homeDirectory = pkgs.lib.mkForce (

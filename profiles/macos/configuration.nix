@@ -44,11 +44,14 @@ in {
     # LAN. The Mac's key is already authorized for root@rack.
     ../../modules/home-mac/autossh
 
-    # Chrome "agent" (visible window, dedicated profile ~/.chrome-hermes-agent,
-    # CDP on loopback 9222) driven by tower. Replaces the Firefox --marionette
-    # instance: that one advertised navigator.webdriver=true permanently and
-    # was detected by anti-bot checks.
-    ../../modules/home-mac/chrome-hermes
+    # Ungoogled-Chromium "agent" replaced modules/home-mac/chrome-hermes
+    # (Google Chrome + CDP Extensions.loadUnpacked on every start) on
+    # 30/11/2026: de-Googled, marc's Zen prefs carried by the managed
+    # policies, and --load-extension works so the addons are declarative.
+    # The module itself lives in modules/home/chromium-hermes (imported by
+    # home-manager.users.marc, cf users/mac/home.nix, and shared with the
+    # laptop and the deck); modules/home-mac/chrome-hermes is left for
+    # reference but no longer imported.
 
     # Marionette removed everywhere on 15/11/2026: no launchd agent
     # launches Firefox with --marionette anymore (measured: a Firefox --marionette advertises
@@ -186,6 +189,15 @@ in {
   system.activationScripts.pangolin-client.text = ''
     rm -rf /Applications/Pangolin.app
     cp -R ${pangolin-client}/Applications/Pangolin.app /Applications/
+  '';
+
+  # Mandatory Chromium policies of the agent browser (marc's Zen prefs
+  # ported, cf modules/home/chromium-hermes/policies.nix). macOS reads them
+  # from the managed preferences, i.e. a root-owned plist: like on Linux,
+  # Chromium ignores a user-level policies/managed directory.
+  system.activationScripts.chromiumHermesPolicies.text = ''
+    install -d -m 755 "/Library/Managed Preferences/marc"
+    install -m 644 ${pkgs.writeText "org.chromium.Chromium.plist" (import ../../modules/home/chromium-hermes/policies.nix { inherit (pkgs) lib; homeDirectory = "/Users/marc"; }).plist} "/Library/Managed Preferences/marc/org.chromium.Chromium.plist"
   '';
 
   # --- Xcode: manual installation, the rest is automatic ------------------
