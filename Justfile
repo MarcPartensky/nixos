@@ -160,7 +160,9 @@ mac:
     sudo nix --extra-experimental-features 'flakes nix-command' run nix-darwin -- switch --flake .#macos
 
 droid:
-    nix-on-droid switch --flake ~/.config/nixos#default
+    # Devices live in their own flake (droid/): the root flake declares path:
+    # inputs a device cannot fetch. NOD_DEVICE picks the profile (default=phone).
+    nix-on-droid switch --flake 'github:MarcPartensky/nixos?dir=droid#{{env("NOD_DEVICE", "default")}}' --option tarball-ttl 0
 
 install:
     nix-shell -p disko --run "disko -f .#laptop -m disko --argstr device /dev/diskname"

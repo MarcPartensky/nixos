@@ -299,6 +299,10 @@
         mcp-host-env = nixpkgs.legacyPackages.x86_64-linux.python3.withPackages (ps: [ps.fastmcp]);
         # Presence service (Rust): `nix build .#presence` without evaluating the NixOS conf.
         presence = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/presence/package.nix {};
+        # Sablier (Go, on-demand start / idle stop): `nix build .#sablier`.
+        sablier = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/sablier/package.nix {
+          go = nixpkgs.legacyPackages.x86_64-linux.go_1_27;
+        };
       };
 
     # Containers TAKEN OUT of the host conf (services/quadlets/containers.nix), read by
@@ -306,51 +310,33 @@
     # triggers no eval of the NixOS conf.
     deploy.containers = import ./services/quadlets/containers.nix;
 
-    # Nix-on-Droid devices. `default` = the phone (Xiaomi 13T Pro). Each
-    # device must have ITS OWN ports on the VPS loopback, otherwise the
-    # reverse tunnels fight over the same numbers (see nod-access in
-    # profiles/nix-on-droid/hermes-access.nix).
-    nixOnDroidConfigurations = let
-      mkNod = extraModules:
-        inputs.nix-on-droid.lib.nixOnDroidConfiguration {
-          # pkgs = import inputs.nixpkgs-droid {
-          pkgs = import inputs.nix-on-droid.inputs.nixpkgs {
-            system = "aarch64-linux";
-          };
-          extraSpecialArgs = {inherit inputs;};
-          # extraSpecialArgs = {
-          #   inputs = inputs // {
-          #     nixpkgs = inputs.nixpkgs-droid;
-          #     home-manager = inputs.home-manager-droid;
-          #     nixvim = inputs.nixvim-droid;
-          #   };
-          # };
-          modules =
-            [
-              # inputs.home-manager.nixosModules.default
-              ./profiles/nix-on-droid/configuration.nix
-              # ./users.nix
-            ]
-            ++ extraModules;
-        };
-    in {
-      default = mkNod [];
-      # Tablet: relay 2226, sshd published by wstunnel 2227, proxies 1083/1084.
-      tablet = mkNod [
-        {
-          nod-access = {
-            relayPort = 2226;
-            wsSshdPort = 2227;
-            wsSocksPort = 1083;
-            wsHttpPort = 1084;
-          };
-        }
-      ];
-    };
+    # Nix-on-Droid devices are declared in their OWN flake, `droid/flake.nix`:
+    #
+    #   nix-on-droid -F 'github:MarcPartensky/nixos?dir=droid#tablet' switch
+    #
+    # They cannot live here: Nix resolves and fetches EVERY input of a flake
+    # before evaluating any output, so a device installing from this flake first
+    # hits the `path:` inputs (local projects), e.g.
+    # `error: lock file contains a mutable lock path './projects/mnemo'`, or a
+    # path that only exists on tower. `droid/` declares public git inputs only
+    # and re-exports the same devices from
+    # profiles/nix-on-droid/configuration.nix; keep its ports in sync with
+    # nod-access (profiles/nix-on-droid/hermes-access.nix).
 
     homeConfigurations = {
       "marc" = inputs.home-manager.lib.homeManagerConfiguration {
-        extraSpecialArgs = {inherit inputs;};
+        extraSpecialArgs = {inherit inputs; hostName = "tower";};
+        pkgs = import nixpkgs {
+          system = "x86_64-linux";
+          overlays = [inputs.nur.overlays.default inputs.clawdbot.overlays.default];
+        };
+        modules = [./users/marc/home.nix];
+      };
+      # Same home as `marc`, deployed on the laptop: the agent browser
+      # (modules/home/chromium-hermes) is enabled there, not on tower.
+      # Deploy with `HM=marc@laptop just home`.
+      "marc@laptop" = inputs.home-manager.lib.homeManagerConfiguration {
+        extraSpecialArgs = {inherit inputs; hostName = "laptop";};
         pkgs = import nixpkgs {
           system = "x86_64-linux";
           overlays = [inputs.nur.overlays.default inputs.clawdbot.overlays.default];

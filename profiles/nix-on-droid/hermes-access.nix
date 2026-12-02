@@ -218,7 +218,7 @@ let
     #!${pkgs.runtimeShell}
     export PATH=/nix/var/nix/profiles/nix-on-droid/nix-on-droid-path/bin:$PATH
     cd ${home}
-    exec nix-on-droid switch --flake "git+https://github.com/MarcPartensky/nixos" --option tarball-ttl 0
+    exec nix-on-droid switch --flake "git+https://github.com/MarcPartensky/nixos?dir=droid" --option tarball-ttl 0
   '';
 
   phoneStatus = pkgs.writeScriptBin "phone-status" ''

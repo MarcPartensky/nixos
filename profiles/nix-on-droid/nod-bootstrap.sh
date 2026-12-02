@@ -10,7 +10,7 @@
 #   /nix/var/nix/profiles/nix-on-droid/nix-on-droid-path/bin/nod-bootstrap
 #
 # Variables (all optional):
-#   NOD_FLAKE     flake to deploy             (default github:MarcPartensky/nixos)
+#   NOD_FLAKE     flake to deploy             (default github:MarcPartensky/nixos?dir=droid)
 #   NOD_DEVICE    configuration attribute     (default: `default`)
 #   NOD_RELAY_KEY ed25519 relay key in base64, written to ~/.ssh/relay_ed25519
 #                 (without it, the device stays reachable via ssh on the LAN, :8023)
@@ -29,7 +29,7 @@ case "${1:-}" in
 esac
 
 NOD_HOME="${HOME:-/data/data/com.termux.nix/files/home}"
-NOD_FLAKE="${NOD_FLAKE:-github:MarcPartensky/nixos}"
+NOD_FLAKE="${NOD_FLAKE:-github:MarcPartensky/nixos?dir=droid}"
 NOD_DEVICE="${NOD_DEVICE:-}"
 NOD_TTL="${NOD_TTL:-0}"
 GEN_BIN=/nix/var/nix/profiles/nix-on-droid/nix-on-droid-path/bin
