@@ -52,7 +52,13 @@ in {
   ];
 
   services.hermes-webui = {
-    enable = true;
+    # DISABLED (02/12/2026): hermes.marcpartensky.com has been served by the
+    # official Webapp (services/hermes-webapp, proxy 9124) since 14/11/2026 and
+    # nothing opened port 9130 any more (measured: 0 ESTAB, 147 MB of RSS for a
+    # full agent stack on the pocket profile). The Pangolin blueprint below is
+    # kept on purpose: it carries the public route, now targeting the Webapp.
+    # Turn this back on only for a comparison; it would resurrect a third agent.
+    enable = false;
     # Upstream package + local patch: the WebUI only writes its session title at
     # the end of a run (and never if the run is interrupted), so the sidebar
     # shows the raw first message during the whole run. The Hermes engine
@@ -132,22 +138,25 @@ in {
 
   # Local proxy: the WebUI server checks the Host, and nginx is the only
   # loopback entry point. Same mechanism as services/hermes-dashboard.
-  services.nginx.virtualHosts."hermes-webui-proxy" = {
-    listen = [
-      {
-        addr = "127.0.0.1";
-        port = proxyPort;
-      }
-    ];
-    locations."/" = {
-      proxyPass = backendUrl;
-      proxyWebsockets = true;
-      extraConfig = ''
-        proxy_set_header Host ${backendHost};
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-        proxy_buffering off;
-      '';
+  # Gated on the service: a disabled WebUI must not keep a proxy port open.
+  services.nginx.virtualHosts = lib.mkIf config.services.hermes-webui.enable {
+    "hermes-webui-proxy" = {
+      listen = [
+        {
+          addr = "127.0.0.1";
+          port = proxyPort;
+        }
+      ];
+      locations."/" = {
+        proxyPass = backendUrl;
+        proxyWebsockets = true;
+        extraConfig = ''
+          proxy_set_header Host ${backendHost};
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+          proxy_buffering off;
+        '';
+      };
     };
   };
 

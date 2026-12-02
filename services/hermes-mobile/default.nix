@@ -104,7 +104,12 @@ in {
         "${profileDir}/mobile-serve.env"
       ];
 
-      ExecStart = "${config.services.hermes-agent.package}/bin/hermes serve --isolated --port ${toString backendPort} --host 127.0.0.1";
+      # Single backend for every human client (02/12/2026): without --isolated
+      # this is the machine-level server, the one the Desktop attaches to as a
+      # remote gateway and the one the phone reaches through Pangolin. With
+      # --isolated each window/profile got its own dedicated server instead,
+      # which is exactly how tower ended up running five of them.
+      ExecStart = "${config.services.hermes-agent.package}/bin/hermes serve --port ${toString backendPort} --host 127.0.0.1";
 
       Restart = "on-failure";
       RestartSec = 5;
@@ -225,7 +230,38 @@ in {
     ];
   };
 
-  # Safeguard: these ports must never be opened on the LAN.
+  # Canonical name for the same backend (02/12/2026). `hermes-mobile-serve`
+  # stopped being the mobile app's private backend: it is now the machine-level
+  # server every human client attaches to (phone, macOS Desktop as a remote
+  # gateway, browser). `hermes-pocket` stays published until marc has moved his
+  # clients over, so the rename costs no downtime; then it can go.
+  services.newt.blueprint.proxy-resources.hermes-agent = {
+    name = "hermes-agent";
+    protocol = "http";
+    full-domain = "ai.marcpartensky.com";
+    targets = [
+      {
+        hostname = "127.0.0.1";
+        port = proxyPort;
+        method = "http";
+        healthcheck = {
+          enabled = true;
+          hostname = "127.0.0.1";
+          port = proxyPort;
+          path = "/api/status";
+          scheme = "http";
+          mode = "http";
+          method = "GET";
+          interval = 30;
+          unhealthy-interval = 30;
+          timeout = 5;
+          healthy-threshold = 1;
+          unhealthy-threshold = 3;
+        };
+      }
+    ];
+  };
+
   assertions = [
     {
       assertion = !(lib.elem backendPort config.networking.firewall.allowedTCPPorts);
