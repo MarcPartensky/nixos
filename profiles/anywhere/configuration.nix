@@ -67,6 +67,10 @@
     # ./services/chhoto
     ../../services/eternal-terminal
     ../../services/stalwart
+    # Roundcube webmail: Stalwart ships no web UI for READING mail (its
+    # built-in panel is the admin console), so the reading interface is a
+    # separate application, published as mail.marcpartensky.com.
+    ../../services/webmail
     # ygg-mesh private network (Yggdrasil via Tor + direct LAN link), members:
     # tower, anywhere, deck. See services/ygg-mesh/default.nix.
     ../../services/ygg-mesh
