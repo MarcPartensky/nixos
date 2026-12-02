@@ -205,6 +205,13 @@ in
       "::1/128"
       "100.100.100.100/32" # MagicDNS, to resolve the laptop name
       "100.64.0.4/32" # laptop: immich-machine-learning on GPU
+      # Zitadel (OIDC discovery + token endpoint): the Immich login page
+      # calls /api/oauth/authorize, which fetches
+      # https://auth.marcpartensky.com/.well-known/openid-configuration.
+      # Without this the fetch times out (ConnectTimeoutError, 10 s) and
+      # the Zitadel button spins forever with a 500. The name resolves to
+      # the Pangolin VPS public IP; update this if the VPS IP changes.
+      "104.129.12.158/32"
     ];
   };
 
