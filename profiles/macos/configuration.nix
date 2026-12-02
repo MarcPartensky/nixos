@@ -4,6 +4,14 @@
   inputs,
   ...
 }: let
+  # macOS keyboard remapping, in ONE place: `hidutil property --set
+  # UserKeyMapping` REPLACES the whole array, so every mapping must be listed
+  # together or it is silently dropped (the "keyboard" activation script of
+  # nix-darwin rewrites the array with the Caps Lock pair alone, hence the
+  # re-application at the end of the activation below).
+  #   30064771129 = 0x700000039 Caps Lock -> 30064771113 = 0x700000029 Escape
+  #   30064771299 = 0x7000000E3 left Command -> 30064771303 = 0x7000000E7 right Command
+  userKeyMapping = ''{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":30064771129,"HIDKeyboardModifierMappingDst":30064771113},{"HIDKeyboardModifierMappingSrc":30064771299,"HIDKeyboardModifierMappingDst":30064771303}]}'';
   # Pangolin VPN client for macOS: extracted from the official .dmg (fosrl/apple).
   # Update: bump version + hash (`nix store prefetch-file --json <url>`).
   pangolin-client = pkgs.stdenvNoCC.mkDerivation {
@@ -100,6 +108,38 @@ in {
   system.keyboard = {
     enableKeyMapping = true;
     remapCapsLockToEscape = true;
+  };
+
+  # --- Keyboard: the left Command must behave as the right one ------------
+  # TigerVNC's macOS client deliberately swaps the modifiers, because on macOS
+  # Option is a COMPOSE key (Option+E = e-acute, Option+Space = non-breaking
+  # space), not an Alt: it is therefore sent as Mode_switch / ISO_Level3_Shift
+  # (the AltGr keysyms), which is the correct equivalent on the server side.
+  # That leaves no Alt for the X11/Wayland window-manager shortcuts, so the
+  # LEFT Command is sent as Alt_L (the reflex "Cmd+Tab switches windows" keeps
+  # working on a Linux desktop), and the RIGHT Command as Super_L (the Windows
+  # key, the same convention as Parallels and VMware Fusion). Documented in the
+  # TigerVNC wiki and issues #721 / #1007; the mapping is NOT configurable in
+  # the client.
+  # Consequence for niri: its mod-key is Super, so the left Cmd never triggered
+  # a bind (Cmd+Space arrived as Alt+Space, hence no overview).
+  # hidutil remaps the left Command to the right Command at the HID level, and
+  # macOS makes no difference between the two (no effect on any other app), so
+  # TigerVNC now sends Super_L for both keys. Two re-applications, because the
+  # HID property is runtime state: it does not survive a reboot, and the
+  # "keyboard" script of every activation rewrites it with the Caps Lock pair.
+  # postActivation = the hook nix-darwin runs after every other script (it was
+  # named extraPostActivation before, hence the assertion error if you use it).
+  system.activationScripts.postActivation.text = ''
+    /usr/bin/hidutil property --set '${userKeyMapping}' > /dev/null
+  '';
+  launchd.user.agents.cmd-left-as-right = {
+    serviceConfig = {
+      ProgramArguments = ["/usr/bin/hidutil" "property" "--set" userKeyMapping];
+      RunAtLoad = true;
+      StandardOutPath = "/tmp/hidutil-cmd-left-as-right.log";
+      StandardErrorPath = "/tmp/hidutil-cmd-left-as-right.err";
+    };
   };
 
   system.primaryUser = "marc";
