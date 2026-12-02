@@ -152,10 +152,13 @@ in {
     # background job governor no longer loosens the caps when marc will
     # soon need the machine). Contract unchanged: devices.json.
     ../../services/presence
-    # LLM usage dashboard (usage.marcpartensky.com, without Pangolin SSO): balance and
-    # OpenRouter spend per model / key / day, plus the direct balances
-    # (Moonshot) and subscriptions outside OpenRouter. Reads /api/v1/analytics.
-    ../../services/usage-dashboard
+    # LLM usage dashboard (usage.marcpartensky.com, without Pangolin SSO):
+    # balance and spend per model / provider / day. Everything lives in its own
+    # repository (/home/marc/git/usage, Rust): this only imports the module.
+    # It no longer reads the OpenRouter analytics as a primary source: it joins
+    # what Hermes recorded (state.db + agent log) with the billing balances and
+    # reprices the same work on the arbitrage candidates.
+    inputs.usage.nixosModules.default
     # Spending tracking page (finance.marcpartensky.com, Pangolin SSO):
     # reads /var/lib/hermes/workspace/finance/dashboard.json, written every morning
     # by the cron "Daily finances recap" (Wise + Chase via SimpleFIN).
@@ -254,6 +257,16 @@ in {
   # /var/lib/hermes/mnemo/mnemo-oci.tar; the module imports it into containerd.
   # Nothing compiles Rust on tower.
   services.mnemo.enable = true;
+
+  # LLM usage dashboard (usage.marcpartensky.com): own repo, the module comes
+  # from the usage flake. The secrets stay here, in the encrypted files that
+  # already hold them: the module only declares which value each unit reads.
+  services.usageDashboard = {
+    enable = true;
+    sopsFile = ../../secrets/usage-dashboard.yml;
+    deepseekSopsFile = ../../secrets/deepseek.yml;
+    geminiSopsFile = ../../secrets/hermes-gemini.yml;
+  };
 
   # marc's presence (Rust): devices, location, forecast, CPU reservation.
   services.presence.enable = true;

@@ -159,6 +159,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # usage: LLM usage dashboard (usage.marcpartensky.com). Rust rewrite of the
+    # Python that used to live in services/usage-dashboard/; own repo, own
+    # flake, same systemd units and the same JSON contract. follows nixpkgs so
+    # the package is built once, with the host's pkgs (on the laptop builder,
+    # never on tower).
+    usage = {
+      url = "path:/home/marc/git/usage";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # YouTube Music TUI clients (see modules/home/{ytm-player,yututui,yt-collate,youtube-music-cli})
     ytm-player = {
       url = "github:peternaame-boop/ytm-player";

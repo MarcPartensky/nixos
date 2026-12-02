@@ -26,13 +26,20 @@ the session is kept to the token, only the distribution over time is
 approximated: this is stated explicitly in the footer of the web page. The
 sum of a session's rows gives back exactly the window total, so
 the per-session view cannot diverge from the totals per model.
+
+Days are LOCAL calendar days (the host timezone, America/New_York on tower):
+the page's "today" must be marc's day. Bucketing by UTC would move the day
+boundary to 19:00 local, i.e. in the middle of an evening of work. Only the
+ISO timestamps (last_seen, generated_at) stay in UTC.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
+import statistics
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -42,6 +49,7 @@ import providers as prov
 HOME = os.environ.get("AGENT_USAGE_HOME", "/var/lib/hermes/.hermes")
 OUT = os.environ.get("AGENT_USAGE_OUT", "/var/lib/usage-dashboard-agent/agent-usage.json")
 WINDOW_DAYS = int(os.environ.get("AGENT_USAGE_WINDOW_DAYS", "90"))
+LOG_DIR = os.environ.get("AGENT_USAGE_LOG_DIR", "")
 
 SQL_USAGE = """
 SELECT u.session_id, u.model, u.billing_provider, u.billing_base_url, u.task,
@@ -54,9 +62,9 @@ LEFT JOIN sessions s ON s.id = u.session_id
 WHERE COALESCE(u.last_seen, u.first_seen) >= ?
 """
 
-# Daily weight = number of messages of the session that day.
+# Daily weight = number of messages of the session that day (local day).
 SQL_WEIGHTS = """
-SELECT m.session_id, date(m.timestamp, 'unixepoch') AS d, count(*) AS n
+SELECT m.session_id, date(m.timestamp, 'unixepoch', 'localtime') AS d, count(*) AS n
 FROM messages m
 WHERE m.timestamp >= ? AND m.active = 1
   AND m.session_id IN (
@@ -66,13 +74,110 @@ WHERE m.timestamp >= ? AND m.active = 1
 GROUP BY 1, 2
 """
 
+# One line per API call in agent.log, with the upstream that actually served it.
+# The upstream is what makes a REAL price possible: Hermes prices an OpenRouter
+# row from the model-level catalog (/api/v1/models, one cache_read rate for the
+# whole model), while the endpoint that serves it bills its own rate -- 0.018
+# against 0.0042 $/M on deepseek-v4.1-flash, i.e. 4x on a mix that is 96 %
+# cache reads.
+LOG_LINE = re.compile(
+    r"^(?P<ts>\S+ \S+).*?API call #\d+: model=(?P<model>\S+) provider=(?P<prov>\S+) "
+    r"in=(?P<tin>\d+) out=(?P<out>\d+) total=\d+ latency=(?P<lat>[0-9.]+)s "
+    r"cache=(?P<cr>\d+)/(?P<ctot>\d+)"
+    r"(?:.*?upstream=(?P<up>\S+))?"
+)
+
+
+def _percentile(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, max(0, int(q * len(ordered)) - 1))]
+
+
+def read_speed(directory: str) -> dict:
+    """Throughput really obtained, per model and per upstream, from the logs.
+
+    `agent.log` carries one line per API call with the output tokens, the
+    latency and the upstream that served it, so this is the measured past, not
+    a vendor claim. The window is whatever the rotations still hold (a couple of
+    days): the first and last stamp are returned with it, never implied.
+    """
+    if not directory:
+        return {}
+    paths = [
+        path
+        for path in tuple(
+            os.path.join(directory, "agent.log.%d" % i) for i in (4, 3, 2, 1)
+        ) + (os.path.join(directory, "agent.log"),)
+        if os.path.exists(path)
+    ]
+    if not paths:
+        return {}
+    calls: dict[str, list] = defaultdict(list)
+    upstreams: dict[str, int] = defaultdict(int)
+    first = last = None
+    for path in paths:
+        try:
+            handle = open(path, encoding="utf8", errors="ignore")
+        except OSError:
+            continue
+        with handle:
+            for line in handle:
+                match = LOG_LINE.search(line)
+                if not match:
+                    continue
+                key = "%s|%s" % (match["model"], match["prov"])
+                if first is None:
+                    first = match["ts"]
+                last = match["ts"]
+                calls[key].append(
+                    (int(match["out"]), float(match["lat"]), int(match["cr"]), int(match["ctot"]))
+                )
+                if match["up"]:
+                    upstreams["%s|%s" % (key, match["up"])] += 1
+
+    speed: dict[str, dict] = {}
+    for key, rows in calls.items():
+        tokens_out = sum(r[0] for r in rows)
+        seconds = sum(r[1] for r in rows)
+        per_call = [r[0] / r[1] for r in rows if r[0] >= 50 and r[1] > 0]
+        latencies = [r[1] for r in rows]
+        # Three slices, because the fixed floor (TTFT + prefill) hides the real
+        # generation rate: under 100 output tokens the call measures the floor,
+        # above 1000 it measures the decode.
+        generation = [r for r in rows if r[0] >= 1000]
+        speed[key] = {
+            "calls": len(rows),
+            "tokens_out": tokens_out,
+            "seconds": round(seconds, 1),
+            "tok_s": round(tokens_out / seconds, 1) if seconds > 0 else None,
+            "tok_s_median": round(statistics.median(per_call), 1) if per_call else None,
+            "latency_median": round(statistics.median(latencies), 2) if latencies else None,
+            "latency_p90": round(_percentile(latencies, 0.9), 2) if latencies else None,
+            "tok_s_generation": round(
+                sum(r[0] for r in generation) / sum(r[1] for r in generation), 1
+            )
+            if generation and sum(r[1] for r in generation) > 0
+            else None,
+        }
+    if not speed:
+        return {}
+    return {"window": {"first": first, "last": last}, "models": speed,
+            "upstreams": dict(sorted(upstreams.items(), key=lambda kv: -kv[1])[:40])}
+
 
 def _iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _day(ts: float | None) -> str:
-    moment = datetime.fromtimestamp(ts or time.time(), timezone.utc)
+    """Local calendar day: the day marc lives in, not the UTC day.
+
+    Bucketing by UTC would make "today" switch over at 19:00 in New York,
+    which is exactly the moment the page is looked at.
+    """
+    moment = datetime.fromtimestamp(ts or time.time())
     return moment.strftime("%Y-%m-%d")
 
 
@@ -144,11 +249,13 @@ def attribute(row, weights: dict, cut_day: str) -> list[tuple[str, float]]:
 
 def grouped_window(daily: dict, keep) -> dict[str, list]:
     """Sum of the series (key, day) over the retained days, grouped by key."""
-    out: dict[str, list] = defaultdict(lambda: [0.0, 0.0, 0.0])
+    out: dict[str, list] = {}
     for (name, day), values in daily.items():
         if not keep(day):
             continue
-        slot = out[name]
+        slot = out.get(name)
+        if slot is None:
+            slot = out[name] = [0.0] * len(values)
         for i, value in enumerate(values):
             slot[i] += value
     return out
@@ -156,9 +263,12 @@ def grouped_window(daily: dict, keep) -> dict[str, list]:
 
 def main() -> None:
     now = datetime.now(timezone.utc)
+    # Days are LOCAL days (the collector inherits the host timezone): "today"
+    # must be marc's day, not the UTC day. The ISO stamps stay UTC.
+    local = datetime.now().astimezone()
     cut = (now - timedelta(days=WINDOW_DAYS)).timestamp()
-    cut_day = (now - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%d")
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    cut_day = (local - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%d")
+    today = local.replace(hour=0, minute=0, second=0, microsecond=0)
 
     # series[date][provider] = [cost, tokens, calls]
     series: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0, 0.0]))
@@ -170,8 +280,15 @@ def main() -> None:
     model_meta: dict[tuple[str, str], dict] = {}
     # source_daily[(surface, date)] = [cost, tokens, calls]
     source_daily: dict[tuple[str, str], list] = defaultdict(lambda: [0.0, 0.0, 0.0])
-    # task_daily[(task, date)] = [cost, tokens, calls]
-    task_daily: dict[tuple[str, str], list] = defaultdict(lambda: [0.0, 0.0, 0.0])
+    # task_daily[(task, date)] = [cost, tokens, calls, input, output, cache_read,
+    #                             cache_write, reasoning, aux_cost]
+    task_daily: dict[tuple[str, str], list] = defaultdict(lambda: [0.0] * 9)
+    # task_model_daily[(task, provider, model)][date] = [cost, input, output,
+    #   cache_read, cache_write, calls, reasoning] : the real token mix of a
+    #   task, which is what an arbitrage ("same task, another model") reprices.
+    task_model_daily: dict[tuple[str, str, str], dict[str, list]] = defaultdict(
+        lambda: defaultdict(lambda: [0.0] * 7)
+    )
     total_daily: dict[str, list] = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
     # session_daily[session][date] = [cost, tokens, calls] : the per-session view
     # is broken down on the same axis as the graph, so the browser can
@@ -268,6 +385,21 @@ def main() -> None:
                     kslot[0] += cost * frac
                     kslot[1] += tokens * frac
                     kslot[2] += _num(row["api_call_count"]) * frac
+                    kslot[3] += tokens_in * frac
+                    kslot[4] += tokens_out * frac
+                    kslot[5] += cache_read * frac
+                    kslot[6] += cache_write * frac
+                    kslot[7] += _num(row["reasoning_tokens"]) * frac
+                    kslot[8] += aux_cost * frac
+
+                    tmslot = task_model_daily[(task, pid, model)][day]
+                    tmslot[0] += cost * frac
+                    tmslot[1] += tokens_in * frac
+                    tmslot[2] += tokens_out * frac
+                    tmslot[3] += cache_read * frac
+                    tmslot[4] += cache_write * frac
+                    tmslot[5] += _num(row["api_call_count"]) * frac
+                    tmslot[6] += _num(row["reasoning_tokens"]) * frac
 
                 session_slot = session_daily[sid][day]
                 session_slot[0] += cost * frac
@@ -276,7 +408,7 @@ def main() -> None:
 
     # Continuous axis: all days of the window, even empty ones.
     days: list[str] = []
-    cursor = datetime.strptime(cut_day, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    cursor = datetime.strptime(cut_day, "%Y-%m-%d")
     last = today.strftime("%Y-%m-%d")
     while cursor.strftime("%Y-%m-%d") <= last:
         days.append(cursor.strftime("%Y-%m-%d"))
@@ -370,12 +502,47 @@ def main() -> None:
                     "cost": round(v[0], 6),
                     "tokens": int(round(v[1])),
                     "calls": int(round(v[2])),
+                    "tokens_in": int(round(v[3])),
+                    "tokens_out": int(round(v[4])),
+                    "cache_read": int(round(v[5])),
+                    "cache_write": int(round(v[6])),
+                    "reasoning": int(round(v[7])),
                 }
                 for task, v in grouped_window(task_daily, keep).items()
             ),
             key=lambda t: t["cost"],
             reverse=True,
         )
+
+        # Same task, broken down by model: the arbitrage needs the real mix of
+        # the task, not an average over all of Hermes's usage.
+        task_models = []
+        for (task, pid, model), per_day in task_model_daily.items():
+            agg = [0.0] * 7
+            used = False
+            for day, values in per_day.items():
+                if not keep(day):
+                    continue
+                used = True
+                for i, value in enumerate(values):
+                    agg[i] += value
+            if not used:
+                continue
+            task_models.append(
+                {
+                    "task": task,
+                    "provider": pid,
+                    "model": model,
+                    "cost": round(agg[0], 6),
+                    "tokens_in": int(round(agg[1])),
+                    "tokens_out": int(round(agg[2])),
+                    "cache_read": int(round(agg[3])),
+                    "cache_write": int(round(agg[4])),
+                    "calls": int(round(agg[5])),
+                    "reasoning": int(round(agg[6])),
+                }
+            )
+        task_models.sort(key=lambda r: (r["task"], -r["cost"]))
 
         total = [0.0, 0.0, 0.0, 0.0]
         for day, values in total_daily.items():
@@ -388,6 +555,7 @@ def main() -> None:
             "models": models,
             "sources": sources_out,
             "tasks": tasks,
+            "task_models": task_models,
             "totals": {
                 "cost": round(total[0], 6),
                 "tokens": int(round(total[1])),
@@ -398,7 +566,7 @@ def main() -> None:
 
     # Per-session view: one entry per session, with the same daily
     # breakdown as the graph axis. The browser sums the days of the
-    # chosen window, so changing window (24 h, 7, 30, 90 d) requires
+    # chosen window, so changing window (today, 7, 30, 90 d) requires
     # no new collection. Sessions with no cost or token (old
     # rows without a known rate) are dropped: they would teach nothing.
     sessions_out: list[dict] = []
@@ -439,6 +607,13 @@ def main() -> None:
         "series_model": series_model,
         "sessions": sessions_out,
         "windows": windows,
+        # Measured throughput per model, read from the agent logs (see read_speed):
+        # the arbitrage compares a model's real speed, never a vendor claim.
+        "speed": read_speed(LOG_DIR),
+        # Local day of this collection and its timezone name: the page labels
+        # its "today" block from them instead of guessing on the browser clock.
+        "today": today.strftime("%Y-%m-%d"),
+        "timezone": local.tzname() or "",
     }
 
     os.makedirs(os.path.dirname(OUT) or ".", exist_ok=True)

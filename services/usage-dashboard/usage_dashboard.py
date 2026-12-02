@@ -36,6 +36,7 @@ from __future__ import annotations
 import gzip
 import ipaddress
 import json
+import math
 import os
 import re
 import threading
@@ -45,6 +46,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import arbitrage
 import providers as prov
 
 HOST = os.environ.get("USAGE_DASHBOARD_HOST", "0.0.0.0")
@@ -211,18 +213,29 @@ def load_history() -> dict:
 
 
 def record_samples(samples: dict, balances: dict[str, dict], now: datetime) -> dict:
-    """Adds one point per provider (at most one per hour) and prunes the old ones."""
+    """Adds one point per provider and per hour, and prunes the old ones.
+
+    The stamp of a point is the start of its hour. Rewriting the last point with
+    the current time at every pass -- and the service passes every REFRESH
+    seconds, far more often than an hour -- used to push that stamp forward
+    forever: no new point was ever appended, so the history never grew past the
+    handful of points created at service restarts. The consumption deduced from
+    it (consumption()) then rested on 4 points over 15 days.
+    """
     stamp = now.timestamp()
+    bucket = math.floor(stamp / SAMPLE_EVERY) * SAMPLE_EVERY
     cut = stamp - SAMPLE_KEEP_DAYS * 86400
     for pid, balance in balances.items():
         amount = balance.get("amount")
         if amount is None:
             continue
         points = [p for p in samples.get(pid, []) if isinstance(p, list) and len(p) >= 2 and p[0] >= cut]
-        if points and stamp - points[-1][0] < SAMPLE_EVERY:
-            points[-1] = [stamp, round(float(amount), 6)]
+        value = round(float(amount), 6)
+        if points and points[-1][0] >= bucket:
+            # Same hour: refresh the value, keep the hour it belongs to.
+            points[-1] = [points[-1][0], value]
         else:
-            points.append([stamp, round(float(amount), 6)])
+            points.append([bucket, value])
         samples[pid] = points
     return samples
 
@@ -586,6 +599,64 @@ def provider_rollup(agent: dict) -> dict[str, dict[str, dict]]:
     return rollup
 
 
+def endpoint_costs(agent: dict, arb: dict) -> dict:
+    """What each OpenRouter model really cost, at the rate of the endpoint that served it.
+
+    Hermes writes ``estimated_cost_usd`` from the model-level catalog of
+    OpenRouter, which carries ONE cache-read rate for the whole model. The
+    upstream named in the agent log bills its own, and since a cache read is
+    96 % of the input on the deepseek workload, the recorded figure lands well
+    above the invoice. Repricing the same tokens at the endpoint's published
+    rate gives the number the provider actually charged.
+    """
+    prices = arb.get("endpoint_prices") or {}
+    if not prices:
+        return {"status": "unavailable", "windows": {}}
+    out: dict = {"status": "ok", "models": prices, "windows": {}}
+    for span, window in (agent.get("windows") or {}).items():
+        recorded = priced = 0.0
+        rows = []
+        for row in window.get("models") or []:
+            # Only the OpenRouter rows: the same model slug also appears for the
+            # direct DeepSeek API, which bills its own rates and is not what the
+            # endpoint prices describe.
+            if row.get("provider") != "openrouter":
+                continue
+            meta = prices.get(row["model"])
+            if not meta:
+                continue
+            price = meta["price"]
+            cost = (
+                row.get("tokens_in", 0) * price["in"]
+                + row.get("tokens_out", 0) * price["out"]
+                + row.get("cache_read", 0) * price["cache_read"]
+                + row.get("cache_write", 0) * price["cache_write"]
+            ) / 1_000_000
+            recorded += row["cost"]
+            priced += cost
+            rows.append(
+                {
+                    "model": row["model"],
+                    "provider": meta["provider"],
+                    "tag": meta.get("tag"),
+                    "recorded": round(row["cost"], 4),
+                    "endpoint": round(cost, 4),
+                    "calls": row.get("calls"),
+                    "price": price,
+                    "calls_seen": meta.get("calls_seen"),
+                }
+            )
+        if rows:
+            rows.sort(key=lambda r: -r["recorded"])
+            out["windows"][span] = {
+                "recorded": round(recorded, 4),
+                "endpoint": round(priced, 4),
+                "ratio": round(recorded / priced, 2) if priced > 0 else None,
+                "models": rows,
+            }
+    return out
+
+
 def collect() -> dict:
     now = datetime.now(timezone.utc)
     payload: dict = {
@@ -646,6 +717,10 @@ def collect() -> dict:
             "age_seconds": age,
             "window_days": agent.get("window_days"),
             "homes": agent.get("homes") or [],
+            # Local day of the last collection and its timezone name: the page
+            # labels its "today" block with them (see index.html).
+            "today": agent.get("today"),
+            "timezone": agent.get("timezone"),
         }
         note("hermes/usage", "ok", None if (age is None or age < 1800) else f"collection {age // 60} min old")
 
@@ -810,6 +885,13 @@ def collect() -> dict:
             -(p["month"].get("cost") or 0),
         )
     )
+
+    # Arbitrage: the LMArena candidates repriced on the real token mix of each
+    # Hermes task, plus the real rate of the upstream that served each model.
+    # Two slow HTTP fetches behind it, so a background thread builds it and this
+    # only reads its cache: a page load never waits for it.
+    payload["arbitrage"] = arbitrage.load(AGENT_FILE)
+    payload["endpoint_costs"] = endpoint_costs(agent, payload["arbitrage"])
     return payload
 
 
@@ -935,6 +1017,11 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     threading.Thread(target=worker, daemon=True).start()
+    # The arbitrage costs two slow HTTP fetches (LMArena paginated, OpenRouter
+    # endpoints). It runs on its own thread and its own TTL, so the collection
+    # loop and the page keep their cadence whatever the network does.
+    if AGENT_FILE and arbitrage.ENABLED:
+        threading.Thread(target=arbitrage.refresh_loop, args=(AGENT_FILE,), daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"[usage-dashboard] http://{HOST}:{PORT} (refresh {REFRESH:.0f}s)", flush=True)
     server.serve_forever()

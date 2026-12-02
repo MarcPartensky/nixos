@@ -77,7 +77,7 @@ in {
       type = lib.types.ints.positive;
       default = 90;
       description = ''
-        Largest window analyzed (days): the page offers 24 h, 7, 30 and
+        Largest window analyzed (days): the page offers today, 7, 30 and
         this value. The daily series cover the whole window, the
         browser slices it, so a single collection is enough for all choices.
       '';
@@ -121,6 +121,65 @@ in {
         as is in the "Outside OpenRouter" section. A null amount shows
         "subscription" without a number: nothing is guessed here.
       '';
+    };
+    arbitrage = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Reprices each Hermes task on the LMArena leaderboard: the real token
+          mix of a task (cache reads included) applied to the published rate of
+          the cheapest zero-retention endpoint that would serve another model.
+          Two slow HTTP fetches, run in the background, never on the request
+          path. Disable it to keep the page strictly on the billing APIs.
+        '';
+      };
+      candidates = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 60;
+        description = "How deep into the LMArena ranking to look for candidates.";
+      };
+      ttlSeconds = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 21600;
+        description = ''
+          Lifetime of the arbitrage cache. Six hours: the LMArena ranking is
+          published daily and the endpoint prices move slowly, while a shorter
+          TTL would hammer the Hugging Face dataset server.
+        '';
+      };
+    };
+    speedProbe = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Measures the real decode speed of the arbitrage candidates, one
+          fixed call each, and folds the result back into the arbitrage.
+          OpenRouter no longer publishes a throughput (every endpoint answers
+          null), and the LMArena ranking says nothing about speed, so this is
+          the only source for a model Marc does not run. It spends money on
+          the account: a few cents per run, bounded by speedProbe.limit.
+        '';
+      };
+      limit = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 24;
+        description = "How many candidates to probe per run (the top of the ranking).";
+      };
+      maxTokens = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 256;
+        description = ''
+          Output length of the probe call. Long enough that the decode rate is
+          not drowned by the prefill, short enough to cost cents.
+        '';
+      };
+      schedule = lib.mkOption {
+        type = lib.types.str;
+        default = "*-*-* 05:20:00";
+        description = "systemd OnCalendar for the probe (a daily run by default).";
+      };
     };
   };
 
@@ -206,6 +265,11 @@ in {
           "USAGE_DASHBOARD_REFRESH=${toString cfg.refreshSeconds}"
           "USAGE_DASHBOARD_WINDOW_DAYS=${toString cfg.windowDays}"
           "USAGE_DASHBOARD_SUBSCRIPTIONS=${builtins.toJSON cfg.subscriptions}"
+          "USAGE_DASHBOARD_ARBITRAGE_CACHE=/var/lib/usage-dashboard/arbitrage.json"
+          "USAGE_DASHBOARD_SPEED_FILE=/var/lib/usage-dashboard/speed.json"
+          "USAGE_DASHBOARD_ARBITRAGE=${if cfg.arbitrage.enable then "1" else "0"}"
+          "USAGE_DASHBOARD_ARBITRAGE_CANDIDATES=${toString cfg.arbitrage.candidates}"
+          "USAGE_DASHBOARD_ARBITRAGE_TTL=${toString cfg.arbitrage.ttlSeconds}"
         ];
         StateDirectory = "usage-dashboard";
         StateDirectoryMode = "0750";
@@ -256,6 +320,11 @@ in {
           "AGENT_USAGE_HOME=${cfg.hermesHome}/.hermes"
           "AGENT_USAGE_OUT=/var/lib/usage-dashboard-agent/agent-usage.json"
           "AGENT_USAGE_WINDOW_DAYS=${toString cfg.windowDays}"
+          # The agent log is where the upstream that served each call is named
+          # (upstream=DeepInfra) and where the real decode speed of each model
+          # can be read back. Without it the page falls back to the catalog
+          # price, which on a cache-heavy workload runs 3 to 4x the invoice.
+          "AGENT_USAGE_LOG_DIR=${cfg.hermesHome}/.hermes/logs"
         ];
         TimeoutStartSec = "120";
 
@@ -287,6 +356,61 @@ in {
         OnBootSec = "90s";
         OnUnitActiveSec = "300s";
         AccuracySec = "30s";
+      };
+    };
+
+    # Real decode speed of the arbitrage candidates: one fixed call each, on the
+    # endpoint the router would actually pick, pinned with provider.only so the
+    # number belongs to that upstream and not to a lucky load balance. It writes
+    # speed.json back into the arbitrage cache, and the page reads it from there.
+    systemd.services.usage-dashboard-speed = lib.mkIf cfg.speedProbe.enable {
+      description = "Measures the decode speed of the arbitrage candidates";
+      after = ["network-online.target"];
+      wants = ["network-online.target"];
+      serviceConfig = {
+        Type = "oneshot";
+        User = "usage-dash";
+        Group = "usage-dash";
+        StateDirectory = "usage-dashboard";
+        StateDirectoryMode = "0750";
+        WorkingDirectory = "${./.}";
+        Environment = [
+          "USAGE_DASHBOARD_SPEED_FILE=/var/lib/usage-dashboard/speed.json"
+          "USAGE_DASHBOARD_ARBITRAGE_CACHE=/var/lib/usage-dashboard/arbitrage.json"
+          "USAGE_DASHBOARD_ARBITRAGE_CANDIDATES=${toString cfg.arbitrage.candidates}"
+          "USAGE_DASHBOARD_SPEED_LIMIT=${toString cfg.speedProbe.limit}"
+          "USAGE_DASHBOARD_SPEED_MAX_TOKENS=${toString cfg.speedProbe.maxTokens}"
+          "USAGE_DASHBOARD_INFERENCE_KEY_FILE=${config.sops.secrets."usage-dashboard/inference_key".path}"
+        ];
+        ExecStart = "${pkgs.python3}/bin/python3 ${./speed_probe.py}";
+        TimeoutStartSec = "600";
+
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictAddressFamilies = ["AF_INET" "AF_INET6" "AF_UNIX"];
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        ReadWritePaths = ["/var/lib/usage-dashboard"];
+        CapabilityBoundingSet = "";
+        SystemCallFilter = ["@system-service"];
+      };
+    };
+
+    systemd.timers.usage-dashboard-speed = lib.mkIf cfg.speedProbe.enable {
+      description = "Daily decode-speed probe of the arbitrage candidates";
+      wantedBy = ["timers.target"];
+      timerConfig = {
+        Unit = "usage-dashboard-speed.service";
+        OnCalendar = cfg.speedProbe.schedule;
+        Persistent = true;
+        AccuracySec = "5min";
       };
     };
 

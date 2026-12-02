@@ -46,6 +46,49 @@
   }
   .banner.err { border-left-color:var(--red); }
 
+  /* Today: the first question the page has to answer, with no click and no
+     window selector. Always the LOCAL calendar day (agent.today), never the
+     browser clock. Graphs, not a table: two headline figures (tokens, cost)
+     then one bar per model for each of the two metrics. */
+  .today { background:var(--mantle); border:1px solid var(--surface0); border-left:3px solid var(--lavender);
+           border-radius:12px; padding:15px 18px 18px; margin-bottom:18px; }
+  .today .head { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+  .today .head .lbl { color:var(--lavender); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.8px; }
+  .today .head .day { color:var(--subtext0); font-size:12.5px; }
+  .today .head .when { margin-left:auto; color:var(--overlay0); font-size:11.5px; }
+  .today .figs { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; margin-bottom:17px; }
+  .today .fig { background:var(--crust); border:1px solid var(--surface0); border-radius:10px; padding:12px 14px; }
+  .today .fig .k { color:var(--subtext0); font-size:11px; text-transform:uppercase; letter-spacing:.6px; }
+  .today .fig .v { font-size:31px; font-weight:700; line-height:1.15; margin-top:4px; white-space:nowrap; }
+  .today .fig.cost .v { color:var(--peach); }
+  .today .fig .s { color:var(--subtext0); font-size:11.5px; margin-top:6px; font-variant-numeric:tabular-nums; line-height:1.6; }
+  .today .fig .s b { color:var(--subtext1); font-weight:500; }
+  .today .ctitle { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:7px;
+                   color:var(--subtext1); font-size:12.5px; font-weight:500; }
+  .today .ctitle .lg { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; color:var(--subtext0); font-weight:400; }
+  .today .ctitle .lg i { width:16px; height:6px; border-radius:2px; display:inline-block; }
+  .today .ctitle .sp { margin-left:auto; color:var(--overlay0); font-size:11px; font-weight:400; }
+  .today .mrow { display:grid; grid-template-columns:minmax(130px,240px) 1fr 118px; gap:12px; align-items:center;
+                 padding:5px 0; border-bottom:1px solid var(--surface0); }
+  .today .mrow:last-child { border-bottom:0; }
+  .today .mrow .nm { min-width:0; }
+  .today .mrow .nm .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+  .today .mrow .nm .p { color:var(--overlay0); font-size:11px; display:flex; align-items:center; gap:5px; }
+  .today .mrow .bars { display:grid; gap:3px; }
+  .today .mrow .bars .b { height:9px; background:var(--crust); border-radius:3px; overflow:hidden; }
+  /* A non-zero value must always be visible: without a floor, a model at
+     0.001 % of the day renders as an invisible hairline and reads as a bug. */
+  .today .mrow .bars .b > i { display:block; height:100%; border-radius:3px; min-width:3px; }
+  .today .mrow .bars .b.tk > i { background:var(--lavender); }
+  .today .mrow .bars .b.cst > i { background:var(--peach); }
+  .today .mrow .vals { display:grid; gap:3px; text-align:right; font-variant-numeric:tabular-nums; font-size:12px; line-height:1.5; }
+  .today .mrow .vals .vt { font-weight:600; }
+  .today .mrow .vals .vc { color:var(--peach); }
+  .today .mrow .vals .vc.inc { color:var(--overlay0); }
+  .today .mrow .vals em { color:var(--overlay0); font-style:normal; }
+  .today .none { color:var(--subtext0); font-size:13px; }
+  .today .none .hint { color:var(--overlay0); font-size:11.5px; }
+
   .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:8px; }
   .kpi { background:var(--mantle); border:1px solid var(--surface0); border-radius:12px; padding:13px 15px; }
   .kpi .label { color:var(--subtext0); font-size:11.5px; text-transform:uppercase; letter-spacing:.6px; }
@@ -170,6 +213,28 @@
   footer .src b { font-weight:500; color:var(--subtext0); }
   footer p { margin:4px 0; }
   .ok { color:var(--green); } .warn { color:var(--yellow); } .bad { color:var(--red); }
+
+  /* Arbitrage: what the same task would cost and take on another model. */
+  .arb-controls { display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  .arb-controls label { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--subtext0); }
+  .arb-controls input[type=range] { width:104px; accent-color:var(--lavender); }
+  .arb-controls .wv { font-variant-numeric:tabular-nums; color:var(--text); min-width:22px; text-align:right; }
+  .arb-controls select { background:var(--surface0); color:var(--text); border:1px solid var(--surface1); border-radius:8px; padding:5px 9px; font-size:12.5px; font-family:inherit; }
+  #arb td.score { min-width:132px; }
+  #arb .sbar { display:flex; align-items:center; gap:8px; }
+  #arb .sbar .track { flex:1; height:7px; background:var(--crust); border-radius:99px; overflow:hidden; }
+  #arb .sbar .track > i { display:block; height:100%; background:var(--lavender); }
+  #arb .sbar b { font-variant-numeric:tabular-nums; min-width:34px; text-align:right; }
+  #arb tr.best td { background:color-mix(in srgb, var(--lavender) 10%, transparent); }
+  #arb .now { color:var(--overlay0); font-size:11.5px; }
+  .arb-split { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 0; }
+  .arb-split .box { flex:1 1 210px; background:var(--mantle); border:1px solid var(--surface0); border-radius:10px; padding:10px 12px; }
+  .arb-split .box .k { color:var(--subtext0); font-size:11.5px; }
+  .arb-split .box .v { font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
+  .arb-split .box .s { color:var(--overlay0); font-size:11.5px; margin-top:2px; }
+  .arb-fix { margin-top:12px; border-top:1px solid var(--surface0); padding-top:10px; font-size:12px; color:var(--subtext0); }
+  .arb-fix table { margin-top:6px; }
+  .arb-fix .bad { color:var(--yellow); }
   @media (max-width:640px) { body { padding:14px 12px 30px; } .prov .big { font-size:22px; } }
 </style>
 </head>
@@ -182,7 +247,7 @@
     </div>
     <div class="spacer"></div>
     <div class="seg" id="spans">
-      <button data-span="1">24 h</button>
+      <button data-span="1">today</button>
       <button data-span="7">7 d</button>
       <button data-span="30" class="on">30 d</button>
       <button data-span="90">90 d</button>
@@ -192,6 +257,8 @@
   </header>
 
   <div class="banner" id="banner"></div>
+
+  <section class="today" id="today"></section>
 
   <div class="kpis" id="kpis"></div>
 
@@ -264,6 +331,30 @@
     </div>
   </div>
 
+  <h2>Arbitrage <span class="hint" id="arb-hint"></span></h2>
+  <div class="card">
+    <div class="arb-controls">
+      <select id="arb-task"></select>
+      <label>quality <input type="range" id="arb-wq" min="0" max="100" step="5" value="40"><span class="wv" id="arb-wqv">40</span></label>
+      <label>cost <input type="range" id="arb-wc" min="0" max="100" step="5" value="45"><span class="wv" id="arb-wcv">45</span></label>
+      <label>speed <input type="range" id="arb-ws" min="0" max="100" step="5" value="15"><span class="wv" id="arb-wsv">15</span></label>
+      <label>top <input type="range" id="arb-top" min="5" max="30" step="5" value="10"><span class="wv" id="arb-topv">10</span></label>
+      <span class="muted" id="arb-count"></span>
+    </div>
+    <div class="scroll">
+      <table id="arb">
+        <thead><tr>
+          <th>#</th><th>Arena rank</th><th>Model</th><th>Endpoint</th>
+          <th>Cost for this task</th><th>vs now</th><th>Speed · time</th><th>Score</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="arb-split" id="arb-split"></div>
+    <div class="muted" id="arb-note" style="margin-top:12px;font-size:11.5px"></div>
+    <div class="arb-fix" id="arb-fix"></div>
+  </div>
+
   <h2>By session <span class="hint" id="sessions-hint"></span></h2>
   <div class="card">
     <div class="table-tools">
@@ -328,7 +419,7 @@ function syncControls() {
   [...$("stack-by").children].forEach((c) => c.classList.toggle("on", c.dataset.by === state.by));
   [...$("unit").children].forEach((c) => c.classList.toggle("on", c.dataset.unit === state.unit));
 }
-const LABELS = { "1": "24 h", "7": "last 7 days", "30": "last 30 days", "90": "last 90 days" };
+const LABELS = { "1": "today", "7": "last 7 days", "30": "last 30 days", "90": "last 90 days" };
 const SURFACES = { desktop: "desktop", cron: "cron", matrix: "matrix", oneshot: "oneshot", cli: "cli",
                    tui: "tui", local: "local", subagent: "subagent", api_server: "api", inconnu: "unknown" };
 const TASKS = { background_review: "background review", compression: "context compression",
@@ -386,7 +477,7 @@ function sliceModelSeries(span) {
 
 // ------------------------------------------------ sessions view (dynamic)
 // The chart axis and the sessions view share the same daily split:
-// the chosen window (24 h, 7, 30, 90 d) is therefore recomputed in the browser,
+// the chosen window (today, 7, 30, 90 d) is therefore recomputed in the browser,
 // with no new call to /api/data. A session that spilled over two days is
 // counted pro rata of its messages, like the per-model totals.
 function spanDays(span) {
@@ -442,6 +533,7 @@ function render(payload, ageSeconds) {
     banner.style.display = "none";
   }
 
+  renderToday(payload);
   renderKpis(win, fx);
   renderClaudePlan(payload);
   renderProviders(payload, fx);
@@ -449,6 +541,7 @@ function render(payload, ageSeconds) {
   renderModels(payload, forex(win));
   renderSurfaces(win, fx);
   renderTasks(win, fx);
+  renderArbitrage(payload);
   renderSessions(payload, forex(win));
   renderFooter(payload);
 }
@@ -456,6 +549,94 @@ function render(payload, ageSeconds) {
 function forex(win) {
   const w = (state.payload && state.payload.fx) || null;
   return (w && w.usd_eur) || null;
+}
+
+// Today's block: answers "how much did I consume today, in tokens and in
+// money, on which models" with no click and whatever the window selector
+// says. Two headline figures then one bar per model per metric: a graph, not
+// a table. The day is the LOCAL day of the last collection (agent.today), so
+// it never flips at 19:00 like a UTC day would.
+function renderToday(payload) {
+  const el = $("today");
+  if (!el) return;
+  const agent = (payload && payload.agent) || {};
+  const win = window_("1");
+  const models = (win.models || []).slice().sort((a, b) => (b.tokens || 0) - (a.tokens || 0));
+  const sum = (key) => models.reduce((s, m) => s + (m[key] || 0), 0);
+  // A subscription is never billed per token: the dollars Hermes estimates for
+  // it are an API equivalent, not cash out. They stay out of "spent today" and
+  // out of the cost bars; the tokens are real and stay in the totals.
+  const isSub = (m) => providerMeta(m.provider).kind === "subscription";
+  const tokens = sum("tokens"), calls = sum("calls");
+  const cost = models.reduce((s, m) => s + (isSub(m) ? 0 : (m.cost || 0)), 0);
+  const included = models.reduce((s, m) => s + (isSub(m) ? (m.cost || 0) : 0), 0);
+  const day = agent.today || ((payload.series || []).slice(-1)[0] || {}).date || "";
+  const dayLabel = day
+    ? new Date(day + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", year: "numeric" })
+    : "today";
+
+  const head = `<div class="head">
+      <span class="lbl">Today</span>
+      <span class="day">${escapeHtml(dayLabel)}${agent.timezone ? " · " + escapeHtml(agent.timezone) : ""} · local day, midnight to midnight</span>
+      <span class="when">${models.length} model${models.length === 1 ? "" : "s"} · ${nb(calls)} calls</span>
+    </div>`;
+
+  if (!models.length || (tokens <= 0 && cost <= 0)) {
+    el.innerHTML = head + `<div class="none">No usage recorded today yet.
+      <span class="hint">(usage recorded by Hermes, collected every 5 min)</span></div>`;
+    return;
+  }
+
+  const fx = forex(win);
+  const reasoning = sum("reasoning");
+  const maxTok = models.reduce((s, m) => Math.max(s, m.tokens || 0), 0) || 1;
+  const maxCost = models.reduce((s, m) => Math.max(s, isSub(m) ? 0 : (m.cost || 0)), 0) || 1;
+  // A bar is dropped rather than drawn at zero width, and the share of the
+  // day is printed next to each value: on a day dominated by one model the
+  // bars alone would leave the small ones unreadable.
+  const bar = (value, max, cls) => (value > 0
+    ? `<div class="b ${cls}"><i style="width:${100 * value / max}%"></i></div>`
+    : `<div class="b ${cls}"></div>`);
+  const rows = models.map((m) => {
+    const meta = providerMeta(m.provider);
+    const sub = isSub(m);
+    return `<div class="mrow">
+      <div class="nm">
+        <div class="t" title="${escapeAttr(m.model)}">${escapeHtml(m.model)}</div>
+        <div class="p"><span class="dot" style="background:${meta.color};width:7px;height:7px"></span>${escapeHtml(meta.label)}</div>
+      </div>
+      <div class="bars">
+        ${bar(m.tokens || 0, maxTok, "tk")}
+        ${bar(sub ? 0 : (m.cost || 0), maxCost, "cst")}
+      </div>
+      <div class="vals">
+        <div class="vt">${compact(m.tokens)} <em>${pct(tokens ? (m.tokens || 0) / tokens : 0)}</em></div>
+        ${sub
+          ? `<div class="vc inc" title="subscription: not billed per token">included</div>`
+          : `<div class="vc">${usd(m.cost)} <em>${pct(cost ? (m.cost || 0) / cost : 0)}</em></div>`}
+      </div>
+    </div>`;
+  }).join("");
+
+  el.innerHTML = head + `
+    <div class="figs">
+      <div class="fig">
+        <div class="k">Tokens consumed today</div>
+        <div class="v">${compact(tokens)}</div>
+        <div class="s">${nb(tokens)} tokens · <b>${compact(sum("tokens_in"))}</b> in · <b>${compact(sum("tokens_out"))}</b> out · <b>${compact(sum("cache_read"))}</b> cache read${reasoning ? " · <b>" + compact(reasoning) + "</b> reasoning" : ""}</div>
+      </div>
+      <div class="fig cost">
+        <div class="k">Spent today</div>
+        <div class="v">${usd(cost)}</div>
+        <div class="s">${eur(cost, fx) ? escapeHtml(eur(cost, fx)) + " · " : ""}billed only: estimated at Hermes rates, cache included · ${nb(calls)} calls${included ? "<br>subscription excluded: <b>" + usd(included) + "</b> at API rates, never billed" : ""}</div>
+      </div>
+    </div>
+    <div class="ctitle">By model
+      <span class="lg"><i style="background:var(--lavender)"></i>tokens</span>
+      <span class="lg"><i style="background:var(--peach)"></i>cost</span>
+      <span class="sp">each bar scaled to its own maximum · sorted by tokens · included = subscription, not billed</span>
+    </div>
+    ${rows}`;
 }
 
 function renderKpis(win, fx) {
@@ -788,6 +969,192 @@ function renderTasks(win, fx) {
     `<div class="muted" style="margin-top:10px;font-size:11.5px">${usd(total)} in total, i.e. ${pct(globalCost ? total / globalCost : 0)} of the period cost.</div>`;
 }
 
+// ---------------------------------------------------------------- arbitrage
+// One Hermes task repriced on the LMArena leaderboard: same tokens, another
+// model. The page ships no verdict -- it weights three measured columns with
+// the sliders, and every number says where it comes from:
+//   quality  the Arena rating (LMArena, with its publication date),
+//   cost     the real rate of the zero-retention endpoint that would serve it,
+//            applied to this task's real token mix (cache included),
+//   speed    tokens/s measured on this machine (probe, or the agent logs).
+const ARB = { task: null, wq: 40, wc: 45, ws: 15, top: 10 };
+
+function arbCost(task, c) {
+  const p = c.price || {};
+  return ((task.tokens_in || 0) * (p.in || 0)
+        + (task.tokens_out || 0) * (p.out || 0)
+        + (task.cache_read || 0) * (p.cache_read || 0)
+        + (task.cache_write || 0) * (p.cache_write || 0)) / 1e6;
+}
+function arbSeconds(task, c) {
+  if (!c.tok_s || !task.tokens_out) return null;
+  return task.tokens_out / c.tok_s;
+}
+function duration(seconds) {
+  if (seconds === null || seconds === undefined || isNaN(seconds)) return "·";
+  if (seconds < 90) return Math.round(seconds) + " s";
+  if (seconds < 5400) return (seconds / 60).toFixed(1).replace(".", ",") + " min";
+  return (seconds / 3600).toFixed(1).replace(".", ",") + " h";
+}
+function norm(v, lo, hi) { return hi > lo ? (v - lo) / (hi - lo) : 0.5; }
+// "cheaper by X" / "more expensive by X": a bare minus sign in front of a
+// dollar amount reads as a negative price, not as a saving.
+function saved(now, then) {
+  const d = now - then;
+  if (Math.abs(d) < 0.005) return "same";
+  return (d > 0 ? "saves " : "costs ") + usd(Math.abs(d));
+}
+
+function arbScored(arb, task) {
+  const cs = arb.candidates || [];
+  if (!cs.length) return [];
+  const costs = cs.map((c) => arbCost(task, c));
+  const secs = cs.map((c) => arbSeconds(task, c)).filter((s) => s !== null);
+  const ratings = cs.map((c) => c.rating);
+  const loR = Math.min(...ratings), hiR = Math.max(...ratings);
+  const loC = Math.min(...costs), hiC = Math.max(...costs);
+  const loT = secs.length ? Math.min(...secs) : 0;
+  const hiT = secs.length ? Math.max(...secs) : 1;
+  const wsum = Math.max(1, ARB.wq + ARB.wc + ARB.ws);
+  return cs.map((c, i) => {
+    const cost = costs[i];
+    const seconds = arbSeconds(task, c);
+    const q = norm(c.rating, loR, hiR);
+    const k = 1 - norm(cost, loC, hiC);                       // cheaper is better
+    const t = seconds === null ? 0.5 : 1 - norm(seconds, loT, hiT);
+    return { c, cost, seconds, q, k, t,
+             score: 100 * (ARB.wq * q + ARB.wc * k + ARB.ws * t) / wsum };
+  }).sort((a, b) => b.score - a.score);
+}
+
+function renderArbitrage(payload) {
+  const arb = payload && payload.arbitrage;
+  const hint = $("arb-hint"), note = $("arb-note"), fix = $("arb-fix");
+  if (!arb || arb.status !== "ok" || !(arb.tasks || []).length) {
+    const why = !arb ? "not built yet" : (arb.error || arb.status);
+    hint.textContent = "";
+    $("arb").querySelector("tbody").innerHTML =
+      `<tr><td colspan="8" class="muted">Arbitrage ${escapeHtml(why)}. It is built in the background (LMArena + OpenRouter), it costs a few seconds and never blocks the page.</td></tr>`;
+    $("arb-split").innerHTML = "";
+    note.textContent = "";
+    fix.innerHTML = "";
+    return;
+  }
+
+  const sel = $("arb-task");
+  const names = arb.tasks.map((t) => t.task).join(",");
+  if (sel.dataset.tasks !== names) {
+    sel.dataset.tasks = names;
+    sel.innerHTML = arb.tasks.map((t) =>
+      `<option value="${escapeAttr(t.task)}">${escapeHtml(TASKS[t.task] || t.task)} — ${usd(t.cost_now)} over 30 d</option>`).join("");
+  }
+  if (!ARB.task || !arb.tasks.some((t) => t.task === ARB.task)) ARB.task = arb.tasks[0].task;
+  sel.value = ARB.task;
+
+  const task = arb.tasks.find((t) => t.task === ARB.task) || arb.tasks[0];
+  const scored = arbScored(arb, task);
+  const shown = scored.slice(0, ARB.top);
+  const fastest = scored.filter((r) => r.seconds !== null).sort((a, b) => a.seconds - b.seconds)[0] || null;
+  const cheapest = scored.slice().sort((a, b) => a.cost - b.cost)[0] || null;
+
+  const src = arb.sources || {};
+  hint.textContent =
+    `30 d · ${scored.length} candidates · Arena ${escapeHtml((src.lmarena && (src.lmarena.published || []).join("/")) || "?")}` +
+    ` · ${(src.speed && src.speed.measured) || 0} speeds measured`;
+
+  $("arb").querySelector("tbody").innerHTML = shown.map((r, i) => {
+    const c = r.c;
+    const delta = task.cost_now - r.cost;
+    const cls = i === 0 ? "best" : "";
+    const speedCell = c.tok_s
+      ? `${Math.round(c.tok_s)} <span class="now">${c.speed_source === "probe" ? "probe" : "logs"}</span>`
+      : `<span class="now">·</span>`;
+    return `<tr class="${cls}">
+      <td>${i + 1}</td>
+      <td><b>${c.rank}</b> <span class="now">${c.rating.toFixed(0)}${c.rank_coding ? " / " + c.rank_coding : ""}</span></td>
+      <td>${escapeHtml(c.name)} <span class="now">${escapeHtml(c.organization || "")}</span></td>
+      <td>${escapeHtml(c.provider)} <span class="now">${escapeHtml(c.tag || "")}</span></td>
+      <td>${usd(r.cost)}</td>
+      <td class="${delta >= 0 ? "ok" : "bad"}">${delta >= 0 ? "−" : "+"}${usd(Math.abs(delta))}</td>
+      <td>${speedCell} <span class="now">${duration(r.seconds)}</span></td>
+      <td class="score"><div class="sbar"><span class="track"><i style="width:${Math.max(2, r.score).toFixed(1)}%"></i></span><b>${r.score.toFixed(0)}</b></div></td>
+    </tr>`;
+  }).join("");
+
+  const best = shown[0];
+  const now = (task.models_now || []).slice().sort((a, b) => b.cost - a.cost);
+  const models = now.slice(0, 3).map((m) => m.model).join(", ")
+    + (now.length > 3 ? ` +${now.length - 3}` : "");
+  $("arb-split").innerHTML = `
+    <div class="box">
+      <div class="k">this task today</div>
+      <div class="v">${usd(task.cost_now)}</div>
+      <div class="s">${nb(task.calls)} calls · ${escapeHtml(models || "no model")}</div>
+    </div>
+    <div class="box">
+      <div class="k">cheapest candidate</div>
+      <div class="v">${cheapest ? usd(cheapest.cost) : "·"}</div>
+      <div class="s">${cheapest ? escapeHtml(cheapest.c.name) + " · " + saved(task.cost_now, cheapest.cost) : "·"}</div>
+    </div>
+    <div class="box">
+      <div class="k">best score (${ARB.wq}/${ARB.wc}/${ARB.ws})</div>
+      <div class="v">${best ? usd(best.cost) : "·"}</div>
+      <div class="s">${best ? escapeHtml(best.c.name) + " · score " + best.score.toFixed(0) + " · " + saved(task.cost_now, best.cost) : "·"}</div>
+    </div>
+    <div class="box">
+      <div class="k">generation time</div>
+      <div class="v">${best ? duration(best.seconds) : "·"}</div>
+      <div class="s">${best && fastest ? "fastest " + duration(fastest.seconds) + " (" + escapeHtml(fastest.c.name) + ")" : "no speed measured"}</div>
+    </div>`;
+
+  note.innerHTML =
+    `The token mix is the real one of this task over 30 days (${compact(task.tokens_in)} in, ${compact(task.tokens_out)} out, ` +
+    `${compact(task.cache_read)} cache read), repriced at the published rate of the cheapest zero-retention endpoint, ` +
+    `cache read and write included. Speeds are measured here, not claimed. ` +
+    `For a task Hermes runs on the Claude subscription the "today" figure is a notional price at API rates, not cash out.`;
+
+  // What OpenRouter really billed against what Hermes wrote down.
+  const ec = payload.endpoint_costs;
+  if (!ec || ec.status !== "ok" || !Object.keys(ec.windows || {}).length) {
+    fix.innerHTML = `<b>Endpoint repricing</b> — waiting for the agent logs (the upstream that served each call).`;
+  } else {
+    const span = ec.windows[state.span] ? state.span : "30";
+    const w = ec.windows[span];
+    fix.innerHTML =
+      `<b>What Hermes wrote against what the endpoint charged</b> — over ${escapeHtml(LABELS[span] || span)}, ` +
+      `Hermes priced these rows at <b>${usd4(w.recorded)}</b> from OpenRouter's model-level catalog, while the endpoint that ` +
+      `actually served them bills <b>${usd4(w.endpoint)}</b> (×${w.ratio}). The gap is the cache: the catalog carries one ` +
+      `cache-read rate for the whole model, the endpoint bills its own.` +
+      `<div class="scroll"><table><thead><tr><th>Model</th><th>Upstream</th><th>Tokens</th><th>Hermes</th><th>Endpoint</th><th>$/M in · out · cache</th></tr></thead><tbody>` +
+      w.models.map((m) => `<tr><td>${escapeHtml(m.model)}</td><td>${escapeHtml(m.provider)} <span class="now">${escapeHtml(m.tag || "")}</span></td>` +
+        `<td>${nb(m.calls)} calls</td><td>${usd4(m.recorded)}</td><td class="bad">${usd4(m.endpoint)}</td>` +
+        `<td class="now">${m.price.in} · ${m.price.out} · ${m.price.cache_read}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+  }
+}
+
+["arb-wq", "arb-wc", "arb-ws", "arb-top"].forEach((id) => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener("input", () => {
+    ARB.wq = Number($("arb-wq").value);
+    ARB.wc = Number($("arb-wc").value);
+    ARB.ws = Number($("arb-ws").value);
+    ARB.top = Number($("arb-top").value);
+    $("arb-wqv").textContent = ARB.wq;
+    $("arb-wcv").textContent = ARB.wc;
+    $("arb-wsv").textContent = ARB.ws;
+    $("arb-topv").textContent = ARB.top;
+    if (state.payload) renderArbitrage(state.payload);
+  });
+});
+document.addEventListener("change", (e) => {
+  if (e.target && e.target.id === "arb-task") {
+    ARB.task = e.target.value;
+    if (state.payload) renderArbitrage(state.payload);
+  }
+});
+
 function renderSessions(payload, fx) {
   const rows = sessionRows();
   const total = rows.reduce((s, r) => s + r.cost, 0) || 1;
@@ -920,7 +1287,7 @@ function renderFooter(payload) {
   const homes = agent && agent.homes ? agent.homes.filter((h) => !h.error) : [];
   const bits = [];
   bits.push(`<p><b style="color:var(--subtext0);font-weight:500">Estimated cost</b>: tokens recorded by Hermes × known rates, cache included. <b style="color:var(--subtext0);font-weight:500">Real cost</b>: balance drop read at the provider, the only non-estimated source, available at the account level only.</p>`);
-  bits.push(`<p><b style="color:var(--subtext0);font-weight:500">Daily split</b>: pro rata of each session's messages that day (the usage rows are session aggregates, not dated events); the total stays exact to the token.</p>`);
+  bits.push(`<p><b style="color:var(--subtext0);font-weight:500">Daily split</b>: pro rata of each session's messages that day, on the LOCAL calendar day of tower (the day boundary is local midnight, not UTC midnight); the total stays exact to the token.</p>`);
   bits.push(`<p><b style="color:var(--subtext0);font-weight:500">Sessions view</b>: one row per Hermes session (title, surface, dominant model), cost of all its calls across all models. It is aggregated in the browser over the chosen window, from the same daily split as the chart: the sum of a window's sessions therefore equals exactly that window's total. Sessions with no known cost or token are left out.</p>`);
   if (agent) {
     const age = agent.age_seconds === null || agent.age_seconds === undefined ? "?" : Math.round(agent.age_seconds / 60);
