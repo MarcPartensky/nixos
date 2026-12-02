@@ -121,6 +121,14 @@
   virtualisation.oci-containers.containers.reactive-resume = {
     image = "docker.io/amruthpillai/reactive-resume:v5.2";
     autoStart = true;
+    # Sablier (services/sablier): the container is stopped once idle and started
+    # again by the first request. autoStart stays true so that the container
+    # EXISTS at boot -- Sablier can only start an existing container -- and
+    # Sablier stops the one systemd started (auto-stop-externally-started).
+    labels = {
+      "sablier.enable" = "true";
+      "sablier.group" = "reactive-resume";
+    };
     volumes = ["/var/lib/reactive-resume/data:/app/data"];
     environmentFiles = [config.sops.templates."reactive-resume.env".path];
     extraOptions = [
@@ -139,6 +147,15 @@
     requires = ["reactive-resume-db-password.service"];
   };
 
+  # Sablier front (services/sablier): the tailnet name (cv) and the public name
+  # (cv.marcpartensky.com) both end on the intra proxy, which wakes the
+  # container before forwarding. `group` is the sablier.group of the container.
+  services.sablier.frontedServices.cv = {
+    group = "reactive-resume";
+    displayName = "CV (Reactive Resume)";
+    publicHost = "cv.marcpartensky.com";
+  };
+
   # Public Pangolin resource: schema `proxy-resources` + `protocol`
   # (the one that actually works on this controller, cf gitea/jellyfin).
   # SSO enabled: closes access (including registration) behind Zitadel.
@@ -150,13 +167,19 @@
     targets = [
       {
         hostname = "127.0.0.1";
-        port = 8098;
+        # The Sablier front (services/sablier), not the container port: it
+        # serves the waiting page, starts the container, then proxies the
+        # request to it. 8098 is only listening while the container runs.
+        port = 9080;
         method = "http";
+        # Healthcheck DISABLED on purpose: it would be a request every 30 s, so
+        # Sablier would restart the container every 30 s and it would never stay
+        # stopped. A stopped container is the expected state here.
         healthcheck = {
-          enabled = true;
+          enabled = false;
           hostname = "127.0.0.1";
-          port = 8098;
-          path = "/api/health";
+          port = 9080;
+          path = "/";
           scheme = "http";
           mode = "http";
           method = "GET";

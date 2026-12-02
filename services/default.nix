@@ -131,6 +131,10 @@
     ./gitea-mcp
     ./openrouter-mcp
     ./reactive-resume
+    # Sablier: start the rarely used web services on the first request and stop
+    # them once idle (services/sablier). The daemon drives the rootful podman
+    # containers; the intra proxy carries the waiting-page middleware.
+    ./sablier
     ./open-notebook
     # Shlink: URL shortener (s.marcpartensky.com) + its hermes MCP.
     ./shlink
