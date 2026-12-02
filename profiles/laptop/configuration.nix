@@ -162,4 +162,41 @@
   # nixpkgs 26.05 removed services.ollama.acceleration: it is the PACKAGE that
   # chooses the backend (ollama-cpu instead of ollama-cuda).
   services.ollama.package = lib.mkForce pkgs.ollama-cpu;
+
+  # ========================================================================
+  # USB SSD (Crucial X9 4 TB, exfat, /dev/sdb1): the LLM models live there.
+  #
+  # 29/11/2026: the pool had filled up to 100% and was no longer writable at
+  # all (avail 0B on every dataset, ZFS slop space reached) because
+  # zfs-auto-snapshot kept the blocks of every deleted nix store path
+  # (102 GiB on nixos/nix, 19.7 GiB on nixos/root): deleting live data freed
+  # nothing as long as a snapshot still referenced it. The model directories
+  # were moved to the SSD (llama-swap.yaml points at
+  # /mnt/ssd/models/llm-server) and the auto snapshots were dropped, which
+  # handed ~218 GiB back to the pool. modules/nixos/zfs keeps its 5 schedules,
+  # so the snapshot history rebuilds itself from there.
+  #
+  # Mount options: uid=1000 (marc) + umask=000 so that hermes can write here
+  # without root. udiskie mounts the same device on /run/media/marc/exfat as
+  # soon as it shows up and mount(8) then refuses a second mount ("already
+  # mounted"), hence ssd-release-udiskie which releases it before mnt-ssd.mount.
+  # ========================================================================
+  fileSystems."/mnt/ssd" = {
+    device = "/dev/disk/by-uuid/EFFF-FBB3";
+    fsType = "exfat";
+    options = [ "nofail" "x-systemd.device-timeout=10" "uid=1000" "gid=100" "umask=000" ];
+  };
+
+  systemd.services.ssd-release-udiskie = {
+    description = "Release the udiskie mount of the USB SSD before mnt-ssd.mount";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "mnt-ssd.mount" ];
+    before = [ "mnt-ssd.mount" ];
+    unitConfig.ConditionPathIsMountPoint = "/run/media/marc/exfat";
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.util-linux}/bin/umount -l /run/media/marc/exfat";
+    };
+  };
 }
