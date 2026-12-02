@@ -22,6 +22,41 @@ check:
     if [ "$fail" -ne 0 ]; then echo "$n files, at least one KO"; exit 1; fi
     echo "syntax OK ($n files)"
 
+# Purity guard (marc's policy of 13/11/2026: no impure build). A pure eval
+# breaks at the first unlocked reference or at the first absolute path read
+# outside the repo; this lists them. Exit 0 = clean, 1 = at least one impurity.
+# Authoritative check once clean:
+#   nix eval .#nixosConfigurations.<host>.config.system.build.toplevel.drvPath
+pure-check:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    cd {{justfile_directory()}}
+    fail=0
+    say() { printf '%s\n' "$*"; }
+    bad() { printf 'IMPUR  %s\n' "$*"; fail=1; }
+    # Lines whose content is not a comment, this recipe itself excluded.
+    scan() {
+      local re="$1"
+      shift
+      grep -rnE "$re" "$@" 2>/dev/null | awk -F: '{
+        if ($1 == "Justfile" && $3 ~ /^[ \t]*#/) next
+        if ($0 ~ /:[ \t]*#/) next
+        print $0
+      }'
+    }
+    while IFS= read -r l; do [ -n "$l" ] && bad "getFlake: $l"; done \
+      < <(scan 'builtins\.getFlake' --include='*.nix' .)
+    while IFS= read -r l; do
+      case "$l" in *'/nix/store/'*) continue ;; esac
+      [ -n "$l" ] && bad "absolute path evaluated: $l"
+    done < <(scan '(callPackage|import|scopedImport|builtins\.path|builtins\.readFile|builtins\.readDir)[[:space:]]+(/[A-Za-z]|\([[:space:]]*toString[[:space:]]+/)' --include='*.nix' .)
+    while IFS= read -r l; do [ -n "$l" ] && bad "--impure : $l"; done \
+      < <(scan '(nixos-rebuild|nix)[^#]*--impur[e]' --include='Justfile' --include='*.sh' .)
+    while IFS= read -r l; do [ -n "$l" ] && bad "implicit NIX_PATH: $l"; done \
+      < <(scan '(import[[:space:]]+<|/etc/nixos)' --include='*.nix' .)
+    if [ "$fail" -eq 0 ]; then say "OK: no impurity detected"; else say "--- fix these, then eval the toplevel drvPath without --impure"; fi
+    exit "$fail"
+
 # Build a SINGLE flake output (a package, a dev shell), never the NixOS
 # toplevel: `just build presence` compiles one derivation. Use `just nixos`
 # only to activate a configuration, which necessarily evaluates it whole.
@@ -65,17 +100,17 @@ nixos:
     # 8 minutes at `flock -w 3600 9`).
     sudo nixos-rebuild-gated switch --flake .#{{env('HOST')}}
 
-# Deploys a container taken out of the host conf (deploy/containers.nix): renders the
+# Deploys a container taken out of the host conf (services/quadlets/containers.nix): renders the
 # podman quadlet into /etc/containers/systemd and restarts the unit.
 # No nixos-rebuild, no eval of the NixOS conf.
 deploy name:
-    sudo {{justfile_directory()}}/deploy/render.sh {{name}} --system
+    sudo {{justfile_directory()}}/services/quadlets/render.sh {{name}} --system
 
 # Takeover of a container still declared in the host conf: stops the NixOS
 # podman-<name> unit, then starts the quadlet with the same container name.
 # Run BEFORE removing the oci-containers block from the module.
 deploy-takeover name:
-    sudo {{justfile_directory()}}/deploy/render.sh {{name}} --takeover
+    sudo {{justfile_directory()}}/services/quadlets/render.sh {{name}} --takeover
 
 # Runs the single MCP server in the foreground, to test a module without
 # touching the systemd daemon. The default manifest is empty: only the

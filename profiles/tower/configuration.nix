@@ -191,14 +191,15 @@ in {
     ../../services/boot-recovery
     # Typing practice (typer.marcpartensky.com): static front-end and
     # race rooms /ws served by the same socket. The module and the package
-    # come from the typer flake (input above, vendored under projects/typer):
-    # Rust binaries typer-server + terminal client typer-race, the Python of
-    # services/typer is no longer deployed (kept under projects/typer/legacy/).
+    # come from the typer flake (input above, its own repo): Rust binaries
+    # typer-server + terminal client typer-race, the Python of services/typer is
+    # no longer deployed (kept under legacy/ in the typer repo).
     inputs.typer.nixosModules.default
     inputs.infra-atlas.nixosModules.default
     # mnemo.marcpartensky.com: retention engine (conversation scoring,
     # explanation sheets, podcast and typing sources). Standalone flake
-    # vendored under projects/mnemo; k3s pod + dedicated database come from the module.
+    # own repo (/home/marc/git/mnemo); k3s pod + dedicated database come from
+    # the module.
     inputs.mnemo.nixosModules.default
   ];
 
@@ -1116,7 +1117,7 @@ in {
   # (rootless hermes quadlets, podman generator + linger). Failing that, render them:
   #   deploy/render.sh <name>   then  systemctl --user start <name>
   assertions = let
-    containers = import ../../deploy/containers.nix;
+    containers = import ../../services/quadlets/containers.nix;
   in
     map (name: {
       assertion = (containers ? ${name}) && (containers.${name}.migrated or false);

@@ -16,7 +16,7 @@
 {config, ...}: let
   port = 8710;
 in {
-  # Container moved out of the host config: deploy/containers.nix (entry
+  # Container moved out of the host config: services/quadlets/containers.nix (entry
   # `nextcloud-mcp`, migrated = true), podman quadlet
   # `nextcloud-mcp.service`. network=host and the --host 127.0.0.1 cmd are
   # carried over identically; the environment file remains the sops secret

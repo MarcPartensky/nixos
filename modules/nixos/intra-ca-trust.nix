@@ -11,5 +11,5 @@
 # one carries a publicly trusted Let's Encrypt certificate.
 { ... }:
 {
-  security.pki.certificateFiles = [ ../../certs/intra-ca-root.crt ];
+  security.pki.certificateFiles = [ ./intra-ca/certs/intra-ca-root.crt ];
 }

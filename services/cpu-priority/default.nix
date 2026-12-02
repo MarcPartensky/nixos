@@ -181,17 +181,17 @@
   systemd.services.nix-daemon.serviceConfig.Slice = "background.slice";
 
   # winnie batches: ORPHANS since Winnie left the host config
-  # (13/11/2026, cf services/default.nix and deploy/winnie/README.md). These
+  # (13/11/2026, cf services/default.nix and the winnie repo, deploy/README.md). These
   # four `systemd.services.winnie-*` carried ONLY overrides
   # (Slice/CPUQuota), with no ExecStart: NixOS generated invalid system
   # units (`LoadError=BadUnitSetting`, invisible to `systemctl --failed`,
   # cf. nixos-service-troubleshooting), and winnie-ingest-nightly no longer ran
   # at all (its timer lived in the removed winnie module). Removed on
   # 17/11/2026 (night repair): winnie-ingest-nightly is redeployed as a
-  # hermes USER unit (deploy/winnie/winnie-ingest-nightly.service,
+  # hermes USER unit (/home/marc/git/winnie/deploy/winnie-ingest-nightly.service,
   # same pattern as backend/frontend/dev). winnie-calories, winnie-gmaps-scrape
   # and winnie-hours-refresh remain to be reworked the same way the day they become
-  # useful (not done here: no ready binary in deploy/winnie for them).
+  # useful (not done here: no ready binary in the winnie repo for them).
   systemd.slices.winnie-browser = {
     description = "winnie browser jobs (cap 30 % of total CPU) - UNUSED since 17/11/2026, winnie runs outside the host config";
     sliceConfig = {

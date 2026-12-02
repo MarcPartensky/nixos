@@ -652,14 +652,15 @@
         ]
       },
       "locked": {
-        "path": "./projects/mnemo",
+        "lastModified": 1796189432,
+        "narHash": "sha256-2434Cxpc8xKU1b05xUzQlgzLcaND6l0EkibWDigGyMU=",
+        "path": "/home/marc/git/mnemo",
         "type": "path"
       },
       "original": {
-        "path": "./projects/mnemo",
+        "path": "/home/marc/git/mnemo",
         "type": "path"
-      },
-      "parent": []
+      }
     },
     "niri": {
       "inputs": {

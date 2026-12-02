@@ -149,12 +149,13 @@
     };
 
     # mnemo: retention engine (scan of Hermes conversations, score,
-    # explanation cards, sources for the podcast and the typing). Standalone flake
-    # vendored under projects/mnemo; the k3s pod and its image come from its
-    # module. follows nixpkgs: the image is built on the laptop with the
-    # host's pkgs, and no second nixpkgs is evaluated.
+    # explanation cards, sources for the podcast and the typing). Standalone
+    # flake in its own repo (/home/marc/git/mnemo); the k3s pod and its image
+    # come from its module. follows nixpkgs: the image is built on the laptop
+    # with the host's pkgs, and no second nixpkgs is evaluated. Only tower
+    # evaluates it, so an absolute path input is enough (no vendored copy).
     mnemo = {
-      url = "path:./projects/mnemo";
+      url = "path:/home/marc/git/mnemo";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -300,10 +301,10 @@
         presence = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/presence/package.nix {};
       };
 
-    # Containers TAKEN OUT of the host conf (deploy/containers.nix), read by
+    # Containers TAKEN OUT of the host conf (services/quadlets/containers.nix), read by
     # `just deploy`. Never imported by nixosConfigurations: modifying them
     # triggers no eval of the NixOS conf.
-    deploy.containers = import ./deploy/containers.nix;
+    deploy.containers = import ./services/quadlets/containers.nix;
 
     # Nix-on-Droid devices. `default` = the phone (Xiaomi 13T Pro). Each
     # device must have ITS OWN ports on the VPS loopback, otherwise the

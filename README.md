@@ -4,7 +4,7 @@
 
 ## The AI layer
 
-![the AI layer](docs/diagrams/ai-layer.svg)
+![the AI layer](assets/diagrams/ai-layer.svg)
 
 Four things make it usable, in this order:
 
@@ -19,7 +19,7 @@ The wider picture, as a single schema of what the harness receives and what it r
 
 ## The platform underneath
 
-![the whole system on one page](docs/diagrams/map.svg)
+![the whole system on one page](assets/diagrams/map.svg)
 
 Six machines, one public door, one outbound tunnel. The VPS terminates TLS and enforces identity; the machine at home holds no certificate and accepts no inbound connection. Adding a domain is a rebuild, not a click in a dashboard.
 
@@ -30,7 +30,7 @@ Six machines, one public door, one outbound tunnel. The VPS terminates TLS and e
 
 ## What runs
 
-![what actually runs](docs/diagrams/inventory.svg)
+![what actually runs](assets/diagrams/inventory.svg)
 
 ## Public links
 
@@ -58,7 +58,7 @@ Most surfaces answer with an SSO wall to an anonymous visitor, which is the poin
 | `mcp/` + `modules/nixos/mcp-host/` | The tool plane: one process, many servers, hot reload without a rebuild |
 | `services/newt/default.nix` | Exposure and auth policy declared in Nix, per route |
 | `services/backup-pqbox/` | Backup tiers, post-quantum encryption, restore notes |
-| `docs/diagrams/build.py` | The figures in this README are generated from this script, not drawn by hand |
+| `assets/diagrams/build.py` | The figures in this README are generated from this script, not drawn by hand |
 
 ## What this is not
 
@@ -102,10 +102,10 @@ users/                 desktop profile standalone, root inside NixOS, Mac and ha
 services/<name>/       one folder per service, registry in services/default.nix
   hermes/plugins/      Nix managed plugins for the agent
 mcp/                   mcp-host: one process serving the hand written MCP servers
-deploy/                containers moved out of the host config
-docs/diagrams/         generated SVG figures, next to the script that builds them
+services/quadlets/     containers moved out of the host config (rendered by `just deploy`)
+assets/diagrams/       generated SVG figures, next to the script that builds them
 secrets/*.yml          sops age ciphertext
-scripts/, vms/         helpers and microvm definitions
+vms/                   microvm definitions
 ```
 
 ## License

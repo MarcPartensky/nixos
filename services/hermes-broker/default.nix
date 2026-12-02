@@ -7,7 +7,7 @@
 # Accepted proofs, all armed at the same time for each request:
 #   - native Touch ID: macOS popup on marc's Mac (default channel, no
 #     browser involved). The broker reaches the Mac over SSH and launches a
-#     LocalAuthentication helper compiled by Nix (packages/hermes-touch-id of the flake).
+#     LocalAuthentication helper compiled by Nix (profiles/macos/hermes-touch-id of the flake).
 #   - marc's system password, verified by PAM (pamtester): no secret
 #     is stored by the broker
 #   - WebAuthn passkey, any authenticator: Mac Touch ID via

@@ -29,7 +29,7 @@
   port = 8100;
   domain = "shlink.marcpartensky.com";
 in {
-  # Container taken out of the host conf: deploy/containers.nix (entry
+  # Container taken out of the host conf: services/quadlets/containers.nix (entry
   # `shlink-web-client`, migrated = true), podman quadlet
   # `shlink-web-client.service`. Changing the image no longer requires an eval or
   # switch. Takeover: `just deploy shlink-web-client --takeover` BEFORE the

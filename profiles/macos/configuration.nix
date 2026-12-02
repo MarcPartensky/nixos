@@ -65,7 +65,7 @@ in {
     pkgs.eternal-terminal
     # Native Touch ID (LocalAuthentication) used as the root approval channel
     # by the Hermes broker on the Mac (see services/hermes-broker).
-    (import ../../packages/hermes-touch-id {inherit pkgs;})
+    (import ./hermes-touch-id {inherit pkgs;})
   ];
 
   nixpkgs.config.allowUnfree = true;
@@ -224,7 +224,7 @@ in {
   # KEYCHAIN, without which Safari and Chrome refuse `https://mesh`. nix-darwin
   # only sets the bundle: the import into the keychain is a call to `security`,
   # played at each activation (idempotent: we test for presence first).
-  security.pki.certificateFiles = [ ../../certs/intra-ca-root.crt ];
+  security.pki.certificateFiles = [ ../../modules/nixos/intra-ca/certs/intra-ca-root.crt ];
   # ADMIN domain (System.keychain): requires GUI authorization, so it fails
   # from an activation launched via ssh ("SecTrustSettingsSetTrustSettings:
   # The authorization was denied since no user interaction was possible").
@@ -235,7 +235,7 @@ in {
     if ! /usr/bin/security find-certificate -c "Marc Intra Root CA" \
          /Library/Keychains/System.keychain >/dev/null 2>&1; then
       /usr/bin/security add-trusted-cert -d -r trustRoot \
-        -k /Library/Keychains/System.keychain ${../../certs/intra-ca-root.crt} \
+        -k /Library/Keychains/System.keychain ${../../modules/nixos/intra-ca/certs/intra-ca-root.crt} \
       || echo "intra-ca: admin trust not set (a GUI authorization is required)"
     fi
   '';

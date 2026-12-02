@@ -1,7 +1,7 @@
 # services/arr-mcp/default.nix
 # arr-mcp MCP server (bardesss/arr-mcp): ONE endpoint for the self-hosted
 # media stack (Radarr movies, Sonarr series, Prowlarr indexers, Jellyfin).
-# Container moved out of the host config: deploy/containers.nix (`arr-mcp` entry,
+# Container moved out of the host config: services/quadlets/containers.nix (`arr-mcp` entry,
 # migrated = true), podman quadlet `arr-mcp.service`, published on
 # 127.0.0.1:6060.
 #

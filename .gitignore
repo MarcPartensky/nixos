@@ -1,15 +1,18 @@
 .env
-# .sops.yml devrait être commité normalement (contient les clés publiques)
-# secrets/*.yml chiffrés peuvent être commités
-# secrets/*.dec fichiers déchiffrés temporaires
+# .sops.yaml is committed on purpose (it holds the public keys only)
+# secrets/*.yml are encrypted and committed
+# secrets/*.dec are temporary decrypted files
 secrets/*.dec
 secrets/*.unencrypted
 result*
 *.iso
 
-# Python bytecode (ex. services/hinge-auto/__pycache__/)
+# Python bytecode (e.g. services/hinge-auto/__pycache__/)
 __pycache__/
 *.pyc
 
-# artefacts de build du service presence (jamais versionnes)
+# Build artefacts of the presence service (never committed)
 services/presence/rust/target/
+
+# Local kubeconfig dropped by the k3s deploys
+.kube/

@@ -12,7 +12,7 @@
 #
 # Two entry paths, because Android lets no shell read
 # /storage/emulated/0 (scoped storage):
-#   1. adb (the initial stock): `scripts/photos-pull.sh` (hermes) writes
+#   1. adb (the initial stock): `services/photos/scripts/photos-pull.sh` (hermes) writes
 #      directly into the tree, source by source.
 #   2. Syncthing (the continuous one): folders declared on the tower side and on the phone side.
 # Both write into the same tree, hence the `photos` group (marc + hermes)
@@ -21,7 +21,7 @@
 #
 # The S3 mirror is a nightly `rclone sync` (04:00): the source of truth stays
 # the dataset, Garage is the object copy (and what other tools read as S3).
-# `scripts/photos-status.sh` compares the local tree and the buckets.
+# `services/photos/scripts/photos-status.sh` compares the local tree and the buckets.
 { config, lib, pkgs, ... }:
 let
   garageState = "/var/lib/garage";

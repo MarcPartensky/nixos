@@ -9,7 +9,7 @@
 # The SPA has NO auth of its own: no account, no OIDC, no backend. The image
 # renders /usr/share/nginx/html/env-config.js from the container env at startup,
 # so the Subsonic credentials are injected with APP_USER/APP_PASSWORD
-# (deploy/containers.nix + the sops secret below) and the browser logs itself in:
+# (services/quadlets/containers.nix + the sops secret below) and the browser logs itself in:
 # no prompt. The account is a DEDICATED non-admin Navidrome user ("aonsoku"), so
 # marc's own account password never enters the repo.
 #
@@ -17,7 +17,7 @@
 # authentication of the app: window.APP_PASSWORD is served to whoever loads the
 # page. Setting auth.sso-enabled = false while the autologin is on would publish
 # that password to the whole internet. To go back to a double login, drop
-# APP_USER / APP_AUTH_TYPE / envFiles from deploy/containers.nix.
+# APP_USER / APP_AUTH_TYPE / envFiles from services/quadlets/containers.nix.
 #
 # Why it works although Navidrome is behind the Pangolin SSO: Aonsoku talks to
 # https://navidrome.marcpartensky.com/rest/*, and these paths are excluded from
@@ -25,7 +25,7 @@
 # credentials come from the container env, not from nix.
 #
 # No nixpkgs package: OCI container via podman quadlet
-# (deploy/containers.nix `aonsoku` entry, rendered by deploy/render.sh: changing
+# (services/quadlets/containers.nix `aonsoku` entry, rendered by services/quadlets/render.sh: changing
 # the image, the port or a variable costs no eval and no NixOS generation).
 {
   config,
@@ -34,11 +34,11 @@
   ...
 }: {
   # The container is no longer declared here: it moved out of the host config into
-  # deploy/containers.nix (`aonsoku` entry, migrated = true) and runs as a
+  # services/quadlets/containers.nix (`aonsoku` entry, migrated = true) and runs as a
   # rootless podman quadlet (`aonsoku.service`, file
   # ~hermes/.config/containers/systemd/aonsoku.container written by
-  # deploy/render.sh, user scope).
-  # Takeover (order documented in deploy/containers.nix):
+  # services/quadlets/render.sh, user scope).
+  # Takeover (order documented in services/quadlets/containers.nix):
   # `just deploy aonsoku --takeover` BEFORE the switch that removes this block,
   # otherwise the container is deleted without a replacement.
   #

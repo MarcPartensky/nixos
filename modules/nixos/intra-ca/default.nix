@@ -16,7 +16,7 @@
 let
   cfg = config.services.intraCa;
   step = pkgs.step-cli;
-  intermediateCrt = ../../../certs/intra-ca-intermediate.crt;
+  intermediateCrt = ./certs/intra-ca-intermediate.crt;
 in
 {
   options.services.intraCa = {
