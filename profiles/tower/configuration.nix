@@ -1010,6 +1010,19 @@ in {
     mode = "0400";
   };
 
+  # partiful existed only in config.yaml at runtime (its run.sh lives under
+  # ~/.hermes/mcp), so the daemon could not take it over: `stdioServers`
+  # requires a nix-declared entry and the eval died on `attribute 'partiful'
+  # missing`. Each Hermes backend therefore spawned its own copy (measured
+  # 02/12/2026: ~56 MB per backend, four of them). Declared here, the daemon
+  # owns it and the Hermes entry is turned off by the takeover script.
+  # fin is left in config.yaml on purpose: it carries FIN_DATABASE_URL, a
+  # secret that does not belong in the nix store; it is already `lazy: true`
+  # in Hermes, so it costs nothing at rest.
+  services.hermes-agent.mcpServers.partiful = {
+    command = "/var/lib/hermes/.hermes/mcp/partiful/run.sh";
+  };
+
   services.mcp-host = {
     enable = true;
     # Hermes takeover ACTIVE: the sessions read the single URL instead of
@@ -1041,6 +1054,15 @@ in {
       "stalwart"
       "username-recon"
       "wise"
+      # Added 02/12/2026: codeberg was still spawned once per backend. It is
+      # declared in services/codeberg-mcp (typed mcpServers), so the daemon can
+      # own it like the fifteen above. partiful and apis-io are now declared in
+      # nix too (partiful just above, apis-io in services/apis-io-mcp), which
+      # is what lets them join this list: before, they only existed in
+      # config.yaml and the eval failed on `attribute 'partiful' missing`.
+      "codeberg"
+      "apis-io"
+      "partiful"
     ];
     # Ghost entries measured on 2026-11-21: declared nowhere in the
     # conf (modules commented out in services/default.nix), but still in
@@ -1072,7 +1094,13 @@ in {
     ];
     # Beeper given up for good (2026-11-24): entry removed from
     # config.yaml on each activation, not just turned off.
-    purgedServers = ["beeper"];
+    # `mcp-host` (2026-12-02): orphan URL entry pointing at the Rust host on
+    # 127.0.0.1:18090, added at runtime by the 21/11 migration and still merged
+    # into config.yaml. It exposed 482 tools, including the thirteen servers this
+    # file deliberately turns off (hinge, iprep, phonerep...), on top of the 325
+    # of the declarative daemon: one fleet too many. The Rust host keeps its Nix
+    # module (imported, enable = false) if we ever want it back.
+    purgedServers = ["beeper" "mcp-host"];
     # The mounted servers read their configuration at import and share a
     # single environment: it is the union of what each stdio entry received.
     env = {

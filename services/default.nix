@@ -142,6 +142,10 @@
     # mounted by mcp-host, so its module must be imported for
     # mcpServers.shlink to exist.
     ./shlink-mcp
+    # apis.io catalog MCP server in Rust (stdio, mcp/apis-io-mcp-rs): a package
+    # output (`nix build .#apis-io-mcp`) plus the mcpServers.apis-io entry that
+    # makes it live for hermes.
+    ./apis-io-mcp
     # Shlink admin console (official PWA) on shlink.marcpartensky.com,
     # behind the Pangolin SSO.
     ./shlink-web-client

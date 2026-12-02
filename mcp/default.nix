@@ -39,6 +39,19 @@ in {
       mainProgram = "shlink-mcp-rs";
     };
   };
+  # MCP server for the apis.io catalog (crate in ./apis-io-mcp-rs): the free
+  # REST surface as 12 typed tools, plus a passthrough and a gateway to the
+  # official hosted MCP server (153 tools) reachable by name.
+  apis-io-mcp = pkgs.rustPlatform.buildRustPackage {
+    pname = "apis-io-mcp-rs";
+    version = "0.1.0";
+    src = ./apis-io-mcp-rs;
+    cargoLock.lockFile = ./apis-io-mcp-rs/Cargo.lock;
+    meta = {
+      description = "apis.io catalog MCP server in Rust (stdio, 14 tools)";
+      mainProgram = "apis-io-mcp-rs";
+    };
+  };
   shorturl-mcp = mk "shorturl-mcp" ../services/shorturl-mcp/server.py [py.mcp];
   beef-mcp = mk "beef-mcp" ../services/beef-mcp/server.py [py.mcp];
   share-mcp = mk "share-mcp" ../services/share-mcp/server.py [py.mcp];

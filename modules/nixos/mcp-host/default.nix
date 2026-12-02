@@ -46,6 +46,7 @@
         command = v.command;
         args = v.args or [];
         env = v.env or {};
+        idle_timeout_s = cfg.idleTimeoutSeconds;
       })
       hostedStdio));
 in {
@@ -165,6 +166,38 @@ in {
       '';
     };
 
+    idleTimeoutSeconds = lib.mkOption {
+      type = lib.types.int;
+      default = 600;
+      description = ''
+        Seconds a proxied child may stay untouched before the daemon kills it
+        (the hourglass: at rest only the daemon, ~25 MB, runs). The next call
+        that needs the server pays one cold start, 0.05 s for a Rust binary
+        and 0.5 to 3 s for a python or node one, so keep this well above the
+        gap between two calls of the same tool. Tool schemas are cached on
+        disk, so a listing never starts a child, even after a reap.
+      '';
+    };
+
+    schemaCacheDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/mcp/cache";
+      description = ''
+        Folder where the daemon stores one JSON file of tool schemas per
+        server. It is what lets `tools/list` answer without starting anything;
+        deleting it only costs one refresh, at boot.
+      '';
+    };
+
+    schemaTtlSeconds = lib.mkOption {
+      type = lib.types.int;
+      default = 21600;
+      description = ''
+        Age at which a schema cache is refreshed: the daemon starts the
+        server once per TTL, records its tools, and lets it be reaped.
+      '';
+    };
+
     staleStdioServers = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -184,6 +217,7 @@ in {
     # user, otherwise the FileSystemProvider silently ignores its files.
     systemd.tmpfiles.rules = [
       "d ${cfg.modulesDir} 0755 ${cfg.user} ${cfg.user} -"
+      "d ${cfg.schemaCacheDir} 0755 ${cfg.user} ${cfg.user} -"
     ];
 
     # Hermes switch: a single URL entry instead of one process per server.
@@ -250,6 +284,10 @@ in {
         # conflict. The system profile is put back at the front to recover those
         # tools, plus the default PATH of nixpkgs as fallback.
         MCP_HOST_STDIO = "${stdioManifest}";
+        # Hourglass knobs, read by mcp/main.py.
+        MCP_HOST_IDLE = toString cfg.idleTimeoutSeconds;
+        MCP_HOST_CACHE = cfg.schemaCacheDir;
+        MCP_HOST_SCHEMA_TTL = toString cfg.schemaTtlSeconds;
         HOME = "/var/lib/hermes";
         PATH = lib.mkForce ("/run/current-system/sw/bin:/etc/profiles/per-user/hermes/bin:/var/lib/hermes/.local/bin:"
           + lib.makeBinPath [pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.gnused pkgs.systemd]);
