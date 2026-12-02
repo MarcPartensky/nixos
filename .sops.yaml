@@ -32,6 +32,15 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # PyPI account (noreply@marcpartensky.com / mazexreply): archive of the
+  # password recovery codes. No service reads this file, it exists so the codes
+  # survive the loss of marc's phone (the 2FA device). Tower (agent + switch)
+  # and mac (marc reads them himself when 2FA is gone).
+  - path_regex: secrets/pypi\.yml$
+    key_groups:
+      - age:
+          - *tower
+          - *mac
   # Switch keys (prod.keys) for Eden on the deck (placed in marc's home)
   - path_regex: secrets/switch-keys\.yml$
     key_groups:
