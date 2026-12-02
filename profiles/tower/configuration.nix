@@ -462,7 +462,14 @@ in {
       8200 # Vault
       21115 21116 21118 # RustDesk
       8080 # Dioxus dev (winnie UI)
+      22000 # Syncthing (transport TCP direct, cf. services/syncthing)
     ];
+    # Syncthing : QUIC (22000/udp) et la decouverte locale (21027/udp).
+    # L'option openDefaultPorts ne s'applique pas (service home-manager de marc,
+    # pas services.syncthing), donc les ports doivent etre declares ici. Sans
+    # eux, tower ne recoit aucune connexion entrante : le tel doit passer par
+    # une adresse que tower initie lui-meme.
+    allowedUDPPorts = [ 22000 21027 ];
   };
 
   users.users.hermes.openssh.authorizedKeys.keys = lib.mkAfter [

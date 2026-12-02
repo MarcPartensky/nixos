@@ -38,11 +38,12 @@
       addresses = ["tcp://192.168.1.48:22000"];
     };
 
-    # phone = {
-    #   id = "";
-    #   addresses = ["tcp://100.64.0.5:22000"];
-    #   hostNames = ["nix-on-droid"];
-    # };
+    phone = {
+      # Syncthing-Fork on Marc's Xiaomi 13T Pro (Android app, not nix-on-droid).
+      # Reachable over the headscale mesh; send-only source of the WhatsApp media.
+      id = "S63O6GB-LCJZJ55-GAX6OYF-OYLAGKC-V4FYECT-FT6MRZ7-A24IT7N-NHHD2QJ";
+      addresses = ["tcp://100.64.0.10:22000"];
+    };
   };
 
   # Shared folders. Rules:
@@ -78,7 +79,7 @@
       label = "Photos WhatsApp";
       linuxPath = "/home/marc/media/photos/whatsapp";
       macPath = null;
-      members = ["tower" "laptop" "deck"];
+      members = ["tower" "laptop" "deck" "phone"];
     }
   ];
 }
