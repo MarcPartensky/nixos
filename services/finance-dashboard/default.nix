@@ -1,19 +1,24 @@
-# services/finance-dashboard: spending tracking page (Wise + Chase).
+# services/finance-dashboard: spending page (Wise + Chase), computed live.
 #
 # Chain: Pangolin (finance.marcpartensky.com, SSO) -> newt (tower site)
 #          -> 127.0.0.1:9142 (this service).
 # From the tailnet, the direct URL is http://100.64.0.3:9142 (no SSO).
 #
-# The service computes nothing: it renders /var/lib/hermes/workspace/finance/
-# dashboard.json, written every morning by the "Daily finances recap" cron
-# (/var/lib/hermes/.hermes/scripts/finance_recap.py, Wise + Chase via
-# SimpleFIN). No secret is read here: the file is already aggregated.
+# The service computes everything at request time: finance_data.py pulls the
+# Wise API (card payments, direct debits, balances) and Chase through the
+# SimpleFIN bridge, normalises to EUR and caches the raw transactions in
+# <dataDir>/cache/dataset.json. finance_dashboard.py then derives the 7-day,
+# 30-day, month-to-date and projection figures from that cache, relative to
+# the current local date, and renders them as server-side SVG.
 #
-# Why not Grafana: the figures fit in a 15 KB JSON
-# regenerated once a day. A Grafana + Prometheus + exporter stack
-# would cost two services and an agent for three daily series. A
-# 400-line stdlib Python server does the same work, with the
-# Catppuccin Mocha theme and the Lavender accent of the rest of the infra.
+# No secret is baked in: the Wise token is read from /run/secrets at each
+# refresh, the SimpleFIN access URL from the hermes home fallback, so a
+# rotated secret needs no rebuild.
+#
+# Why not Grafana: three sources, a dozen series, one page. A Grafana +
+# Prometheus + exporter stack would cost two services and an agent for the
+# same picture; a stdlib Python server renders it with the Catppuccin Mocha
+# theme and the Lavender accent of the rest of the infra.
 {
   config,
   lib,
@@ -25,9 +30,8 @@
   port = 9142;
   domain = "finance.marcpartensky.com";
 
-  # Data produced by the Hermes cron (hermes user).
+  # Cache written by this service (dataset.json, fx.json), owned by hermes.
   dataDir = "/var/lib/hermes/workspace/finance";
-  dataFile = "${dataDir}/dashboard.json";
 in {
   options.services.financeDashboard = {
     enable = lib.mkEnableOption "spending tracking page (Wise + Chase)";
@@ -35,28 +39,36 @@ in {
 
   config = lib.mkIf cfg.enable {
     systemd.services.finance-dashboard = {
-      description = "Finance dashboard (Wise + Chase, read-only)";
+      description = "Finance dashboard (Wise + Chase, live)";
       wantedBy = ["multi-user.target"];
       after = ["network-online.target"];
       wants = ["network-online.target"];
 
       serviceConfig = {
         Type = "simple";
-        # Runs as hermes: it is this user that writes dashboard.json,
-        # no shared group to maintain.
+        # Runs as hermes: same user as the Hermes cron, which keeps writing
+        # dashboard.json and the daily snapshots next to this cache.
         User = "hermes";
         Group = "hermes";
         Environment = [
           "FINANCE_DASHBOARD_HOST=0.0.0.0"
           "FINANCE_DASHBOARD_PORT=${toString port}"
-          "FINANCE_DASHBOARD_DATA=${dataFile}"
+          "FINANCE_DATA_DIR=${dataDir}"
+          # Wise + SimpleFIN round trips take a few seconds; a request never
+          # waits on them (the last dataset is served while a refresh runs).
+          "FINANCE_REFRESH_SECONDS=600"
         ];
-        ExecStart = "${pkgs.python3}/bin/python3 ${./finance_dashboard.py}";
+        # The whole folder goes into the store: finance_dashboard.py imports
+        # finance_data.py, and a single file copied alone would not have this
+        # neighborhood (same pitfall as services/usage-dashboard).
+        ExecStart = "${pkgs.python3}/bin/python3 ${./.}/finance_dashboard.py";
         Restart = "always";
         RestartSec = 5;
+        # First boot without a cache: one blocking Wise + Chase fetch.
+        TimeoutStartSec = 120;
 
-        # Hardening: the service only reads a file and serves
-        # cleartext HTTP behind newt.
+        # Hardening: this service only talks to two APIs over HTTPS and
+        # serves cleartext HTTP behind newt.
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;
@@ -73,7 +85,9 @@ in {
         CapabilityBoundingSet = "";
         AmbientCapabilities = "";
         RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
-        ReadOnlyPaths = [dataDir];
+        # Writable: the transaction cache and the FX cache live here. The
+        # secrets stay read-only (default under ProtectSystem=strict).
+        ReadWritePaths = [dataDir];
       };
     };
 
