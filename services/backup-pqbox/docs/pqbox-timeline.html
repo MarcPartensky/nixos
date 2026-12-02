@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pqbox archive timeline</title>
+<style>
+  .tl { color: var(--foreground); font-size: 13px; line-height: 1.45; position: relative; }
+  .tl h3 { margin: 0 0 2px; font-size: 15px; font-weight: 650; }
+  .tl .sub { color: var(--muted-foreground); font-size: 12px; margin-bottom: 8px; }
+  .tl svg { display: block; width: 100%; height: auto; }
+  .tl .dot { cursor: pointer; transition: opacity .15s, stroke-width .15s; }
+  .tl .dim { opacity: .18; }
+  .tl .rowlabel { font-size: 11.5px; fill: var(--foreground); font-weight: 600; }
+  .tl .rowsublabel { font-size: 10px; fill: var(--muted-foreground); }
+  .tl .tick { font-size: 9.5px; fill: var(--muted-foreground); }
+  .tl .grid { stroke: var(--border); stroke-width: 1; opacity: .5; }
+  .tl .gap { fill: #f38ba8; opacity: .09; }
+  .tl .gaptext { font-size: 10.5px; fill: #f38ba8; }
+  .tl .cards { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+  .tl .card { border: 1px solid var(--border); border-radius: 10px; padding: 7px 11px; min-width: 170px; }
+  .tl .card b { display: block; font-size: 12px; }
+  .tl .card span { color: var(--muted-foreground); font-size: 11px; }
+  .tl .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted-foreground); font-size: 11px; margin-bottom: 6px; }
+  .tl .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; }
+  .tl .panel { border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px;
+    background: color-mix(in srgb, var(--card) 70%, transparent); min-height: 84px; }
+  .tl .panel ul { margin: 5px 0 0 16px; padding: 0; }
+  .tl .panel li { color: var(--muted-foreground); margin: 2px 0; }
+  .tl .tip { position: absolute; pointer-events: none; z-index: 5; font-size: 11.5px; padding: 5px 8px;
+    border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--foreground);
+    box-shadow: 0 4px 14px rgba(0,0,0,.25); display: none; white-space: nowrap; }
+  .tl .foot { color: var(--muted-foreground); font-size: 11px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="tl" id="tl">
+  <h3>What exists today, and when it landed there</h3>
+  <div class="sub">One dot per encrypted archive, positioned by its timestamp. Hover for the file, click for the detail. The shaded band is the week nothing was produced.</div>
+  <div class="legend" id="legend"></div>
+  <svg id="chart" role="img" aria-label="Archive timeline per destination"></svg>
+  <div class="cards" id="cards"></div>
+  <div class="panel" id="panel"></div>
+  <div class="foot">Counted on 2026-11-28 16:25 EST by listing the three destinations directly, not from the tool's own report.</div>
+  <div class="tip" id="tip"></div>
+</div>
+<script>
+(function () {
+  const TIER = {
+    coeur: { color: "#a6e3a1", label: "core (nightly)" },
+    volume: { color: "#f9e2af", label: "bulk (weekly)" },
+    mortes: { color: "#f38ba8", label: "abandoned (once)" },
+    oneshot: { color: "#89b4fa", label: "one-off" }
+  };
+
+  // measured: epoch seconds, name, bytes
+  const data = [
+    { dest: "VPS", path: "/var/backups/pqbox", keep: "30 core, 3 bulk, 2 abandoned", files: [
+      [1794374398, "tower-2026-11-11T0015", 950522082, "oneshot"],
+      [1794383623, "coeur-2026-11-11T0251", 49517580, "coeur"],
+      [1794383992, "volume-2026-11-11T0251", 812322873, "volume"],
+      [1794384345, "mortes-2026-11-11T0303", 53237178, "mortes"],
+      [1794386119, "coeur-2026-11-11T0330", 49575432, "coeur"],
+      [1794387048, "coeur-2026-11-11T0347", 49533722, "coeur"],
+      [1794387280, "coeur-2026-11-11T0350", 48531292, "coeur"],
+      [1794679920, "vaultwarden-20261114", 688020, "oneshot"],
+      [1794686764, "coeur-2026-11-14T1502", 50341431, "coeur"],
+      [1794730393, "coeur-2026-11-15T0311", 50556461, "coeur"],
+      [1794735460, "volume-2026-11-15T0430", 869866585, "volume"],
+      [1794925273, "coeur-2026-11-17T0917", 51015968, "coeur"],
+      [1795248749, "coeur-2026-11-21T0310", 51399411, "coeur"],
+      [1795340263, "volume-2026-11-22T0430", 947984276, "volume"],
+      [1795901416, "coeur-2026-11-28T1625", 52918389, "coeur"]
+    ] },
+    { dest: "Mac", path: "~/backups-pqbox", keep: "7 core, 1 of each other tier", files: [
+      [1794387067, "coeur-2026-11-11T0347", 49533722, "coeur"],
+      [1794387298, "coeur-2026-11-11T0350", 48531292, "coeur"],
+      [1794679952, "vaultwarden-20261114", 688020, "oneshot"],
+      [1794686781, "coeur-2026-11-14T1502", 50341431, "coeur"],
+      [1794730410, "coeur-2026-11-15T0311", 50556461, "coeur"],
+      [1795248764, "coeur-2026-11-21T0310", 51399411, "coeur"],
+      [1795901423, "coeur-2026-11-28T1625", 52918389, "coeur"]
+    ] },
+    { dest: "tower", path: "/var/lib/hermes/backups/pqbox", keep: "same as the VPS", files: [
+      [1794374127, "tower-2026-11-11T0015", 950522082, "oneshot"],
+      [1794383607, "coeur-2026-11-11T0251", 49517580, "coeur"],
+      [1794383687, "volume-2026-11-11T0251", 812322873, "volume"],
+      [1794384328, "mortes-2026-11-11T0303", 53237178, "mortes"],
+      [1794386103, "coeur-2026-11-11T0330", 49575432, "coeur"],
+      [1794387033, "coeur-2026-11-11T0347", 49533722, "coeur"],
+      [1794387264, "coeur-2026-11-11T0350", 48531292, "coeur"],
+      [1794735262, "volume-2026-11-15T0430", 869866585, "volume"],
+      [1795340038, "volume-2026-11-22T0430", 947984276, "volume"],
+      [1795901402, "coeur-2026-11-28T1625", 52918389, "coeur"]
+    ] }
+  ];
+
+  const host = document.getElementById("tl");
+  const svg = document.getElementById("chart");
+  const tip = document.getElementById("tip");
+  const panel = document.getElementById("panel");
+  let selected = null;
+
+  const day = 86400;
+  const t0 = 1794326400;               // 2026-11-10 00:00 EST-ish, padded left
+  const t1 = 1795996800;               // 2026-11-30 00:00, padded right
+  const gapFrom = 1795248749;          // last archive before the outage
+  const gapTo = 1795901416;            // first archive after it
+
+  function bytes(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + " GB";
+    if (n >= 1e6) return (n / 1e6).toFixed(0) + " MB";
+    return (n / 1e3).toFixed(0) + " kB";
+  }
+
+  function when(epoch) {
+    const d = new Date(epoch * 1000);
+    return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) + " " +
+           d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function age(epoch) {
+    const h = (Date.now() / 1000 - epoch) / 3600;
+    return h < 48 ? h.toFixed(1) + " h" : (h / 24).toFixed(1) + " days";
+  }
+
+  function draw() {
+    const w = Math.max(640, host.clientWidth || 760);
+    const left = 62, right = 14, top = 26, rowH = 58, rowGap = 16;
+    const h = top + data.length * (rowH + rowGap) + 34;
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const x = e => left + ((e - t0) / (t1 - t0)) * (w - left - right);
+    const out = [];
+
+    // gap band (behind everything)
+    const gx1 = x(gapFrom), gx2 = x(gapTo);
+    out.push(`<rect class="gap" x="${gx1.toFixed(1)}" y="${top - 12}" width="${(gx2 - gx1).toFixed(1)}" height="${(h - top - 20).toFixed(1)}" rx="6"/>`);
+    out.push(`<text class="gaptext" x="${((gx1 + gx2) / 2).toFixed(1)}" y="${top - 2}" text-anchor="middle">no nightly archive for 7 days</text>`);
+
+    // day grid + ticks
+    for (let t = t0; t <= t1; t += day) {
+      const px = x(t);
+      out.push(`<line class="grid" x1="${px.toFixed(1)}" y1="${top}" x2="${px.toFixed(1)}" y2="${h - 26}"/>`);
+      out.push(`<text class="tick" x="${px.toFixed(1)}" y="${h - 12}" text-anchor="middle">${new Date(t * 1000).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</text>`);
+    }
+
+    data.forEach((row, i) => {
+      const y = top + i * (rowH + rowGap) + rowH / 2;
+      const total = row.files.reduce((a, f) => a + f[2], 0);
+      out.push(`<text class="rowlabel" x="8" y="${y - 5}">${row.dest}</text>`);
+      out.push(`<text class="rowsublabel" x="8" y="${y + 9}">${row.files.length} files, ${bytes(total)}</text>`);
+      out.push(`<line class="grid" x1="${left}" y1="${y}" x2="${w - right}" y2="${y}"/>`);
+      row.files.forEach(f => {
+        const [e, name, size, tier] = f;
+        const isSel = selected && selected.name === name && selected.dest === row.dest;
+        const dim = selected && !isSel;
+        const r = Math.max(3.5, Math.min(11, 3 + Math.log2(size / 1e5)));
+        out.push(`<circle class="dot${dim ? " dim" : ""}" data-dest="${row.dest}" data-name="${name}" cx="${x(e).toFixed(1)}" cy="${y}" r="${r.toFixed(1)}" ` +
+                 `fill="${TIER[tier].color}" fill-opacity="${isSel ? 1 : .78}" stroke="${isSel ? "var(--foreground)" : TIER[tier].color}" stroke-width="${isSel ? 2 : 1}"/>`);
+      });
+    });
+
+    svg.innerHTML = out.join("");
+
+    Array.from(svg.querySelectorAll(".dot")).forEach(dot => {
+      dot.addEventListener("mouseenter", ev => {
+        const row = data.find(r => r.dest === dot.dataset.dest);
+        const f = row.files.find(x2 => x2[1] === dot.dataset.name);
+        tip.textContent = `${f[1]} · ${bytes(f[2])} · ${when(f[0])}`;
+        tip.style.display = "block";
+        const box = host.getBoundingClientRect();
+        tip.style.left = Math.min(box.width - 250, Math.max(0, ev.clientX - box.left + 12)) + "px";
+        tip.style.top = Math.max(0, ev.clientY - box.top - 34) + "px";
+      });
+      dot.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+      dot.addEventListener("click", () => {
+        const row = data.find(r => r.dest === dot.dataset.dest);
+        const f = row.files.find(x2 => x2[1] === dot.dataset.name);
+        selected = { dest: row.dest, name: f[1] };
+        draw();
+        show(row, f);
+      });
+    });
+  }
+
+  function show(row, f) {
+    const tier = f[3];
+    const lines = [
+      `destination: ${row.dest}, ${row.path}`,
+      `tier: ${TIER[tier].label}`,
+      `size: ${bytes(f[2])} encrypted, ${(f[2] / 1024).toFixed(0)} kB of header included`,
+      `written: ${when(f[0])} (${age(f[0])} ago)`,
+      `retention on this destination: ${row.keep}`
+    ];
+    panel.innerHTML = `<b>${f[1]}</b><ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul>` +
+      `<div class="foot">` + (tier === "coeur"
+        ? "Nightly tier: produced by the laptop at 03:10, and by tower at 05:00 only if no archive younger than 4 h exists."
+        : tier === "volume"
+        ? "Weekly tier, Sundays at 04:30. Deliberately not mirrored to the Mac, which has about 6 GB free."
+        : tier === "mortes"
+        ? "One-off run before dropping 46 abandoned databases."
+        : "One-off archive: the whole tower, or the vault the day it moved to the VPS.") + `</div>`;
+  }
+
+  function render() {
+    document.getElementById("legend").innerHTML = Object.keys(TIER).map(k =>
+      `<span><i style="background:${TIER[k].color}"></i>${TIER[k].label}</span>`).join("");
+    document.getElementById("cards").innerHTML = data.map(row => {
+      const total = row.files.reduce((a, f) => a + f[2], 0);
+      const newest = Math.max(...row.files.map(f => f[0]));
+      return `<div class="card"><b>${row.dest}</b><span>${row.files.length} archives · ${bytes(total)} · newest ${age(newest)}</span></div>`;
+    }).join("");
+    panel.innerHTML = `<b>Nothing selected yet</b><ul><li>Click any dot to see the file, its tier and the retention that applies there.</li></ul>`;
+    draw();
+  }
+
+  if (window.ResizeObserver) new ResizeObserver(() => draw()).observe(host);
+  window.addEventListener("resize", draw);
+  render();
+})();
+</script>
+</body>
+</html>

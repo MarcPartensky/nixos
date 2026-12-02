@@ -15,6 +15,7 @@
   }
   .pq button:hover { color: var(--foreground); }
   .pq button.on { color: var(--foreground); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  /* No height attribute: the viewBox ratio drives it, so the frame resizes cleanly. */
   .pq svg { display: block; width: 100%; height: auto; }
   .pq .node { cursor: pointer; }
   .pq .node rect { transition: opacity .15s, stroke-width .15s; }
@@ -63,9 +64,10 @@
     { id: "pg-tower", col: 0, label: "PostgreSQL on tower", sub: "15 live databases", tier: "core",
       color: C.core, detail: {
         title: "PostgreSQL on tower, 15 live databases",
-        lines: ["cloud storage 88 MB", "file sync 10 MB", "task queue 12 MB", "cluster catalogs 3.7 MB",
-                "identity provider 2.3 MB", "source control 9.2 MB", "password vault, legacy copy 1.0 MB",
-                "workflow engine 1.4 MB", "notifications 0.1 MB", "agent database, music, website, resume, reactive-resume, link shortener"],
+        lines: ["cloud storage 88 MB", "file sync 10.5 MB", "task queue 12.4 MB", "cluster catalogs 3.7 MB",
+                "identity provider 3.8 MB", "source control 9.8 MB", "password vault, legacy copy 1.1 MB",
+                "workflow engine 4.9 MB", "notifications 0.1 MB",
+                "agent database, music 0.6, website 0.2, resume 0.2, reactive-resume 0.1, link shortener 0.2 MB"],
         note: "Dumped one by one with pg_dump -Fp, streamed out through paramiko, never through a shared filesystem."
       } },
     { id: "pg-vps", col: 0, label: "PostgreSQL on the VPS", sub: "the live vault (1 database)", tier: "core",
@@ -83,13 +85,14 @@
     { id: "volume", col: 0, label: "Bulk data on tower", sub: "scraped dataset, chat server, agent blobs", tier: "volume",
       color: C.volume, detail: {
         title: "Bulk data, weekly",
-        lines: ["scraped recipe dataset (winnie)", "chat server database (matrix-synapse)", "agent state.db, 330 MB of vectors", "chat attachments, 345 MB"],
+        lines: ["scraped recipe dataset (winnie), 2.9 GB", "chat server database (matrix-synapse)",
+                "agent state database, 732 MB", "chat attachments, 332 MB"],
         note: "Attachments compress at 0.3%, so this tier runs at level 3 only: more CPU buys nothing here."
       } },
     { id: "dead", col: 0, label: "Abandoned databases", sub: "46 databases, archived before dropping", tier: "dead",
       color: C.dead, detail: {
         title: "Abandoned databases",
-        lines: ["46 databases kept only so they can be dropped safely", "391 MB raw, 51 MB encrypted"],
+        lines: ["46 databases kept only so they can be dropped safely", "51 MB once encrypted"],
         note: "Includes the old wiki, media stack, mail, home automation, several Matrix bridges and a few experiments. One manual run, retention of two."
       } }
   ];
@@ -119,8 +122,8 @@
     { id: "mac", col: 2, label: "Mac, tailnet", sub: "mac.ts.marcpartensky.com, ~/backups-pqbox", tier: "*",
       color: C.dest, detail: {
         title: "Mac, the second machine",
-        lines: ["reached on the mesh, not the public internet", "retention: 7 core archives", "best effort: a sleeping Mac does not fail the backup"],
-        note: "Only the core tier is mirrored, because the Mac has about 6 GB free. Different site, different network, different failure mode than the VPS."
+        lines: ["reached on the mesh, not the public internet", "retention: 7 core archives, 1 of each other tier", "best effort: a sleeping Mac does not fail the backup"],
+        note: "The bulk tier is deliberately not mirrored: the Mac has about 6 GB free, and the weekly archive is close to 1 GB. Different site, different network, different failure mode than the VPS."
       } },
     { id: "local", col: 2, label: "Tower, local", sub: "/var/lib/hermes/backups/pqbox", tier: "*",
       color: C.dest, detail: {
@@ -212,11 +215,12 @@
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
 
   function draw() {
-    const w = Math.max(360, host.clientWidth || 720);
+    // Never lay out below 640: narrower frames scale the whole drawing down
+    // (the SVG keeps its aspect ratio) instead of clipping the labels.
+    const w = Math.max(640, host.clientWidth || 720);
     const L = layout(w);
     const h = Math.min(560, Math.max(320, L.bottom));
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-    svg.setAttribute("height", h);
     const out = [];
 
     ["Sources", "Producer", "Encrypted copies"].forEach((t, i) => {
