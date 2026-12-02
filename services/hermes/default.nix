@@ -1237,11 +1237,13 @@ in {
     # Key of the direct DeepSeek account, in clear for the agent: its content is a
     # dotenv ("DEEPSEEK_API_KEY=...") added to the unit's environmentFiles,
     # so read by the INTEGRATED deepseek provider (model.provider above).
-    # Same file as
-    # the balance shown by the usage dashboard (secrets/deepseek.yml).
+    # Same file as the balance shown by the usage dashboard
+    # (secrets/deepseek.yml): one rotation point, rewrite both keys
+    # (deepseek_api_key + hermes_deepseek_env) together. The stale
+    # hermes_deepseek_env entry left in hermes-agent.yml is no longer read.
     sops.secrets."hermes_deepseek_env" = {
       key = "hermes_deepseek_env";
-      sopsFile = ../../secrets/hermes-agent.yml;
+      sopsFile = ../../secrets/deepseek.yml;
     };
 
     # Key of the Meta Model API account (INTEGRATED meta-ai provider, env MODEL_API_KEY).
