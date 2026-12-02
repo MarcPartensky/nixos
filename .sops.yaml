@@ -325,6 +325,16 @@ creation_rules:
           - *anywhere
           - *laptop
 
+  # OIDC client secret of the Jellyfin app (services/jellyfin): consumed by the
+  # SSO-Auth plugin's provider config, written into the Jellyfin data dir by the
+  # jellyfin-sso-setup oneshot. Separate file because
+  # secrets/zitadel-oidc-secrets.yml can only be re-encrypted on a host holding
+  # its age key (the agent does not). tower only: Jellyfin runs only there.
+  - path_regex: secrets/jellyfin-oidc\.yml$
+    key_groups:
+      - age:
+          - *tower
+
   # ---------------------------------------------------------------------------
   # Rules recovered from the laptop checkout (2026-11-25). These secret files
   # only ever lived on the laptop: the modules below were never imported by any
