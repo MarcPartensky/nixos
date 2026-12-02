@@ -431,14 +431,35 @@ in {
           proactive_prune_tokens = 60000;
         };
 
+        # --- state.db maintenance ---
+        # `sessions.auto_prune` is OFF upstream by default ("deleting history is
+        # opt-in"), and tower's state.db reached 1.9 GB, which doctor flags.
+        # Pruning only touches ENDED sessions inactive for `retention_days`
+        # (open, pinned and mid-turn sessions are never deleted), runs about once
+        # per `min_interval_hours` at CLI/gateway/cron startup, and
+        # `vacuum_after_prune` reclaims the disk afterwards. The freed rows are
+        # still searchable through session_search only while they exist, so the
+        # 90-day window IS the retention policy: raise it to keep more history.
+        sessions = {
+          auto_prune = true;
+          retention_days = 90;
+        };
+
         # --- Kimi/Moonshot custom provider ---
-        custom_providers = [
-          {
+        # --- Kimi/Moonshot + laptop llama.cpp: declared as `providers:` entries ---
+        # v12 config shape (what `hermes doctor` asks for): `providers.<key> = { api = ... }`
+        # is the map every surface (picker, Custom Endpoints page) edits; the retired
+        # `custom_providers` LIST is only dual-read for back-compat, and doctor flags any
+        # entry that has no `providers:` twin. Keys MUST stay equal to the former `name`
+        # values: `auxiliary.vision.provider = "custom:kimi-k3-global"` resolves by name.
+        providers = {
+          # --- Kimi/Moonshot ---
+          kimi-k3-global = {
+            api = "https://api.moonshot.ai/v1";
             name = "kimi-k3-global";
-            base_url = "https://api.moonshot.ai/v1";
             key_env = "KIMI_API_KEY"; # <- the env var that carries your key
-            api_mode = "chat_completions";
-            model = "kimi-k3";
+            transport = "chat_completions";
+            default_model = "kimi-k3";
             extra_body = {
               reasoning_effort = "max";
             };
@@ -448,27 +469,56 @@ in {
                 supports_vision = true;
               };
             };
-          }
+          };
 
-          # --- Custom provider: llama.cpp + llama-swap of the laptop ---
+          # --- llama.cpp + llama-swap of the laptop ---
           # The laptop (RTX 3060 6 GB) serves several GGUF on A SINGLE port
           # OpenAI-compatible, reached via the tailnet (100.64.0.4:8080). Local
           # server without a key: no key_env, Hermes substitutes "no-key-required".
           # qwen3.5-4b is the only comfortable model in Hermes (64k, 20-40
           # tok/s measured, correct tool calls); qwen3.5-2b is tiny
           # and fast; ornith-9b caps at 16k and ~5 tok/s (web interface
-          # of llama-swap only). This entry must live HERE: an entry
-          # added hot into config.yaml is overwritten at activation (the
-          # Nix merge replaces lists, it does not merge them).
-          {
+          # of llama-swap only). This entry must live HERE: an entry added hot
+          # into config.yaml survives rebuilds but an entry the module declares
+          # is re-imposed at activation.
+          laptop-llama = {
+            api = "http://100.64.0.4:8080/v1";
             name = "laptop-llama";
-            base_url = "http://100.64.0.4:8080/v1";
-            api_mode = "chat_completions";
-            model = "qwen3.5-4b";
+            transport = "chat_completions";
+            default_model = "qwen3.5-4b";
             models = {
               "qwen3.5-4b".context_length = 65536;
               "qwen3.5-2b".context_length = 65536;
               "ornith-9b".context_length = 16384;
+              # Gemma 4 26B A4B (MoE 25,2B / 3,8B actifs), Q4_0 13,43 Gio sur le
+              # SSD du laptop, servi par llama-swap depuis le 29/11/2026.
+              # 262144 = la fenetre NATIVE du modele ET la valeur du --ctx-size
+              # de l'entree llama-swap (verifie sur le serveur :
+              # default_generation_settings.n_ctx = 262144). Pour que le KV q4_0
+              # de 256k (1,6 Gio) tienne dans les 6 Go de VRAM, l'entree est
+              # passee en -ncmoe 28 (28 couches d'experts en RAM, 12,4 Gio).
+              # Mesure du 29/11 a cette config, par l'API : 54,3 tok/s de prefill,
+              # 3,33 tok/s de decode. Donc declarable et selectionnable, mais
+              # inutilisable en boucle d'agent (un prefixe de 25k tokens coute
+              # ~8 min de prefill).
+              "gemma4-26b-a4b".context_length = 262144;
+              # Nom court "gemma" (llama-swap route aussi gemma4 et gemma-4 via
+              # son champ aliases). Sans cette declaration, Hermes sonde le
+              # serveur, ne trouve rien, puis retombe sur la correspondance de
+              # catalogue "gemma" = 8192 tokens, sous le minimum de 64000, et le
+              # tour echoue (session.create model=gemma, 29/11 23:33).
+              "gemma".context_length = 262144;
+              # LFM2.5-8B-A1B (MoE 8,3B / 1B actifs, 4 experts sur 32), Q4_K_M
+              # 4,80 Gio sur le SSD du laptop, servi par llama-swap depuis le
+              # 01/12/2026 en -ngl 99 (tout en VRAM, 5 757 MiB). 65536 = le
+              # --ctx-size REELLEMENT servi : le modele accepte 128k, mais le KV
+              # ne tient plus dans les 6 Go de VRAM une fois le navigateur
+              # ouvert. Mesure du 01/12/2026 par l'API : 29,0 tok/s de decode
+              # sur 500 tokens (27,2 / 28,2 / 29,0 sur trois runs propres), 875
+              # tok/s de prefill a 2,3k et 1 076 a 6,8k, tool calls OK. C'est
+              # 6,6x le Gemma 4 26B A4B et le premier modele du laptop
+              # reellement utilisable en boucle d'agent.
+              "lfm2.5-8b-a1b".context_length = 65536;
               # NO qwen3-8b-abl-32k here, and not by mistake: Qwen3-8B has
               # n_ctx_train = 40960, so it can NEVER reach the minimum
               # of 64 000 tokens required by Hermes (verified on 15/11:
@@ -479,9 +529,9 @@ in {
               # server truncates. It stays in llama-swap.yaml for the
               # web interface of llama-swap, not for Hermes.
             };
-          }
+          };
 
-          # --- Custom provider: Qwen3.5 4B abliterated on the laptop ---
+          # --- Qwen3.5 4B abliterated on the laptop ---
           # Same endpoint as laptop-llama (100.64.0.4:8080), NOT a second
           # server: the former user unit llama-abl.service (port 8083) held
           # 4.9 GB of the 6 GB of VRAM permanently. llama-swap could not
@@ -494,15 +544,15 @@ in {
           # 96k and not 128k: at 131k the KV no longer fits with the compute
           # buffers and -fit offloads layers to the CPU (decode drops to
           # 3 tok/s). The largest entry observed on the Hermes side is 49k.
-          {
+          laptop-abl = {
+            api = "http://100.64.0.4:8080/v1";
             name = "laptop-abl";
-            base_url = "http://100.64.0.4:8080/v1";
-            api_mode = "chat_completions";
-            model = "qwen3.5-4b-abl";
+            transport = "chat_completions";
+            default_model = "qwen3.5-4b-abl";
             models = {
               "qwen3.5-4b-abl".context_length = 98304;
             };
-          }
+          };
 
           # (DeepSeek direct: NO custom provider here, the INTEGRATED
           # `deepseek` provider covers the case. It carries the upstream ProviderProfile which
@@ -511,32 +561,23 @@ in {
           # and requires sending `reasoning_content` back on the next turn (HTTP 400
           # after the first tool call). A custom provider does not receive this
           # profile, it only served to declare the 1 M / vision metadata.)
-        ];
+        };
 
-        # --- Default model: DeepSeek v4.1 Flash, served DIRECT ---
-        # marc's policy of 11/11/2026: the direct DeepSeek account replaces
-        # OpenRouter for the default model (top-up balance tracked on
-        # usage.marcpartensky.com, off-peak twice as cheap).
-        # Provider = the INTEGRATED `deepseek` slug (not a custom one): a single
-        # DeepSeek entry in the picker, and the upstream ProviderProfile handles
-        # the thinking contract of the V4 API. The custom `deepseek-direct` slug
-        # duplicated the same pair of models.
-        # The fallback chain just below stays OpenRouter (pinned to
-        # endpoints without training, see provider_routing) then the
-        # Nemotron: a zero DeepSeek balance does not cut off the agent.
-        # 25/11/2026: the switch of the default to the aggregator made last
-        # night was cancelled (marc: "the default is now
-        # openrouter, fix it"). The privacy hardening of the day before is
-        # kept, but it applies to the OpenRouter ROUTE (fallback), not to the
-        # default: changing the default is a cost decision, separate.
+        # --- Default model: Muse Ember 1.0, served DIRECT via Meta ---
+        # marc's policy of 01/12/2026: muse-ember-1.0 is the default on every
+        # session, at max effort (xhigh on meta-ai, see reasoning_overrides
+        # below). Provider = the INTEGRATED `meta-ai` slug (Model API at
+        # https://api.meta.ai/v1). DeepSeek remains in the fallback chain
+        # below (OpenRouter route) so a Meta outage does not cut the agent.
+        # base_url declared EXPLICITLY (same silent-400 reason as before:
+        # a stale base_url with a foreign model name hits the fallback chain
+        # invisibly).
         model = {
-          provider = "deepseek";
-          default = "deepseek-flash";
-          # base_url declared EXPLICITLY: the file in place kept
-          # https://openrouter.ai/api/v1 from the previous default, and a stale
-          # base_url with a DeepSeek model name would make a silent 400
-          # (switch to the fallback chain without it being visible).
-          base_url = "https://api.deepseek.com/v1";
+          provider = "meta-ai";
+          default = "muse-ember-1.0";
+          base_url = "https://api.meta.ai/v1";
+          context_length = 1048576;
+          supports_vision = true;
         };
 
         # --- Fallback chain: OpenRouter (hardened route) then Nemotron ---
@@ -624,6 +665,32 @@ in {
           };
         };
 
+        # --- OpenRouter curation: self-hosted list carrying extra models ---
+        # The model picker resolves the OpenRouter row from a CURATED manifest
+        # (hermes_cli/model_catalog.py), not from the provider's live /v1/models
+        # listing: `fetch_openrouter_models()` keeps only ids present in the
+        # manifest AND in the live catalog with tool-calling support. A model
+        # absent from the upstream manifest is therefore unselectable in every
+        # picker (desktop, webapp, mobile, TUI) even though OpenRouter serves it
+        # -- that is why "Gemma 4 26B A4B IT" never showed up.
+        # `model_catalog.providers.openrouter.url` is the documented override for
+        # a self-hosted curation list; the overriding block must be COMPLETE (it
+        # replaces the upstream one, it is not merged). The file below is
+        # regenerated from the upstream master manifest by
+        # services/hermes/scripts/refresh-openrouter-catalog.py (systemd timer
+        # hermes-openrouter-catalog, daily), so the list keeps following upstream
+        # while carrying the extra ids listed in that script's EXTRA_MODELS.
+        # The manifest fetcher reads `file://` URLs like any other (urllib).
+        # Model kept: google/gemma-4-26b-a4b-it -- Google Gemma 4 26B A4B (MoE,
+        # 262144 ctx, tools + image/video input). Verified against the live API
+        # with this profile's policy (`provider.zdr: true` +
+        # `data_collection: deny`): answers, routed to a ZDR endpoint. The
+        # `:free` variant is NOT listed on purpose: free endpoints reject
+        # `data_collection: deny` (404 "No endpoints found matching your data
+        # policy").
+        model_catalog.providers.openrouter.url =
+          "file:///var/lib/hermes/.hermes/model-catalog-openrouter.json";
+
         agent = {
           reasoning_effort = "max";
           # marc's policy of 25/09/2026: the level follows the model.
@@ -632,6 +699,11 @@ in {
           # and bare form ([1m] of the rooms, fallback route); the resolution is
           # tolerant of naming variants.
           reasoning_overrides = {
+            # marc 01/12/2026: muse-ember-1.0 au max. Sur meta-ai le cran
+            # le plus haut est "xhigh" (META_AI_EFFORTS =
+            # minimal/low/medium/high/xhigh) : "max" est clampé à xhigh côté
+            # provider, on pose donc xhigh explicitement.
+            "muse-ember-1.0" = "xhigh";
             "deepseek/deepseek-v4.1-flash" = "high";
             "deepseek-v4.1-flash" = "high";
             # Same levels for the names served by the direct DeepSeek API
@@ -834,15 +906,16 @@ in {
           # 25/11/2026: pin put back on the direct route, like the default. A
           # session title is generated FROM the conversation, so it
           # must land on the same account as the default, not on the aggregator.
+          # 01/12/2026: suit le nouveau défaut meta-ai / muse-ember-1.0.
           title_generation = {
-            provider = "deepseek";
-            model = "deepseek-flash";
+            provider = "meta-ai";
+            model = "muse-ember-1.0";
           };
         };
 
         # --- Per-Matrix-room model: channel_overrides policy ---
-        # Most rooms stay on the default (DeepSeek v4.1 Flash,
-        # direct `deepseek` account; the fallbacks go through OpenRouter).
+        # Most rooms stay on the default (Muse Ember 1.0, direct `meta-ai`
+        # account; the fallbacks go through OpenRouter).
         # The rooms below run on the Claude subscription (DirectSDK):
         # Opus 5 (O5), or Sonnet 5 at high effort for Zoe (S5 high, 1M).
         # Read by the gateway at startup (a restart is required after the switch).
@@ -961,6 +1034,12 @@ in {
         # every directory there is imported at discovery.
         "plugins/model-providers/openrouter-zdr/plugin.yaml" = ./plugins/openrouter-zdr/plugin.yaml;
         "plugins/model-providers/openrouter-zdr/__init__.py" = ./plugins/openrouter-zdr/__init__.py;
+
+        # Regenerator of the self-hosted OpenRouter curation list referenced by
+        # `model_catalog.providers.openrouter.url` in `settings` above. Copied
+        # into $HERMES_HOME/scripts/ so the systemd timer below runs exactly the
+        # file versioned here (no +x needed: it is started through python3).
+        "scripts/refresh-openrouter-catalog.py" = ./scripts/refresh-openrouter-catalog.py;
       };
     };
 
@@ -1388,6 +1467,37 @@ in {
         ManagedOOMPreference = "avoid";
       };
       unitConfig.StartLimitIntervalSec = 0;
+    };
+
+    # --- OpenRouter curation refresh (see `model_catalog` in `settings`) ---
+    # Rewrites $HERMES_HOME/model-catalog-openrouter.json from the upstream master
+    # manifest plus the extra model ids given on the command line. On a failed
+    # fetch the script keeps the previous file, so a bad network day leaves the
+    # picker's OpenRouter row intact instead of emptying it. Runs once at boot
+    # (the home can be recreated empty) and daily; `Persistent = true` catches up
+    # a missed window after the machine was off. The list only changes when
+    # upstream adds/removes a curated model, so a stale file is a cosmetic lag,
+    # never a broken picker.
+    systemd.services.hermes-openrouter-catalog = {
+      description = "Refresh the self-hosted OpenRouter curation list of Hermes";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        User = "hermes";
+        Group = "hermes";
+        Environment = "HERMES_HOME=/var/lib/hermes/.hermes";
+        ExecStart = "${pkgs.python3}/bin/python3 /var/lib/hermes/.hermes/scripts/refresh-openrouter-catalog.py";
+      };
+    };
+    systemd.timers.hermes-openrouter-catalog = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "daily";
+        Persistent = true;
+        RandomizedDelaySec = "15m";
+      };
     };
 
     # --- Opus for Discord voice ---
