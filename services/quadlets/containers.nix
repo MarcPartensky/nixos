@@ -96,6 +96,50 @@
     };
   };
 
+  feishin = {
+    migrated = true;
+    description = "Feishin web client for Navidrome (crossfade + gapless in the browser)";
+    image = "ghcr.io/jeffvli/feishin:latest";
+    # The image renders /etc/nginx/templates/default.conf.template at startup:
+    # it listens on 9180 (not 8080, which is the base nginx-unprivileged port),
+    # and serves settings.js from /etc/nginx/conf.d/settings.js through an alias.
+    publish = ["127.0.0.1:8101:9180"];
+    env = {
+      # First-run defaults only: the image injects them into settings.js, the
+      # SPA then stores them in localStorage. Unlike aonsoku there is NO
+      # autologin (the upstream image has no credential variable), so the
+      # Subsonic login is typed once per browser and saved in the app.
+      SERVER_NAME = "Navidrome";
+      SERVER_URL = "https://navidrome.marcpartensky.com";
+      SERVER_TYPE = "navidrome";
+      # false on purpose: the server list stays editable from the UI.
+      SERVER_LOCK = "false";
+      ANALYTICS_DISABLED = "true";
+      # Catppuccin Mocha with the lavender accent (marc's standing theme), and
+      # the theme must NOT follow the OS light/dark switch.
+      FS_GENERAL_THEME = "catppuccinMocha";
+      FS_GENERAL_ACCENT = "rgb(180,190,254)";
+      FS_GENERAL_USE_THEME_ACCENT_COLOR = "false";
+      FS_GENERAL_FOLLOW_SYSTEM_THEME = "false";
+      FS_GENERAL_LANGUAGE = "fr";
+      # Media Session API: the Mac's play/pause/next keys drive the web player.
+      FS_PLAYBACK_MEDIA_SESSION = "true";
+      # Play the m4a library as-is. aonsoku always asks for
+      # estimateContentLength=true and forces a m4a -> opus transcode of every
+      # track (cf. services/navidrome/drop-estimated-content-length.patch);
+      # feishin does not, so Navidrome streams the raw file and the backend
+      # CPU stays at zero. Web Audio is what makes crossfade possible.
+      FS_PLAYBACK_TRANSCODE_ENABLED = "false";
+      FS_PLAYBACK_WEB_AUDIO = "true";
+    };
+    health = {
+      cmd = "wget -q -O /dev/null http://127.0.0.1:9180/ || exit 1";
+      interval = "30s";
+      timeout = "10s";
+      retries = 3;
+    };
+  };
+
   arr-mcp = {
     migrated = true;
     description = "arr MCP server (Radarr, Sonarr, Jellyfin, Prowlarr)";
