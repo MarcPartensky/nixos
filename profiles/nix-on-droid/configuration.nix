@@ -45,6 +45,10 @@
     neovim
     zsh
     git
+    jujutsu
+    # jjui: absent from the nixpkgs pinned by nix-on-droid (2024-02), and the
+    # eval of environment.packages fails on an unknown attribute, so the device
+    # config no longer switched. Keep it out until that pin moves.
     # gh
     just
     wayvnc
