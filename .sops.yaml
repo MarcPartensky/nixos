@@ -386,3 +386,12 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # Zipline (services/zipline): CORE_SECRET (signing of sessions and API
+  # tokens) and the OIDC client secret of the Zitadel app. Dedicated file so it
+  # is written from tower with the PUBLIC age key alone (no age private key
+  # needed), same rule as secrets/firefox-sync.yml. Tower only: the service and
+  # its Postgres live there.
+  - path_regex: secrets/zipline\.yml$
+    key_groups:
+      - age:
+          - *tower

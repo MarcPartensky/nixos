@@ -387,6 +387,39 @@
       ];
     };
 
+    # Zipline (services/zipline): file CDN, replacing droplify for files.
+    # SSO OFF on purpose: Zipline already authenticates against Zitadel by
+    # itself (OAUTH_OIDC_* in services/zipline/default.nix) and public share
+    # links (/u, /raw) must stay reachable anonymously. Pangolin's forward-auth
+    # would put a second login in front of a service that has its own.
+    blueprint.proxy-resources.zipline = {
+      name = "zipline";
+      protocol = "http";
+      full-domain = "zip.marcpartensky.com";
+      auth.sso-enabled = false;
+      targets = [
+        {
+          hostname = "127.0.0.1";
+          port = 3905;
+          method = "http";
+          healthcheck = {
+            enabled = true;
+            hostname = "127.0.0.1";
+            port = 3905;
+            path = "/api/healthcheck";
+            scheme = "http";
+            mode = "http";
+            method = "GET";
+            interval = 30;
+            unhealthy-interval = 30;
+            timeout = 5;
+            healthy-threshold = 1;
+            unhealthy-threshold = 3;
+          };
+        }
+      ];
+    };
+
   };
 
   # systemd.services.newt.serviceConfig = {

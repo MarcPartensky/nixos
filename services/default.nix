@@ -171,6 +171,12 @@
     # Account enumeration by username / email (sherlock + maigret +
     # socialscan) with negative control: hermes MCP "username-recon".
     ./sherlock-mcp
+    # Zipline (services/zipline): self-hosted file CDN on
+    # zipline.marcpartensky.com (Pangolin resource with SSO off, because the app
+    # logs in through OIDC to Zitadel itself), also served on the tailnet as
+    # https://zipline. Files only: interactive HTML pages stay on droplify
+    # (Zipline's /raw forces `Content-Security-Policy: sandbox`, no JS).
+    ./zipline
     ./llm-steamdeck
     ./android-capture
     # The only door to root for the agent: PAM password or WebAuthn passkey,
