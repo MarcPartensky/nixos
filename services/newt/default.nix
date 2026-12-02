@@ -216,6 +216,43 @@
       ];
     };
 
+    # maps.marcpartensky.com: TREK (self-hosted place/hike/trip map, native MCP),
+    # in a k3s pod on 127.0.0.1:3012 (hostNetwork; manifest
+    # /var/lib/hermes/workspace/maps/deploy/trek.yaml). SSO is OFF on purpose:
+    # TREK carries its own login (email + password, admin account generated in
+    # /var/lib/hermes/trek/secrets.env) and the mobile app / MCP client cannot
+    # follow a Pangolin SSO redirect. The app's auth is then the only door.
+    blueprint.proxy-resources.maps = {
+      name = "maps";
+      protocol = "http";
+      full-domain = "maps.marcpartensky.com";
+      auth.sso-enabled = false;
+      targets = [
+        {
+          hostname = "127.0.0.1";
+          port = 3012;
+          method = "http";
+          # Probe /api/health (200 JSON): "/" is the SPA shell but the app
+          # redirects it to https when FORCE_HTTPS is on, so the kubelet probe
+          # and this one both target the API path.
+          healthcheck = {
+            enabled = true;
+            hostname = "127.0.0.1";
+            port = 3012;
+            path = "/api/health";
+            scheme = "http";
+            mode = "http";
+            method = "GET";
+            interval = 30;
+            unhealthy-interval = 30;
+            timeout = 5;
+            healthy-threshold = 1;
+            unhealthy-threshold = 3;
+          };
+        }
+      ];
+    };
+
     # Legal pages (privacy + terms) required by Enable Banking for PRODUCTION
     # apps in restricted mode: two static files served by the `legal-pages`
     # unit (services/legal-pages), exposed WITHOUT SSO (the Enable Banking
