@@ -10,17 +10,14 @@
     # The name on the left (e.g. "nextcloud/adminUser") will be the file name in /run/secrets/
     # The "key" key points to the structure in your YAML file (e.g. nextcloud: adminUser: ...)
 
-    "nextcloud/admin_user" = {
-      owner = "nextcloud"; # Important: Nextcloud must be able to read this file
-      group = "nextcloud";
-      key = "nextcloud_admin_user";
-    };
-
-    "nextcloud/user" = {
-      owner = "nextcloud"; # Important: Nextcloud must be able to read this file
-      group = "nextcloud";
-      key = "nextcloud_user";
-    };
+    # "nextcloud/admin_user" and "nextcloud/user" declarations removed: the two
+    # only consumers (adminuser / user of the occ config below) are commented
+    # out, so the values were written to /run/secrets without any reader, and
+    # nextcloud_user/nextcloud_admin_user were sitting dead in 5 sops files
+    # (tower.yml, common.yml, anywhere.yml, mac.yml, laptop.yml). Re-declare
+    # them here if the occ config is ever wired back, then re-add the keys.
+    # The monero miner keeps its own CalDAV pair (monero/nextcloud-user and
+    # monero/nextcloud-password), which is a different account.
 
     "nextcloud/admin_password" = {
       owner = "nextcloud";

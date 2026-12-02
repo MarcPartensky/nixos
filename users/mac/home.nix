@@ -122,7 +122,12 @@
 
   # sops.age.keyFile = "/Users/marc/.config/sops/age/keys.txt";
   sops.age.keyFile = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
-  sops.defaultSopsFile = ../../secrets/mac.yml;
+  # secrets/mac.yml was orphaned: nothing declared a sops secret out of it
+  # (hermes-agent.yml and common.yml already list the mac as a recipient, and
+  # its wifi keys duplicated common.yml byte-for-byte). Keeping a default that
+  # points at a file nobody reads is how stale copies survive, so the mac now
+  # shares the same default as every other host.
+  sops.defaultSopsFile = ../../secrets/common.yml;
 
   services.gpg-agent = {
     enable = true;

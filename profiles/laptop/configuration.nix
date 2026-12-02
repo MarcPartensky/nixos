@@ -89,7 +89,10 @@
   # as a comment for the day the module comes back.
   # services.dnsFilter.bindHosts = [ "127.0.0.1" "100.64.0.4" ];
 
-  # sops.defaultSopsFile = ../../secrets/laptop.yml;
+  # The default sops file comes from profiles/common (secrets/common.yml).
+  # A laptop-specific file existed here, commented out and never reachable:
+  # no creation rule matched secrets/laptop.yml, so nothing could re-encrypt it
+  # and the laptop had no key for it. Removed on 28/11/2026.
 
   # ========================================================================
   # SLEEP CUT: the laptop serves as a render node (GPU TTS, podcasts)

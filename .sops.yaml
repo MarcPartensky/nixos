@@ -56,6 +56,12 @@ creation_rules:
           - *mac
           - *deck
           - *deck-host
+          # The laptop declares the wifi secrets below: it is the machine that
+          # joins those networks. Without its key the whole sops install of that
+          # host aborts, so NOTHING gets installed there (verified 29/11/2026:
+          # "failed to decrypt common.yml: 0 successful groups required, got 0"
+          # -> no /run/secrets -> every secret-backed unit fails).
+          - *laptop
   # tower's internal TLS proxy (Traefik, Cloudflare DNS-01 challenge): the
   # Cloudflare token is only used by tower, no other host decrypts it.
   - path_regex: secrets/traefik\.yml$
@@ -118,14 +124,6 @@ creation_rules:
     key_groups:
       - age:
           - *anywhere
-  - path_regex: secrets/hermes_api_server_env\.yml$
-    key_groups:
-      - age:
-          - *tower
-  - path_regex: secrets/mac\.yml$
-    key_groups:
-      - age:
-          - *mac
   - path_regex: secrets/anywhere\.yml$
     key_groups:
       - age:
@@ -203,13 +201,6 @@ creation_rules:
   # usage dashboard (balance, reads deepseek_api_key) and the hermes agent (custom
   # provider deepseek-direct, reads hermes_deepseek_env, a dotenv content).
   - path_regex: secrets/deepseek\.yml$
-    key_groups:
-      - age:
-          - *tower
-  # Key of the Meta Model API account (muse-ember-1.0, muse-spark-1.3, muse-wonder).
-  # Consumed by hermes's BUILT-IN meta-ai provider (env MODEL_API_KEY), in
-  # Standard mode only: no training on the content.
-  - path_regex: secrets/meta\.yml$
     key_groups:
       - age:
           - *tower
@@ -348,13 +339,6 @@ creation_rules:
   # Enable Banking (services/enable-banking-mcp): app_id + RSA keys of the
   # personal open-banking app (JSON, key "app").
   - path_regex: secrets/enable-banking\.yml$
-    key_groups:
-      - age:
-          - *tower
-  # Direct DeepSeek API key of hermes (bypass OpenRouter): dotenv content read as
-  # an EnvironmentFile. Kept separate from tower.yml so the agent can edit it
-  # without the tower age key.
-  - path_regex: secrets/hermes-deepseek\.yml$
     key_groups:
       - age:
           - *tower

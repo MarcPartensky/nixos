@@ -264,7 +264,11 @@ in {
           # MODEL_API_KEY (Meta Model API account, INTEGRATED meta-ai provider).
           # Same mechanism, dotenv content. REAL key set on 20/11/2026
           # (48 chars, LLM_ prefix; catalog muse-spark/wonder/ember + sam-3.1).
-          # Rotation: sops set secrets/meta.yml, never the file by hand.
+          # It lived in secrets/meta.yml, which no module read, so this
+          # declaration kept a 24-char placeholder alive: the provider ran
+          # without a usable key. Value moved into hermes-agent.yml on
+          # 28/11/2026. Rotation: sops set secrets/hermes-agent.yml, never the
+          # file by hand.
           config.sops.secrets."hermes_meta_env".path
         ]
         # GOOGLE_API_KEY (Google AI Studio key, INTEGRATED gemini provider).

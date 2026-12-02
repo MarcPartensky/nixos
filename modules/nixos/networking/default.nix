@@ -26,7 +26,15 @@ in {
   # ====================================================================
   sops.secrets = lib.listToAttrs (map (ssid: {
       name = getSecretName ssid;
-      value = {};
+      value = {
+        # Single home for the home wifi passwords: every host that imports
+        # this module (tower, deck, laptop) is a recipient of common.yml, and
+        # the values were byte-identical to the per-host copies that used to
+        # sit in tower.yml / mac.yml / laptop.yml. Rotating the home wifi
+        # password is now a single `sops set` in secrets/common.yml instead of
+        # one edit per host file.
+        sopsFile = ../../../secrets/common.yml;
+      };
     })
     wifiNetworksList);
 
