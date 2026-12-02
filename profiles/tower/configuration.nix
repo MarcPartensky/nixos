@@ -113,8 +113,8 @@ in {
     # Immich (immich.marcpartensky.com, 2283): photos/videos interface of
     # the /home/marc/media/photos tree as a read-only external library.
     ../../services/immich
-    # single-node k3s, WITHOUT Rancher (2026-11-20): the Rancher chart and its
-    # Pangolin resource are behind the `withRancher = false` flag in
+    # single-node k3s, WITHOUT Rancher (2026-11-20): the Rancher chart, its
+    # themed nginx front and its Pangolin resource were removed from
     # services/k3s/default.nix. Measurement before removal: 1.5 core continuously
     # for 10 control-plane pods that served no workload, plus
     # a kine datastore that failed to compact every 5 min. k3s stays
