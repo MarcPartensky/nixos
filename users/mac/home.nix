@@ -62,7 +62,8 @@
     sops
     typer
     # typer-race: terminal client for the rooms of typer.marcpartensky.com,
-    # from the typer flake (projects/typer); ttyper remains the solo exercise.
+    # from the typer flake (own repo, git+https://codeberg.org/mazex/typer);
+    # ttyper remains the solo exercise.
     (pkgs.callPackage (inputs.typer.outPath + "/package.nix") {})
     ttyper # TUI version of typer.macpartensky.com (typing exercise)
     nerd-fonts.meslo-lg # MesloLGS NF

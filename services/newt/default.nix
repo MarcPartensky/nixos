@@ -137,7 +137,7 @@
     };
 
     # typer.marcpartensky.com: typing practice (Rust server
-    # typer-server of the typer flake, vendored under projects/typer, 127.0.0.1:9146).
+    # typer-server of the typer flake (its own repo), 127.0.0.1:9146).
     # SSO disabled: no personal
     # data, the scores stay in the browser's localStorage.
     #
@@ -181,7 +181,7 @@
     };
 
     # mnemo.marcpartensky.com: retention engine (Rust binary of the
-    # mnemo flake, vendored under projects/mnemo, in a k3s pod on 127.0.0.1:9152).
+    # mnemo flake (own repo), in a k3s pod on 127.0.0.1:9152).
     # SSO ACTIVE: the explanation cards contain marc's
     # conversations, nothing must be readable without login. The service handles no
     # authentication itself (the pod runs with MNEMO_OPEN=1, port on
