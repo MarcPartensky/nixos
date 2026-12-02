@@ -39,6 +39,21 @@ in
 {
   imports = [ ../../modules/nixos/intra-ca ];
 
+  # Invariant: each value of modules/public-hosts.nix must be a KEY of
+  # modules/intra-hosts.nix (it names the backend service the public router
+  # points at). A stale value does not break the eval: Traefik just DISABLES
+  # the router (`the service "aonsoku@file" does not exist`), so the public name
+  # silently stops answering from the tailnet. Fail at eval instead.
+  assertions = [
+    {
+      assertion = lib.all (v: lib.hasAttr v local) (lib.attrValues public);
+      message = ''
+        modules/public-hosts.nix points at a name absent from modules/intra-hosts.nix
+        (the value must be one of: ${lib.concatStringsSep ", " (lib.attrNames local)})
+      '';
+    }
+  ];
+
   services.intraCa = {
     enable = true;
     inherit names;
@@ -51,6 +66,11 @@ in
 
     staticConfigOptions = {
       entryPoints.websecure.address = ":9443";
+      # Dashboard served by the `api@internal` service through the router
+      # below (tailnet only). `api.insecure` stays OFF on purpose: it would
+      # listen on 0.0.0.0:8080, a port already taken on tower by the winnie
+      # dev proxy, and would expose the API to the LAN.
+      api.dashboard = true;
       certificatesResolvers.le-dns.acme = {
         email = "marc.partensky@proton.me";
         storage = "/var/lib/traefik/acme.json";
@@ -90,7 +110,22 @@ in
               certResolver = "le-dns";
               domains = [ { main = host; } ];
             };
-          }) public);
+          }) public)
+          //
+          # Dashboard of THIS proxy (the intranet one), reachable from the
+          # tailnet only: the router points the `api@internal` service, which
+          # serves the dashboard under /dashboard/. No DNS-01 per name: the
+          # wildcard *.intra.marcpartensky.com already in acme.json covers
+          # traefik.intra.marcpartensky.com, which AdGuard resolves to the
+          # mesh IP like the other *.intra names.
+          {
+            traefik-dashboard = {
+              rule = "Host(`traefik.${domain}`)";
+              entryPoints = [ "websecure" ];
+              service = "api@internal";
+              tls = tlsDomain;
+            };
+          };
 
         services = lib.mapAttrs (name: url: {
           loadBalancer.servers = [ { url = url; } ];

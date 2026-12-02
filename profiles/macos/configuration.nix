@@ -4,6 +4,13 @@
   inputs,
   ...
 }: let
+  # Short names of the internal proxy (modules/intra-hosts.nix) plus the public
+  # names the same proxy serves (modules/public-hosts.nix): DERIVED, so a name
+  # added to the proxy needs no second edit in this file.
+  intraNames = pkgs.lib.concatStringsSep " "
+    (pkgs.lib.attrNames (import ../../modules/intra-hosts.nix));
+  publicNames = pkgs.lib.concatStringsSep " "
+    (pkgs.lib.attrNames (import ../../modules/public-hosts.nix));
   # macOS keyboard remapping, in ONE place: `hidutil property --set
   # UserKeyMapping` REPLACES the whole array, so every mapping must be listed
   # together or it is silently dropped (the "keyboard" activation script of
@@ -301,13 +308,14 @@ in {
   # Short names of the internal proxy: without a hosts entry, macOS expands `voice`
   # with its search domain and lands on the public wildcard *.marcpartensky.com,
   # hence on the VPS instead of tower (observed on 16/11). /etc/hosts takes
-  # precedence over any DNS resolution, hence this marked and idempotent block. The list must
-  # cover ALL names served by the proxy (`jellyfin` added on 23/11):
-  # `jf.marcpartensky.com` is also there so as not to depend on the resolver.
+  # precedence over any DNS resolution, hence this marked and idempotent block.
+  # The list is DERIVED from modules/intra-hosts.nix (all names served by the
+  # proxy) and modules/public-hosts.nix (`jf.marcpartensky.com` is there so as
+  # not to depend on the resolver), so adding a name to the proxy is enough.
   system.activationScripts.intraCaHosts.text = ''
-    LINE="100.64.0.3 mesh voice jellyfin jf.marcpartensky.com"
+    LINE="100.64.0.3 ${intraNames} ${publicNames}"
     if ! /usr/bin/grep -qxF "$LINE" /etc/hosts 2>/dev/null; then
-      /usr/bin/sed -i.bak '/hermes-intra-ca/d;/^100\.64\.0\.3 mesh voice/d' /etc/hosts
+      /usr/bin/sed -i.bak '/hermes-intra-ca/d;/^100\.64\.0\.3 /d' /etc/hosts
       printf '\n# hermes-intra-ca: short names of the internal proxy (tower)\n%s\n' "$LINE" >> /etc/hosts
       /bin/rm -f /etc/hosts.bak
     fi

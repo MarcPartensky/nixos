@@ -1,7 +1,10 @@
-{ pkgs, config, ... }:
+{ pkgs, config, lib, ... }:
 let
   # Host names shared with the AdGuard instances (modules/mesh-hosts.nix).
   meshHosts = import ../../modules/mesh-hosts.nix;
+  # Mesh address of tower's internal TLS proxy (services/traefik-intra), the
+  # only node serving the internal names.
+  intraProxy = "100.64.0.3";
 in
 {
   # marc's headscale mesh controller (HARDENED version).
@@ -76,11 +79,23 @@ in
         # daemon serves them from this record table and never forwards them
         # upstream. The same list feeds the AdGuard rewrites, so a client that
         # bypasses MagicDNS (macOS with a manual resolver) gets the same answer.
-        extra_records = map (h: {
-          name = "${h.name}.marcpartensky.com";
-          type = "A";
-          value = h.ip;
-        }) meshHosts;
+        extra_records =
+          map (h: {
+            name = "${h.name}.marcpartensky.com";
+            type = "A";
+            value = h.ip;
+          }) meshHosts
+          # Public names served by tower's internal proxy (modules/public-hosts.nix,
+          # e.g. music.marcpartensky.com): MagicDNS answers them HERE, so a
+          # tailnet client never resolves the public record and never leaves the
+          # mesh to reach its own service. An AdGuard rewrite alone would not be
+          # enough: the client races every resolver of nameservers.global below,
+          # and 1.1.1.1 would then sometimes win with the public answer.
+          ++ lib.mapAttrsToList (host: _: {
+            name = host;
+            type = "A";
+            value = intraProxy;
+          }) (import ../../modules/public-hosts.nix);
 
         # AdGuard is the resolver for the WHOLE tailnet: filtering therefore
         # applies to devices away from home (phone, laptop, Mac), with no

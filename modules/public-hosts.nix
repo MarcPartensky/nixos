@@ -13,4 +13,16 @@
 # network appears in a public zone.
 {
   "jf.marcpartensky.com" = "jellyfin";
+  # Aonsoku (music). The name is the SAME one the public Pangolin resource
+  # serves, but it resolves to the mesh proxy for tailnet clients (AdGuard
+  # rewrite below), so playback traffic never crosses the internet. The Pangolin
+  # resource is untouched and still serves clients outside the tailnet.
+  # The value is the KEY of modules/intra-hosts.nix, hence `music` and not
+  # `aonsoku` (the short name follows the public name since 28/11).
+  "music.marcpartensky.com" = "music";
+  # Zipline (file CDN). Same name as the Pangolin resource: the mesh answers it
+  # from the internal proxy, so a tailnet client never goes through the public
+  # edge for a simple upload/download. The value is the KEY of
+  # modules/intra-hosts.nix, hence `zip` and not `zipline`.
+  "zip.marcpartensky.com" = "zip";
 }
