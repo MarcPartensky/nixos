@@ -51,7 +51,7 @@
 # DEPENDENCY: the waydroid0 interface only exists if waydroid-container runs.
 # BindsTo ties the lifecycle, so as not to let tcpdump fail in a loop when
 # Android is stopped.
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 let
   # One target per Android instance. The interface list is that of the host:
   # empty = fed by an emulator's -tcpdump.
@@ -277,7 +277,8 @@ in
     //
     lib.mapAttrs'
       (target: ifaces:
-        lib.nameValuePair "android-capture-${target}" {
+        lib.nameValuePair "android-capture-${target}"
+          (lib.mkIf (!(builtins.elem "waydroid0" ifaces) || config.virtualisation.waydroid.enable) {
           description = "Android network capture (${target})";
           wantedBy = [ "multi-user.target" ];
           after = [ "network.target" ]
@@ -292,7 +293,7 @@ in
             # Required for the ambient capabilities to take effect.
             NoNewPrivileges = false;
           };
-        })
+        }))
       (lib.filterAttrs (_: ifaces: ifaces != [ ]) captures)
     // lib.mapAttrs'
       (target: _:

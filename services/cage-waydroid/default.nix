@@ -20,7 +20,7 @@
 #   (or `vncviewer 192.168.1.44:5902` with TigerVNC / RealVNC Viewer)
 #   password: android
 #   DES auth (VncAuth) -> macOS Screen Sharing works.
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   # Portrait, phone format.
   width = 1080;
@@ -103,7 +103,13 @@ EOF
 
     exec ${pkgs.wayvnc}/bin/wayvnc -C "$vdir/config"
   '';
-in {
+in
+# Gated on the Waydroid module: with `virtualisation.waydroid.enable = false`
+# (tower default since 28/11/2026) the lab does not exist at all -- no unit left
+# failing on a missing `waydroid-container.service` (Requires=), and the RFB port
+# is not opened. Declared unconditionally it used to leave failed units
+# (cage-waydroid, novnc-waydroid) behind on every switch that turned Waydroid off.
+lib.mkIf config.virtualisation.waydroid.enable {
   systemd.services.cage-waydroid = {
     description = "Waydroid (Android) in headless cage, exposed over VNC (LAN, password)";
     wantedBy = [ "multi-user.target" ];

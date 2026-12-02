@@ -878,11 +878,19 @@ in {
   # No apk installed on 13/11, so it is indeed the background maintenance, not an
   # installation. To turn it back on: set enable to true (the
   # android-capture and cage-waydroid labs reconnect on their own via waydroid0).
-  # WAYDROID: TEMPORARILY TURNED BACK ON on 2026-11-14 to install and test
-  # the NY Waterway app (demo at marc's request); set enable = false again
-  # after the demo (reason for the 13/11 disabling: dex2oat AOT).
+  # WAYDROID: DISABLED AGAIN on 2026-11-28 at marc's explicit request:
+  # "ne lance que waydroid si je te le demande explicitement, je veux qu'il soit down".
+  # The 14/11 demo (NY Waterway) is over. Same measured reason as 13/11: the
+  # Android container runs permanently and its AOT compiler (dex2oat) takes up to
+  # 7.5 cores out of 16 on each app update / background maintenance task (Android
+  # believes it is always idle on AC power in a container, so it optimizes
+  # everything). Re-measured just before the 28/11 stop: load average 46 on a
+  # 16-core machine, system_server + GMS on top of the CPU.
+  # NOTHING brings it back on its own: only `enable = true` + a rebuild does
+  # (cage-waydroid, novnc-waydroid and the android-capture waydroid target are
+  # gated on this option, see services/cage-waydroid and services/android-capture).
   virtualisation.waydroid = {
-    enable = true;
+    enable = false;
     package = pkgs.waydroid-nftables;
   };
 

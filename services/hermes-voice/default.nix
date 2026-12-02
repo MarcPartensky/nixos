@@ -9,6 +9,11 @@ let
 in {
   systemd.user.services.hermes-voice = {
     description = "Hermes voice bridge (STT whisper + agent + TTS Pocket TTS)";
+    # A systemd.user.services unit in a NixOS module is a SYSTEM-WIDE user unit:
+    # it is started in every user session. Without this condition marc's session
+    # starts it too and fails, since everything it needs lives under
+    # /var/lib/hermes. Only the hermes user runs it.
+    unitConfig.ConditionUser = "hermes";
     wantedBy = [ "default.target" ];
     environment = {
       HOST = "0.0.0.0";

@@ -216,6 +216,34 @@
     };
   };
 
+  # systemd keeps a unit in the failed state until it is explicitly reset, even
+  # after a later reload gives it a Condition* that no longer matches: the start
+  # is then skipped at every activation, but the session stays "degraded" and
+  # sd-switch reprints the stale failures on every switch. The units that hit
+  # this here (hermes-voice, watt-monitor) are condition-gated and can never
+  # run in marc's session (ConditionUser=hermes, needs a battery), so a failed
+  # state in this session is always a leftover from before the condition
+  # existed.
+  # Only units whose conditions are currently unmet are reset: a genuine
+  # failure (conditions met, Result=exit-code) is never hidden. Runs before
+  # reloadSystemd so the switch output is clean.
+  home.activation.resetStaleConditionFailures = lib.hm.dag.entryBefore ["reloadSystemd"] ''
+    # The activation PATH carries no systemd, and XDG_RUNTIME_DIR is unset when
+    # the activation is driven by the NixOS module: same preamble as
+    # reloadSystemd, which is what lets systemctl --user reach the user manager.
+    if [[ -d "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" ]]; then
+      hmSystemctl="env XDG_RUNTIME_DIR=''${XDG_RUNTIME_DIR:-/run/user/$(id -u)} PATH=${lib.dirOf config.systemd.user.systemctlPath}:$PATH systemctl"
+      while read -r first _; do
+        unit="''${first#●}"
+        [[ -n "$unit" ]] || continue
+        if [[ "$($hmSystemctl --user show --property=ConditionResult --value "$unit" 2>/dev/null || true)" == "no" ]]; then
+          verboseEcho "Resetting the stale failed state of $unit (conditions unmet)"
+          $hmSystemctl --user reset-failed "$unit" || true
+        fi
+      done < <($hmSystemctl --user list-units --state=failed --no-legend --plain --no-pager 2>/dev/null || true)
+    fi
+  '';
+
   programs.home-manager.enable = true;
 
   home.stateVersion = "25.11";
