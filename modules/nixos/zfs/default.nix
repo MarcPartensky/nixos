@@ -2,22 +2,24 @@
 {
   boot.zfs.forceImportRoot = false; # new 26.11 default, reduces the risk of silent double-import
 
-  # Retention: the pool is at ~96% (1 TB, ZFS slop ~32 GB already consumed), and the
-  # snapshots hold the deleted blocks (nix store GC, builds): ~57 GB on
-  # nixos/nix and ~49 GB on nixos/root as of 12/11/2026. The `frequent` snapshots
-  # do not accumulate (6 max, hourly rotation), so the lever is the
-  # depth of the long tiers: monthly 12 -> 3 and weekly 4 -> 2 free the
-  # old months (up to 18 GB each on nixos/root). Note: zfs-auto-snapshot
-  # only prunes on ITS pass (monthly = 1x/month), so reducing here frees
-  # nothing immediately; destroy by hand the excess snapshots (zfs destroy).
+  # Retention: coarse and predictable, "a week / two months / a year" rather than
+  # everything. The tiers kept are: 20 min of 10-minute snapshots, 6 h of hourly,
+  # one week of daily, two months of weekly, one year of monthly; a yearly anchor
+  # (oldest snapshot of each calendar year) is kept by hand, nixos exposes no
+  # yearly tier. The snapshot space is not wasted bytes: it holds the blocks that
+  # nix store GC and rebuilds replaced (~100 GB on nixos/root, ~150 GB on
+  # nixos/nix as of 29/11/2026), so trimming the long tiers is the only lever.
+  # Note: zfs-auto-snapshot only prunes on ITS pass (monthly = 1x/month), so
+  # lowering a tier here frees nothing immediately; destroy the excess by hand
+  # (zfs destroy, see /var/lib/hermes/disk-reclaim-*.sh for the list pattern).
   services.zfs.autoSnapshot = {
     enable = true;
     flags = "-k -p";
-    frequent = 6; # Every 10 minutes (6 per hour)
-    hourly = 24;
+    frequent = 2; # Every 10 minutes (2 per hour)
+    hourly = 6;
     daily = 7;
-    weekly = 2;
-    monthly = 3;
+    weekly = 8;
+    monthly = 12;
   };
   #   # --- Daily Timer ---
   # systemd.timers.zfs-replication = {
