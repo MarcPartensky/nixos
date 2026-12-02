@@ -171,7 +171,7 @@ in {
     # NYC events aggregator (event.marcpartensky.com, public): Meetup + Luma
     # swept into one list, all filters (date, time of day, radius around home
     # or office, source, price, headcount, theme, city) applied in the browser.
-    ../../services/event-app
+    ../../services/city-events
     # Per-process CPU telemetry (atop 10 s + atop-peaks): tower only,
     # this is where builds and Hermes sessions compete for the CPU.
     ../../services/atop
@@ -278,7 +278,7 @@ in {
   # NYC events aggregator (event.marcpartensky.com): Meetup + Luma in one list,
   # filters for date window, time of day, radius around home/office, source,
   # price, headcount, theme and city, all applied on the browser side.
-  services.eventApp.enable = true;
+  services.cityEvents.enable = true;
 
   services.windmillFleet = {
     enable = true;
