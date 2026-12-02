@@ -43,6 +43,17 @@ let
   # tower is marc's interactive machine: it does not compile.
   offload = config.networking.hostName == "tower";
 
+  # On tower, activations (switch/boot/test/dry-activate) are accepted ONLY
+  # from the canonical repo. 02/12/2026: an agent session switched from a stale
+  # scratch copy (cache/scratch/nixos-deploy) to avoid staged changes; the copy
+  # still pointed hermes_deepseek_env at the emptied account and the default
+  # model at deepseek-flash, so the switch silently reverted both (HTTP 402
+  # "Insufficient Balance"). Any copy, old checkout or remote ref lags the repo
+  # in ways nobody sees: refuse it (rc 95) before evaluating anything. Plain
+  # `build` / `dry-build` stay allowed from anywhere (no activation). Other
+  # hosts deploy from copies (/tmp/nixos-deploy), so the rule is tower-only.
+  canonical = if config.networking.hostName == "tower" then "/home/marc/git/nixos" else null;
+
   gated = pkgs.writeShellScriptBin "nixos-rebuild-gated" ''
     set -u
     lock="''${NIXOS_REBUILD_LOCK:-${lock}}"
@@ -65,6 +76,47 @@ let
       esac
     done
     set -- "''${args[@]}"
+
+    ${
+      if canonical != null then
+        ''
+          # Activations only from the canonical repo (see `canonical` above).
+          act=""; flake=""; want_flake=0
+          for a in "$@"; do
+            if [ "$want_flake" = 1 ]; then flake="$a"; want_flake=0; continue; fi
+            case "$a" in
+              --flake) want_flake=1 ;;
+              --flake=*) flake="''${a#--flake=}" ;;
+              switch|boot|test|dry-activate) act="$a" ;;
+            esac
+          done
+          if [ -n "$act" ]; then
+            src="''${flake%%#*}"
+            ok=1
+            case "$src" in
+              "") src=/etc/nixos ;;
+              path:*) src="''${src#path:}" ;;
+              git+file://*) src="''${src#git+file://}"; src="''${src%%\?*}" ;;
+              /*|.|./*|..|../*) ;;
+              *) ok=0 ;;
+            esac
+            real=""
+            if [ "$ok" = 1 ]; then
+              real="$(${pkgs.coreutils}/bin/realpath -e -- "$src" 2>/dev/null || true)"
+            fi
+            if [ "$real" != "${canonical}" ]; then
+              printf 'REFUSED: %s only from the canonical repo ${canonical}\n' "$act" >&2
+              printf '(flake source: %s -> %s).\n' "''${src:-?}" "''${real:-unresolved}" >&2
+              printf 'A copy or old checkout lags the repo and silently reverts secrets\n' >&2
+              printf 'and settings (02/12/2026: DeepSeek key and default model reverted).\n' >&2
+              printf 'Run from the repo: cd ${canonical} && HOST=%s just nixos\n' "$(${pkgs.hostname}/bin/hostname)" >&2
+              exit 95
+            fi
+          fi
+        ''
+      else
+        ""
+    }
 
     ${
       if offload then
