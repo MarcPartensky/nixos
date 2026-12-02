@@ -7,7 +7,7 @@
 #
 #   tunnel-health-probe  (User=hermes, timer 60 s): a single ssh connection
 #     to the VPS to read the SSH banner of the reverse ports on loopback
-#     (2222/2223/2224/2226), plus the LAN aliases directly. Writes
+#     (2222/2223/2224/2226/2228/2280), plus the LAN aliases directly. Writes
 #     /var/lib/tunnel-health/{status.json,index.html}. Runs as hermes because
 #     it is the account that already has the VPS root key: no additional key
 #     nor authorized_keys line to add on the VPS side.
@@ -70,28 +70,28 @@ let
       purpose = "tower via its autossh reverse tunnel (-> 22), not wstunnel";
     }
     {
-      alias = "vpsws";
-      via = "local";
-      port = 2222;
-      target = "127.0.0.1:2222 (tower)";
-      user = "root";
-      purpose = "VPS via wstunnel: client absent from tower, dead alias";
-    }
-    {
-      alias = "phonews";
-      via = "local";
-      port = 2225;
-      target = "127.0.0.1:2225 (tower)";
-      user = "nix-on-droid";
-      purpose = "phone via the same wstunnel: client absent";
-    }
-    {
       alias = "tablet";
       via = "rack";
       port = 2226;
       target = "rack:2226";
       user = "nix-on-droid";
-      purpose = "nix-on-droid tablet, its own tunnel";
+      purpose = "nix-on-droid tablet, its own relay tunnel (sshd published by wstunnel on 2227)";
+    }
+    {
+      alias = "phone2";
+      via = "rack";
+      port = 2228;
+      target = "rack:2228";
+      user = "nix-on-droid";
+      purpose = "second phone (Nix-on-Droid), its relay tunnel";
+    }
+    {
+      alias = "wintun";
+      via = "rack";
+      port = 2280;
+      target = "rack:2280";
+      user = "hugue";
+      purpose = "Hugues's Windows PC, reverse tunnel from a SYSTEM task (fallback when its tailnet client is off)";
     }
   ];
 

@@ -17,6 +17,77 @@
 let
   port = 9140;
 
+  # Marc's machines, the reference list of the page. One entry per device:
+  #
+  #   name   label shown on the card
+  #   role   what the machine is for (one short line)
+  #   node   its MagicDNS name on the tailnet (null: not a tailnet node)
+  #   tunnel its alias in services/tunnel-health (null: no reverse tunnel)
+  #
+  # A device that is only reachable through a reverse tunnel (Nix-on-Droid
+  # phones and tablet, someone else's Windows PC) still gets a card, showing
+  # "no tailnet" plus the tunnel state, instead of vanishing from the page.
+  # A device that is declared but seen nowhere (not enrolled, tunnel down)
+  # stays on the page as a grey card: that is the signal to go and enroll it.
+  # Keep `tunnel` in sync with the endpoints of services/tunnel-health, and
+  # the device ports with droid/flake.nix.
+  machines = [
+    {
+      name = "tower";
+      role = "homelab: services, exit node, LAN router";
+      node = "tower";
+      tunnel = "towerlocal";
+    }
+    {
+      name = "vps";
+      role = "headscale controller, DERP, internet exit node";
+      node = "vps";
+      tunnel = null;
+    }
+    {
+      name = "deck";
+      role = "Steam Deck (builds, emulation)";
+      node = "deck";
+      tunnel = null;
+    }
+    {
+      name = "laptop";
+      role = "GPU laptop (LLMs, TTS)";
+      node = "laptop";
+      tunnel = null;
+    }
+    {
+      name = "mac";
+      role = "Marc's Mac (paneru, CDP browser)";
+      node = "mac";
+      tunnel = "mactun";
+    }
+    {
+      name = "phone";
+      role = "Xiaomi 13T Pro, Tailscale app + sshd 8023";
+      node = "phone";
+      tunnel = "phonetun";
+    }
+    {
+      name = "tablet";
+      role = "Nix-on-Droid tablet (relay 2226, wstunnel 2227)";
+      node = null;
+      tunnel = "tablet";
+    }
+    {
+      name = "phone2";
+      role = "second phone, Nix-on-Droid (relay 2228, wstunnel 2229)";
+      node = null;
+      tunnel = "phone2";
+    }
+    {
+      name = "windows";
+      role = "Hugues's Windows PC (Tailscale client + reverse tunnel)";
+      node = "windows";
+      tunnel = "wintun";
+    }
+  ];
+
 # Gotify application token for transition alerts (node offline
 # / back). The token lives in its own sops file, encrypted toward tower
 # only, and it is OPTIONAL: as long as the file does not exist, the module
@@ -71,11 +142,9 @@ in
         "MESH_DASHBOARD_STATE=/var/lib/mesh-dashboard/state.json"
         # Gotify runs on tower on loopback: no network egress needed.
         "MESH_DASHBOARD_GOTIFY_URL=https://gotify.marcpartensky.com"
-        # Devices to enroll in the tailnet: shown as "pending" as long
-        # as they are not seen by the controller. `phone` = marc's Xiaomi
-        # (Android Tailscale app, headscale alternate server), `tablet` =
-        # upcoming Nix-on-Droid tablet.
-        "MESH_DASHBOARD_EXPECTED=phone,tablet"
+        # The machine list, single source of the cards (roles, and the link
+        # between a card and its tunnel alias).
+        "MESH_DASHBOARD_MACHINES=${builtins.toJSON machines}"
         # "tunnels" section at the bottom of the page: snapshot written by the
         # services/tunnel-health probe (same host, every 60 s). Read-only:
         # the dashboard measures no tunnel itself.

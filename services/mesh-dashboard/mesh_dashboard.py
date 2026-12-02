@@ -36,9 +36,11 @@ PORT = int(os.environ.get("MESH_DASHBOARD_PORT", "9140"))
 STATE_FILE = os.environ.get("MESH_DASHBOARD_STATE", "/var/lib/mesh-dashboard/state.json")
 GOTIFY_URL = os.environ.get("MESH_DASHBOARD_GOTIFY_URL", "http://127.0.0.1:8070").rstrip("/")
 GOTIFY_TOKEN_FILE = os.environ.get("MESH_DASHBOARD_GOTIFY_TOKEN_FILE", "")
-# Devices expected in the tailnet but not yet enrolled (comma-separated
-# list): the page shows them as "pending" instead of forgetting them.
-EXPECTED = [n.strip().lower() for n in os.environ.get("MESH_DASHBOARD_EXPECTED", "").split(",") if n.strip()]
+# Marc's machines, the reference list of the cards (JSON, from the module):
+# [{name, role, node, tunnel}]. A device without a tailnet node is not
+# dropped: it is shown with its reverse tunnel state (Nix-on-Droid devices,
+# a Windows PC), or as a grey card when nothing answers at all.
+MACHINES = json.loads(os.environ.get("MESH_DASHBOARD_MACHINES") or "[]")
 # Snapshot of the tunnel health probe (services/tunnel-health, unit
 # tunnel-health-probe on tower). The dashboard measures no tunnel itself:
 # it rereads this file and shows a dedicated section at the bottom of the page.
@@ -382,6 +384,37 @@ def _tunnels() -> dict:
     return data
 
 
+def _machines(nodes: list[dict], tunnels: dict) -> list[dict]:
+    """Marc's machine list, joined to the tailnet nodes and the tunnel rows.
+
+    Declared order first (the order of the module), then any node the list
+    does not know, so a machine added to the tailnet by hand still shows up.
+    """
+    by_node: dict[str, dict] = {}
+    for node in nodes:
+        for key in ((node.get("host") or "").lower(), (node.get("hostname") or "").lower()):
+            if key:
+                by_node.setdefault(key, node)
+    by_alias = {row["alias"]: row for row in (tunnels.get("rows") or [])}
+    out: list[dict] = []
+    used: set[str] = set()
+    for machine in MACHINES:
+        node = by_node.get(str(machine.get("node") or "").lower())
+        if node:
+            used.add(node["id"])
+        out.append({
+            "name": machine.get("name") or (node or {}).get("host") or "?",
+            "role": machine.get("role") or "",
+            "declared": True,
+            "node": node,
+            "tunnel": by_alias.get(machine.get("tunnel") or ""),
+        })
+    for node in nodes:
+        if node["id"] not in used:
+            out.append({"name": node["host"], "role": "", "declared": False, "node": node, "tunnel": None})
+    return out
+
+
 def snapshot() -> dict:
     data = _status()
     nodes = []
@@ -391,11 +424,13 @@ def snapshot() -> dict:
     nodes.extend(_node(p) for p in (data.get("Peer") or {}).values())
     nodes.sort(key=lambda n: (not n["online"], not n["self"], (n["host"] or "").lower()))
     online = sum(1 for n in nodes if n["online"])
+    tunnels = _tunnels()
+    machines = _machines(nodes, tunnels)
     with _lock:
         cycle_at = _state["cycle_at"] or None
-    present = {(n["host"] or "").lower() for n in nodes}
-    present |= {(n["hostname"] or "").lower() for n in nodes}
-    expected = [name for name in EXPECTED if name not in present]
+    # Declared machines the controller does not see: not on the tailnet (a
+    # device that only lives on a reverse tunnel, or one still to enroll).
+    expected = [m["name"] for m in machines if m["declared"] and m["node"] is None]
     return {
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "cycle_at": (
@@ -416,10 +451,17 @@ def snapshot() -> dict:
             "online": online,
             "offline": len(nodes) - online,
             "direct": sum(1 for n in nodes if n["online"] and n["direct"]),
+            "machines": len(machines),
+            "reachable": sum(
+                1 for m in machines
+                if (m["node"] or {}).get("online") or (m["tunnel"] or {}).get("status") == "up"
+            ),
         },
-        "tunnels": _tunnels(),
+        "machines": machines,
+        "tunnels": tunnels,
         "nodes": nodes,
     }
+
 
 
 PAGE = """<!doctype html>
@@ -460,6 +502,7 @@ PAGE = """<!doctype html>
   .card.self { border-color:rgba(180,190,254,.45); }
   .top { display:flex; align-items:center; gap:9px; }
   .host { font-size:15.5px; font-weight:600; }
+  .role { color:var(--overlay); font-size:11.5px; margin-top:3px; }
   .badge { margin-left:auto; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em;
     color:var(--overlay); border:1px solid var(--surface0); border-radius:999px; padding:2px 8px; }
   .ip { font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",monospace; font-size:13px;
@@ -566,7 +609,7 @@ function ago(ts) {
 const clock = ts => ts ? new Date(ts * 1000).toLocaleTimeString("fr-FR") : "—";
 const ageClass = (ts, maxAge) => (ts && Date.now() / 1000 - ts <= maxAge) ? "fresh" : "stale";
 
-function card(n, interval) {
+function card(n, interval, role) {
   const dot = `<span class="dot ${n.online ? "on" : "off"}"></span>`;
   const ping = n.self
     ? `<span style="color:var(--overlay)">—</span>`
@@ -586,6 +629,7 @@ function card(n, interval) {
   return `<div class="card ${n.online ? "" : "offline"} ${n.self ? "self" : ""}">
     <div class="top">${dot}<span class="host">${esc(n.host)}</span>
       <span class="badge">${n.self ? "this node" : esc(n.os)}</span></div>
+    ${role ? `<div class="role">${esc(role)}</div>` : ""}
     <div style="margin-top:6px" class="ip" data-ip="${esc(n.ip4 || "")}">${esc(n.ip4 || "—")}</div>
     <div class="rows">
       <div class="row"><span class="k">path</span><span class="v mono ${pathCls}">${esc(n.path)}</span></div>
@@ -601,6 +645,37 @@ function card(n, interval) {
 }
 
 const TUN_LABEL = {up: "online", down: "offline", unknown: "unknown"};
+
+function tunState(t) {
+  if (!t) return `<span style="color:var(--overlay)">—</span>`;
+  const status = TUN_LABEL[t.status] ? t.status : "unknown";
+  const lat = (t.latency_ms === null || t.latency_ms === undefined)
+    ? "" : ` · ${Math.round(t.latency_ms)} ms`;
+  const detail = t.detail ? ` · <span class="bad">${esc(t.detail)}</span>` : "";
+  return `<span class="pill ${status}">${TUN_LABEL[status]}</span>` +
+    `<span style="color:var(--overlay)"> ${esc(t.alias)} → ${esc(t.target || "?")}${lat}</span>` + detail;
+}
+
+// A declared machine that the controller does not see: no tailnet node. It is
+// still a machine of marc's (Nix-on-Droid device, someone's PC), so it keeps a
+// card, with the reverse tunnel that reaches it -- or "nothing" when there is
+// no answer at all, which is the signal to go and enroll the device.
+function ghostCard(m) {
+  const up = !!(m.tunnel && m.tunnel.status === "up");
+  const dot = `<span class="dot ${up ? "on" : "off"}"></span>`;
+  return `<div class="card offline">
+    <div class="top">${dot}<span class="host">${esc(m.name)}</span>
+      <span class="badge">no tailnet</span></div>
+    ${m.role ? `<div class="role">${esc(m.role)}</div>` : ""}
+    <div class="rows">
+      <div class="row"><span class="k">access</span><span class="v mono">${m.tunnel ? tunState(m.tunnel) : `<span class="bad">no tunnel, not enrolled</span>`}</span></div>
+    </div>
+  </div>`;
+}
+
+function machineCard(m, interval) {
+  return m.node ? card(m.node, interval, m.role) : ghostCard(m);
+}
 
 function tunRow(r) {
   const status = TUN_LABEL[r.status] ? r.status : "unknown";
@@ -660,14 +735,16 @@ async function refresh() {
     `<div class="chip"><span class="dot on"></span><b>${c.online}</b> online</div>` +
     `<div class="chip"><span class="dot off"></span><b>${c.offline}</b> offline</div>` +
     `<div class="chip"><b>${c.direct}</b> direct</div>` +
-    `<div class="chip"><b>${c.total}</b> nodes</div>` +
+    `<div class="chip"><b>${c.total}</b> tailnet nodes</div>` +
+    `<div class="chip"><span class="dot ${c.reachable === c.machines ? "on" : "warn"}"></span>` +
+      `<b>${c.reachable}/${c.machines}</b> machines reachable</div>` +
     tunnelChip +
     `<div class="chip"><span class="dot ${d.notifications ? "on" : "warn"}"></span>` +
       `${d.notifications ? "Gotify notifications active" : "Gotify: missing token"}</div>` +
     (d.expected && d.expected.length
-      ? `<div class="chip"><span class="dot warn"></span>pending: ${d.expected.map(esc).join(", ")}</div>`
+      ? `<div class="chip"><span class="dot warn"></span>not on the tailnet: ${d.expected.map(esc).join(", ")}</div>`
       : "");
-  document.getElementById("grid").innerHTML = d.nodes.map(n => card(n, d.ping_interval)).join("");
+  document.getElementById("grid").innerHTML = d.machines.map(m => machineCard(m, d.ping_interval)).join("");
   renderTunnels(t);
   document.getElementById("gen").textContent =
     "page updated " + new Date(d.generated).toLocaleTimeString("fr-FR") +
