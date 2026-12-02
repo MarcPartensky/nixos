@@ -104,9 +104,14 @@
   # WebSocket tunnel (NixOS module `services.wstunnel`): the server runs here,
   # Traefik publishes it as wss://ws.marcpartensky.com (route in
   # services/traefik/dynamic.toml). It speaks plain HTTP on loopback, TLS is
-  # terminated by Traefik. Allowed targets: the VPS sshd (SSH-over-wss from
-  # tower), the phone's sshd and the SOCKS5/HTTP proxies the phone publishes,
-  # both exiting with its IP.
+  # terminated by Traefik.
+  #
+  # The allowlist lives in ./wstunnel-restrictions.yaml: the VPS sshd (forward,
+  # SSH-over-wss from tower) plus the reverse tunnels published by marc's
+  # phones and tablets (their sshd and their SOCKS5/HTTP proxies, which exit
+  # with the device's IP). `settings.restrict-to` cannot express a reverse
+  # tunnel: it renders bare host:port entries, which the server compares
+  # against a protocol-tagged destination, so every reverse bind is rejected.
   services.wstunnel = {
     enable = true;
     servers.vps = {
@@ -115,24 +120,7 @@
         port = 8444;
         enableHTTPS = false;
       };
-      settings.restrict-to = [
-        {
-          host = "127.0.0.1";
-          port = 22;
-        }
-        {
-          host = "127.0.0.1";
-          port = 2225;
-        }
-        {
-          host = "127.0.0.1";
-          port = 1081;
-        }
-        {
-          host = "127.0.0.1";
-          port = 1082;
-        }
-      ];
+      settings.restrict-config = toString ./wstunnel-restrictions.yaml;
     };
   };
 

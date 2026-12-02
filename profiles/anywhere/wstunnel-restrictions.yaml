@@ -1,0 +1,49 @@
+# Access control for the wstunnel server on anywhere (services.wstunnel, unit
+# wstunnel-server-vps). Loaded with --restrict-config, which the server reloads
+# automatically when the file changes.
+#
+# Why a file instead of `--restrict-to`: a bare `host:port` entry from
+# --restrict-to only matches a plain forward TCP tunnel. A reverse bind is
+# compared with its protocol attached (ReverseTcp / ReverseSocks5 /
+# ReverseHttpProxy), so no --restrict-to entry can ever allow one and every
+# device tunnel is refused. The YAML form expresses both kinds and their
+# protocols.
+#
+# Whitelist model: a request is denied unless a rule matches it.
+#
+#   forward  127.0.0.1:22   SSH to the VPS through wss://ws.marcpartensky.com
+#   reverse  2224..2229     device sshd sockets: phone relay 2224, phone sshd
+#                           2225, tablet relay 2226, tablet sshd 2227,
+#                           phone2 relay 2228, phone2 sshd 2229
+#   reverse  1081..1086     SOCKS5 (1081, 1083, 1085) and HTTP (1082, 1084,
+#                           1086) proxies published by the devices, whose
+#                           traffic exits with the device's IP
+#
+# Keep in sync with the device ports declared in
+# profiles/nix-on-droid/configuration.nix (relayPort / wsSshdPort /
+# wsSocksPort / wsHttpPort).
+restrictions:
+  - name: "marc-devices"
+    description: "VPS sshd (forward) + reverse tunnels published by marc's phones and tablets"
+    match:
+      - !PathPrefix "^.*$"
+    allow:
+      - !Tunnel
+        protocol:
+          - Tcp
+        port:
+          - 22
+        cidr:
+          - 0.0.0.0/0
+          - ::/0
+      - !ReverseTunnel
+        protocol:
+          - Tcp
+          - Socks5
+          - HttpProxy
+        port:
+          - 2224..2229
+          - 1081..1086
+        cidr:
+          - 0.0.0.0/0
+          - ::/0
