@@ -34,13 +34,25 @@ let
     "photos-camera"
     "photos-whatsapp"
     "photos-messenger"
-    # PUBLIC bucket, the only one with website mode enabled below: any
-    # object put there is readable by anyone who knows the URL, without signature or
+    # PUBLIC bucket, the only one with website mode enabled below: any object
+    # put there is readable by anyone who knows the URL, without signature or
     # session. It is this bucket that receives the files shared by short link
     # (services/share-mcp). Never deposit there what must stay private:
-    # artifacts and photos-* stay, for their part, inaccessible anonymously even if
-    # the web endpoint is reachable (Garage exposes to the public only the buckets
-    # marked website).
+    # artifacts and photos-* stay, for their part, inaccessible anonymously even
+    # if the web endpoint is reachable (Garage exposes to the public only the
+    # buckets marked website).
+    #
+    # It is named `files`, not `public`, because the web endpoint is
+    # vhost-style: the bucket is the first label of the Host header
+    # (files.marcpartensky.com -> bucket `files`). The path-style
+    # /<bucket>/<key> of the old docs does not exist in Garage 1.3 (measured on
+    # a scratch instance: Host files.marcpartensky.com + /files/mail/logo.png
+    # -> 404, + /mail/logo.png -> 200). Hence SHARE_BUCKET=files and a
+    # SHARE_PUBLIC_BASE without the /public prefix in services/share-mcp.
+    "files"
+    # Legacy: what was shared before the switch to `files` (the nywaterway
+    # apk). No longer website, so its objects are not exposed any more; the
+    # bucket is kept so nothing disappears silently.
     "public"
   ];
   # Path of the health placeholder: serves as probe for the Pangolin healthcheck
@@ -108,12 +120,17 @@ in
         api_bind_addr = "127.0.0.1:3903";
         admin_token_file = "${stateDir}/admin_token";
       };
-      # "website" HTTP endpoint: serves in path-style /<bucket>/<key> the
-      # buckets marked website (see the bootstrap). Loopback only, exposed to
-      # the public only by the Pangolin resource files.marcpartensky.com
-      # (services/share-mcp), without SSO since the short links point at it.
-      web = {
+      # "website" HTTP endpoint. Garage 1.3 reads this section under the name
+      # `s3_web`: with the `web` key of the old docs it is IGNORED silently,
+      # nothing ever listens on 3902 (no "Web server listening" line in
+      # `journalctl -u garage`, and files.marcpartensky.com answers 503
+      # `no available server`), which broke every short link pointing at the
+      # public bucket. `root_domain` is mandatory in this version and the
+      # bucket is the first label of the Host header (vhost-style, no
+      # path-style): files.marcpartensky.com -> bucket `files`.
+      s3_web = {
         bind_addr = "127.0.0.1:3902";
+        root_domain = "marcpartensky.com";
       };
     };
   };
@@ -195,10 +212,12 @@ in
         garage bucket allow --read --write "$b" --key ${keyName}
       done
 
-      # Only the public bucket switches to website mode (anonymous read via
+      # Only the `files` bucket switches to website mode (anonymous read via
       # the web endpoint). The others stay private: Garage serves anonymously
-      # only the buckets marked website.
-      garage bucket website --allow public
+      # only the buckets marked website. `public` is the legacy bucket, put
+      # back to private so its objects stop being exposed.
+      garage bucket website --allow files
+      garage bucket website --deny public 2>/dev/null || true
 
       # S3 credentials for the non-root clients (MCP wrapper on the hermes side).
       info="$(garage key info --show-secret ${keyName})"
@@ -222,7 +241,7 @@ in
       . ${stateDir}/s3-key.env
       set +a
       printf 'ok\n' | ${pkgs.awscli2}/bin/aws --endpoint-url http://127.0.0.1:3900 \
-        s3 cp - "s3://public/${healthKey}" --content-type text/plain >/dev/null
+        s3 cp - "s3://files/${healthKey}" --content-type text/plain >/dev/null
       unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION
     '';
   };

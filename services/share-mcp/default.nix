@@ -42,9 +42,11 @@ in {
     command = "${wrapper}";
     args = [];
     env = {
-      SHARE_BUCKET = "public";
-      # Public domain serving the bucket (path-style /<bucket>/<key>).
-      SHARE_PUBLIC_BASE = "https://files.marcpartensky.com/public";
+      SHARE_BUCKET = "files";
+      # Public domain serving the bucket. Vhost-style: Garage 1.3 takes the
+      # bucket from the Host header (files.marcpartensky.com -> bucket `files`),
+      # so the base is the bucket root and the key is appended verbatim.
+      SHARE_PUBLIC_BASE = "https://files.marcpartensky.com";
       SHARE_S3_ENDPOINT = "http://127.0.0.1:3900";
       SHARE_ALLOW_WRITES = "1";
       SHLINK_URL = "http://127.0.0.1:8097";
@@ -69,10 +71,17 @@ in {
         port = webPort;
         method = "http";
         healthcheck = {
-          enabled = true;
+          # DISABLED on purpose. Garage's web endpoint picks the bucket from the
+          # Host header (files.marcpartensky.com -> bucket `files`); the probe
+          # leaves from newt on loopback with Host 127.0.0.1:3902, which Garage
+          # answers 404 for every path (measured on a scratch instance), and the
+          # target schema has no field to force a Host header. An enabled probe
+          # therefore marks a perfectly healthy endpoint unhealthy and Pangolin
+          # returns 503 `no available server` on every shared link.
+          enabled = false;
           hostname = "127.0.0.1";
           port = webPort;
-          path = "/public/_health.txt";
+          path = "/_health.txt";
           scheme = "http";
           mode = "http";
           method = "GET";
