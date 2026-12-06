@@ -19,7 +19,13 @@
   lib,
   pkgs,
   ...
-}: {
+}:
+let
+  # Zitadel: project "Reactive Resume" (402715264698810668, projectRoleCheck),
+  # role "cv", OIDC web app created on 06/12/2026 with the management API. The
+  # client id is stable, the secret lives in secrets/reactive-resume-oidc.yml.
+  oidcClientId = "402715265286078764";
+in {
   sops.secrets."reactive-resume/db_password" = {
     key = "reactive_resume_db_password";
     sopsFile = ../../secrets/reactive-resume.yml;
@@ -33,6 +39,14 @@
     sopsFile = ../../secrets/reactive-resume.yml;
   };
 
+  # Dedicated file: written from tower with the PUBLIC age key alone (same rule
+  # as secrets/zipline.yml), the historical reactive-resume.yml can only be
+  # re-encrypted by a host holding the private key.
+  sops.secrets.reactive_resume_oidc_client_secret = {
+    sopsFile = ../../secrets/reactive-resume-oidc.yml;
+    key = "oidc_client_secret";
+  };
+
   sops.templates."reactive-resume.env" = {
     content = ''
       TZ=America/New_York
@@ -40,9 +54,20 @@
       PORT=8098
       DATABASE_URL=postgresql://reactive-resume:${config.sops.placeholder."reactive-resume/db_password"}@127.0.0.1:5432/reactive-resume
       AUTH_SECRET=${config.sops.placeholder."reactive-resume/auth_secret"}
-      # Registration open for now: the entry point is anyway
-      # behind the Pangolin SSO (auth.sso-enabled below). Switch
-      # back to true once marc's account is created if we want to close registrations.
+      # Zitadel OIDC (project "Reactive Resume", role "cv"). The redirect URI
+      # registered on the app is
+      # https://cv.marcpartensky.com/api/auth/callback/custom (path moved in
+      # 5.2.8; the deployed tag v5.2 points at 5.2.9).
+      OAUTH_PROVIDER_NAME=Zitadel
+      OAUTH_CLIENT_ID=${oidcClientId}
+      OAUTH_CLIENT_SECRET=${config.sops.placeholder.reactive_resume_oidc_client_secret}
+      OAUTH_DISCOVERY_URL=https://auth.marcpartensky.com/.well-known/openid-configuration
+      OAUTH_SCOPES=openid profile email
+      # Sign-in is Zitadel only: the project role "cv" is required at the IdP
+      # (projectRoleCheck), and no local account exists on this instance.
+      # Signups stay open ONLY so the first SSO login can create the account;
+      # switch to true once marc's account exists.
+      FLAG_DISABLE_EMAIL_AUTH=true
       FLAG_DISABLE_SIGNUPS=false
     '';
   };
@@ -77,8 +102,8 @@
   systemd.services.reactive-resume-db-password = {
     description = "Aligns the postgres role password of reactive-resume with the sops secret";
     wantedBy = ["multi-user.target"];
-    before = ["podman-reactive-resume.service"];
-    requiredBy = ["podman-reactive-resume.service"];
+    before = ["reactive-resume.service"];
+    requiredBy = ["reactive-resume.service"];
     after = ["postgresql.service"];
     requires = ["postgresql.service"];
     serviceConfig = {
@@ -118,33 +143,62 @@
 
   virtualisation.oci-containers.backend = "podman";
 
-  virtualisation.oci-containers.containers.reactive-resume = {
-    image = "docker.io/amruthpillai/reactive-resume:v5.2";
-    autoStart = true;
-    # Sablier (services/sablier): the container is stopped once idle and started
-    # again by the first request. autoStart stays true so that the container
-    # EXISTS at boot -- Sablier can only start an existing container -- and
-    # Sablier stops the one systemd started (auto-stop-externally-started).
-    labels = {
-      "sablier.enable" = "true";
-      "sablier.group" = "reactive-resume";
-    };
-    volumes = ["/var/lib/reactive-resume/data:/app/data"];
-    environmentFiles = [config.sops.templates."reactive-resume.env".path];
-    extraOptions = [
-      "--network=host"
-      "--pull=newer"
-      "--health-cmd=node -e \"fetch('http://127.0.0.1:8098/api/health').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));\""
-      "--health-interval=30s"
-      "--health-timeout=10s"
-      "--health-retries=3"
-    ];
-  };
-
-  systemd.services."podman-reactive-resume" = {
-    after = ["network-online.target" "postgresql.service" "reactive-resume-db-password.service"];
+  # A container Sablier starts and stops must PERSIST while stopped: the
+  # oci-containers module runs `podman run --rm`, so a Sablier stop destroyed the
+  # container, emptied the group and the front answered the JSON error "group
+  # reactive-resume not found" (measured 05/12/2026). Plain `podman create`,
+  # idempotent, at boot and at every switch; Sablier owns start/stop.
+  #
+  # The `reactive-resume.env-hash` label makes the unit text depend on the
+  # rendered env file, so adding or removing a variable RECREATES the container
+  # at the next switch. Without it systemd saw an identical unit and kept the
+  # old container with its old environment (measured 06/12/2026: the new
+  # OAUTH_* variables were in the rendered file but absent from the process).
+  # Caveat: the hash covers the variable NAMES and placeholder tokens, not a
+  # rotated secret value (sops substitutes the value at activation).
+  systemd.services.reactive-resume = {
+    description = "Reactive Resume container (created, never run by systemd)";
+    wantedBy = ["multi-user.target"];
     wants = ["network-online.target"];
+    after = [
+      "network-online.target"
+      "podman.service"
+      "postgresql.service"
+      "reactive-resume-db-password.service"
+      "sops-install-secrets.service"
+    ];
+    # NO `requires` on sops-install-secrets: that unit is skipped by its own
+    # conditions once the secrets are rendered, and a skipped required unit
+    # makes systemd skip this one too (measured 05/12/2026: the unit was never
+    # started by the switch, ConditionResult=no, no journal entry). Ordering is
+    # enough: the rendered env file is there before multi-user.target.
     requires = ["reactive-resume-db-password.service"];
+    path = [pkgs.podman];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      set -eu
+      image=docker.io/amruthpillai/reactive-resume:v5.2
+      podman pull --quiet "$image" ||
+        echo "reactive-resume: image pull failed, keeping the local copy"
+      podman rm --force reactive-resume >/dev/null 2>&1 || true
+      podman create \
+        --name reactive-resume \
+        --log-driver=journald \
+        --network=host \
+        --env-file ${config.sops.templates."reactive-resume.env".path} \
+        --volume /var/lib/reactive-resume/data:/app/data \
+        --label sablier.enable=true \
+        --label sablier.group=reactive-resume \
+        --label reactive-resume.env-hash=${builtins.substring 0 16 (builtins.hashString "sha256" config.sops.templates."reactive-resume.env".content)} \
+        --health-cmd 'node -e "fetch(\"http://127.0.0.1:8098/api/health\").then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"' \
+        --health-interval=30s \
+        --health-timeout=10s \
+        --health-retries=3 \
+        "$image"
+    '';
   };
 
   # Sablier front (services/sablier): the tailnet name (cv) and the public name
@@ -158,12 +212,14 @@
 
   # Public Pangolin resource: schema `proxy-resources` + `protocol`
   # (the one that actually works on this controller, cf gitea/jellyfin).
-  # SSO enabled: closes access (including registration) behind Zitadel.
+  # Pangolin SSO is OFF: the app authenticates by itself through Zitadel
+  # (OAUTH_* above), so there is ONE login screen and no double login -- same
+  # choice as gitea/zipline/immich. The Zitadel project role "cv" is the gate.
   services.newt.blueprint.proxy-resources.reactive-resume = {
     name = "reactive-resume";
     protocol = "http";
     full-domain = "cv.marcpartensky.com";
-    auth.sso-enabled = true;
+    auth.sso-enabled = false;
     targets = [
       {
         hostname = "127.0.0.1";
@@ -172,14 +228,17 @@
         # request to it. 8098 is only listening while the container runs.
         port = 9080;
         method = "http";
-        # Healthcheck DISABLED on purpose: it would be a request every 30 s, so
-        # Sablier would restart the container every 30 s and it would never stay
-        # stopped. A stopped container is the expected state here.
+        # Healthcheck ON, on the Traefik ping of the Sablier front (/ping is
+        # answered by Traefik itself, outside every router, so the probe does
+        # NOT wake the container). It must be enabled: a target with a disabled
+        # healthcheck and a stale "unhealthy" state is dropped from the server
+        # list ("no available server", measured 05/12/2026). A stopped container
+        # stays the expected state here.
         healthcheck = {
-          enabled = false;
+          enabled = true;
           hostname = "127.0.0.1";
           port = 9080;
-          path = "/";
+          path = "/ping";
           scheme = "http";
           mode = "http";
           method = "GET";
