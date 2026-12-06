@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Login background of Element Desktop on tower: flat dark canvas with a faint
+     mauve glow, instead of the stock mountain photo. Referenced by
+     welcome_background_url in the packaged config.json. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <defs>
+    <linearGradient id="canvas" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#151515"/>
+      <stop offset="100%" stop-color="#1a191e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#cba6f7" stop-opacity="0.10"/>
+      <stop offset="60%" stop-color="#cba6f7" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#cba6f7" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#canvas)"/>
+  <rect width="1600" height="1000" fill="url(#glow)"/>
+</svg>

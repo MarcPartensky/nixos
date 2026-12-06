@@ -1,0 +1,98 @@
+/* Catppuccin Mocha, Lavender accent: the palette of Hermes Desktop on the Mac
+ * (flat surfaces, mauve accent), translated to Element 1.12's Compound tokens.
+ *
+ * WHY a CSS override and not `custom_themes` in config.json:
+ * a custom theme lives in a DEVICE-level setting (`use_system_theme` defaults to
+ * true and overrides `default_theme`), so a theme installed from Nix would stay
+ * unselected until marc clicks it. These rules are appended to every
+ * `bundles/<hash>/theme-*.css` of the packaged webapp, so the palette applies
+ * whatever theme the settings pick (light or dark, system or not).
+ *
+ * WHY no `@layer` wrapper: unlayered declarations beat every layered one, so the
+ * override wins over Element's own tokens (defined inside `@layer cpd-base` /
+ * `compound-tokens`) without depending on layer order or specificity.
+ *
+ * Tokens are the gray ramp (surfaces, borders, text) and the green ramp
+ * (Element's accent family), plus the canvas colour.
+ */
+:root,
+body {
+  /* Canvas. */
+  --cpd-color-theme-bg: #151515;
+
+  /* Surfaces, from the deepest (100) to the lightest (1400).
+   * 100/150 = canvas, 300 = card, 400 = subtle, 700/800 = borders. */
+  --cpd-color-gray-100: #151515;
+  --cpd-color-gray-200: #1a191e;
+  --cpd-color-gray-300: #1e1e1e;
+  --cpd-color-gray-400: #232323;
+  --cpd-color-gray-500: #262626;
+  --cpd-color-gray-600: #2b2b2b;
+  --cpd-color-gray-700: #2f2f2f;
+  --cpd-color-gray-800: #3d3d3d;
+  --cpd-color-gray-900: #9b9b9b;
+  --cpd-color-gray-1000: #a3a3a3;
+  --cpd-color-gray-1100: #b5b5b5;
+  --cpd-color-gray-1200: #cccccc;
+  --cpd-color-gray-1300: #dedede;
+  --cpd-color-gray-1400: #e7e7e7;
+
+  /* Same ramp, translucent: icons and hairlines. */
+  --cpd-color-alpha-gray-100: #15151510;
+  --cpd-color-alpha-gray-200: #1a191e14;
+  --cpd-color-alpha-gray-300: #1e1e1e1a;
+  --cpd-color-alpha-gray-400: #23232326;
+  --cpd-color-alpha-gray-500: #26262633;
+  --cpd-color-alpha-gray-600: #2b2b2b47;
+  --cpd-color-alpha-gray-700: #2f2f2f59;
+  --cpd-color-alpha-gray-800: #3d3d3db3;
+  --cpd-color-alpha-gray-900: #9b9b9b6b;
+  --cpd-color-alpha-gray-1000: #a3a3a37a;
+  --cpd-color-alpha-gray-1100: #b5b5b58a;
+  --cpd-color-alpha-gray-1200: #cccccca3;
+  --cpd-color-alpha-gray-1300: #dededeba;
+  --cpd-color-alpha-gray-1400: #e7e7e7cc;
+
+  /* Accent = Element's green ramp, repainted Catppuccin mauve. */
+  --cpd-color-green-100: #1b1626;
+  --cpd-color-green-200: #1f1a2c;
+  --cpd-color-green-300: #251f36;
+  --cpd-color-green-400: #2c2540;
+  --cpd-color-green-500: #352d4d;
+  --cpd-color-green-600: #3e3459;
+  --cpd-color-green-700: #4a3e6a;
+  --cpd-color-green-800: #6f5d9b;
+  --cpd-color-green-900: #cba6f7;
+  --cpd-color-green-1000: #d8bcf9;
+  --cpd-color-green-1100: #b18ae4;
+  --cpd-color-green-1200: #e6d3fc;
+  --cpd-color-green-1300: #f2e7fe;
+  --cpd-color-green-1400: #f9f4ff;
+  --cpd-color-alpha-green-100: #cba6f70d;
+  --cpd-color-alpha-green-200: #cba6f712;
+  --cpd-color-alpha-green-300: #cba6f71f;
+  --cpd-color-alpha-green-400: #cba6f72b;
+  --cpd-color-alpha-green-500: #cba6f738;
+  --cpd-color-alpha-green-600: #cba6f747;
+  --cpd-color-alpha-green-700: #cba6f759;
+  --cpd-color-alpha-green-800: #cba6f78a;
+  --cpd-color-alpha-green-900: #cba6f7b3;
+  --cpd-color-alpha-green-1000: #d8bcf9c4;
+  --cpd-color-alpha-green-1100: #b18ae4d1;
+  --cpd-color-alpha-green-1200: #e6d3fce0;
+  --cpd-color-alpha-green-1300: #f2e7fef0;
+  --cpd-color-alpha-green-1400: #f9f4fff7;
+
+  /* Links: Catppuccin lavender, and the focus ring follows. */
+  --cpd-color-blue-900: #cba6f7;
+  --cpd-color-blue-1000: #d8bcf9;
+  --cpd-color-blue-1100: #b4befe;
+  --cpd-color-blue-1200: #cfc4fd;
+
+  /* Primary action: mauve pill with dark text, the Hermes Desktop accent
+   * button, instead of Element's near-white one. */
+  --cpd-color-bg-action-primary-rest: #cba6f7;
+  --cpd-color-bg-action-primary-hovered: #d8bcf9;
+  --cpd-color-bg-action-primary-pressed: #b18ae4;
+  --cpd-color-text-on-primary-action: #151515;
+}
