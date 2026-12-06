@@ -73,7 +73,10 @@ in {
     # live inside it. The new config applies at the next startup.
     restartIfChanged = false;
     description = "Hermes serve (default profile): backend of the Hermes Mobile app";
-    wantedBy = ["multi-user.target"];
+    # NOT wantedBy multi-user: the Sablier door (hermes-mobile-door) owns the
+    # lifecycle now, and hermes-mobile-door-watch starts/stops this unit with
+    # it. At boot the door exists but is closed, so the agent server stays off
+    # (it used to hold 25-30 % of a core all day) until the first request.
     after = ["network.target"];
     serviceConfig = {
       User = config.services.hermes-agent.user;
@@ -112,6 +115,120 @@ in {
       ExecStart = "${config.services.hermes-agent.package}/bin/hermes serve --port ${toString backendPort} --host 127.0.0.1";
 
       Restart = "on-failure";
+      RestartSec = 5;
+    };
+  };
+
+  # ---- Sablier: the agent server only runs on demand ----------------------
+  # Sablier (services/sablier) drives CONTAINERS; `hermes serve` is a systemd
+  # unit, not a container. So the container is the DOOR (an alpine `sleep
+  # infinity` whose only meaningful state is "open"), and
+  # hermes-mobile-door-watch turns that state into start/stop of
+  # hermes-mobile-serve. The door carries a healthcheck on the server itself,
+  # so Sablier only forwards a request once the agent server answers: a cold
+  # start shows the waiting page instead of a 502.
+  #
+  # Trade-off, stated honestly: a non-browser client (the F-Droid app, the
+  # macOS Desktop attached as a remote gateway) does not read the Sablier
+  # waiting page. After `sessionDuration` without traffic the first call of a
+  # native client fails; the retry lands on the started server.
+  systemd.services.hermes-mobile-door = {
+    description = "Sablier door container of Hermes Mobile (created, never run by systemd)";
+    wantedBy = ["multi-user.target"];
+    wants = ["network-online.target"];
+    after = ["network-online.target" "podman.service"];
+    path = [pkgs.podman];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      # Busybox wget in the alpine image: 200 on /api/status once the auth
+      # gate is up. --network=host so 127.0.0.1:9119 is the host's server.
+      # 2 s instead of podman's 30 s default: Sablier polls this health to
+      # decide when the waiting page can hand over, and a 30 s interval
+      # would make every cold start feel broken.
+    };
+    script = ''
+      set -eu
+      podman pull --quiet docker.io/library/alpine:3.22 ||
+        echo "hermes-mobile-door: image pull failed, keeping the local copy"
+      podman rm --force hermes-mobile-door >/dev/null 2>&1 || true
+      podman create \
+        --name hermes-mobile-door \
+        --log-driver=journald \
+        --network=host \
+        --label sablier.enable=true \
+        --label sablier.group=hermes-mobile \
+        --health-cmd 'wget -q -T 3 -O /dev/null http://127.0.0.1:9119/api/status' \
+        --health-interval=2s \
+        --health-timeout=5s \
+        --health-retries=20 \
+        --health-start-period=10s \
+        docker.io/library/alpine:3.22 \
+        sleep infinity
+    '';
+  };
+
+  # Same guard as the Webapp door: a `podman rm` or a failed cleanup must not
+  # leave the group empty (Sablier would answer the JSON 404 "group
+  # hermes-mobile not found" instead of the waiting page).
+  systemd.services.hermes-mobile-door-ensure = {
+    description = "Recreate the Hermes Mobile Sablier door if it disappeared";
+    after = ["podman.socket"];
+    path = [pkgs.podman];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      # `systemctl start` is a no-op on a oneshot unit that is already
+      # "active (exited)"; only a restart re-runs the create script.
+      podman container exists hermes-mobile-door || systemctl restart hermes-mobile-door.service
+    '';
+  };
+
+  systemd.timers.hermes-mobile-door-ensure = {
+    description = "Guard the existence of the Hermes Mobile Sablier door";
+    wantedBy = ["timers.target"];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "2min";
+    };
+  };
+
+  # Watcher: podman events of the door -> start/stop of the agent server. Root,
+  # like sablier itself (rootful podman). health_status and exec events fall
+  # into the catch-all: they must never drive the server.
+  systemd.services.hermes-mobile-door-watch = {
+    description = "Follow the Sablier door of Hermes Mobile: start/stop the agent server";
+    wantedBy = ["multi-user.target"];
+    wants = ["podman.socket" "hermes-mobile-door.service"];
+    after = ["podman.socket" "network-online.target" "hermes-mobile-door.service"];
+    path = [pkgs.podman pkgs.systemd pkgs.coreutils];
+    serviceConfig = {
+      ExecStart = "${pkgs.writeShellScript "hermes-mobile-door-watch" ''
+        set -u
+        sync() {
+          if [ "$(podman inspect -f '{{.State.Running}}' hermes-mobile-door 2>/dev/null)" = "true" ]; then
+            systemctl start hermes-mobile-serve.service || true
+          else
+            systemctl stop hermes-mobile-serve.service || true
+          fi
+        }
+        sync
+        while :; do
+          # A 20 s slice of the event stream, then a full re-sync: an activation
+          # that started the server unit directly (older generation) or an event
+          # lost while podman restarted is corrected within one slice.
+          timeout 20 podman events --filter container=hermes-mobile-door --format '{{.Status}}' 2>/dev/null |
+          while read -r action; do
+            case "$action" in
+              start) systemctl start hermes-mobile-serve.service || true ;;
+              stop|die|remove) systemctl stop hermes-mobile-serve.service || true ;;
+              *) : ;;
+            esac
+          done
+          sync
+          sleep 2
+        done
+      ''}";
+      Restart = "always";
       RestartSec = 5;
     };
   };
@@ -208,15 +325,20 @@ in {
     targets = [
       {
         hostname = "127.0.0.1";
-        port = proxyPort;
+        # The Sablier front of the intra Traefik (services/sablier.front.port),
+        # NOT the mobile proxy: Traefik serves the waiting page while the door
+        # is closed, starts the door container, then forwards to 9129.
+        port = config.services.sablier.front.port;
         method = "http";
         healthcheck = {
           enabled = true;
           hostname = "127.0.0.1";
-          port = proxyPort;
-          # The guarded root redirects to /login (302); /api/status is the
-          # public probe (200) as long as the gate is active.
-          path = "/api/status";
+          port = config.services.sablier.front.port;
+          # Traefik's /ping on the front, answered outside every router: the
+          # probe does NOT wake the door. Must stay enabled, otherwise a target
+          # left "unhealthy" is dropped from the server list ("no available
+          # server").
+          path = "/ping";
           scheme = "http";
           mode = "http";
           method = "GET";
@@ -242,13 +364,15 @@ in {
     targets = [
       {
         hostname = "127.0.0.1";
-        port = proxyPort;
+        # Same Sablier front as hermes-mobile: ai.marcpartensky.com serves the
+        # same agent server, so it must go through the same door.
+        port = config.services.sablier.front.port;
         method = "http";
         healthcheck = {
           enabled = true;
           hostname = "127.0.0.1";
-          port = proxyPort;
-          path = "/api/status";
+          port = config.services.sablier.front.port;
+          path = "/ping";
           scheme = "http";
           mode = "http";
           method = "GET";
@@ -260,6 +384,31 @@ in {
         };
       }
     ];
+  };
+
+  # Sablier front: the tailnet names (`hermes-mobile`, `hermes-mobile.intra...`)
+  # and the public name end on the intra proxy, which wakes the door before
+  # forwarding. `group` is the sablier.group of the door container.
+  services.sablier.frontedServices.hermes-mobile = {
+    group = "hermes-mobile";
+    displayName = "Hermes Mobile";
+    # The agent server is the expensive one (a loaded `hermes serve` held
+    # 25-30 % of a core all day). A native client never reads the waiting page,
+    # so a longer session means fewer cold starts for the phone and the Desktop.
+    sessionDuration = "2h";
+    publicHost = "hermes-mobile.marcpartensky.com";
+  };
+
+  # ai.marcpartensky.com is the SAME backend (canonical name of the resource
+  # above). It has no router of its own in the Sablier module (one publicHost
+  # per fronted service), so it gets the same middleware on the same front:
+  # without it, ai.* would either bypass the door (direct 9129) or answer 502
+  # while the server is down.
+  services.traefik.dynamicConfigOptions.http.routers."hermes-mobile-ai-pangolin" = {
+    rule = "Host(`ai.marcpartensky.com`)";
+    entryPoints = [ "web" ];
+    service = "hermes-mobile";
+    middlewares = [ "sablier-hermes-mobile" ];
   };
 
   assertions = [
