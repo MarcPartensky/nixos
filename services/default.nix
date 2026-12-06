@@ -135,6 +135,10 @@
     # them once idle (services/sablier). The daemon drives the rootful podman
     # containers; the intra proxy carries the waiting-page middleware.
     ./sablier
+    # Crash-loop guard: stops a unit that keeps restarting while burning CPU
+    # (systemd's 10 s start limit never fills when each attempt lasts longer)
+    # and reports failed/hot units to the Matrix room "Hermes".
+    ./system-health-guard
     ./open-notebook
     # Shlink: URL shortener (s.marcpartensky.com) + its hermes MCP.
     ./shlink
