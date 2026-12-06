@@ -7,6 +7,36 @@
 }: let
   # WireGuard client to the VPS (see the WIREGUARD CLIENT section at the bottom).
   wgClientEnable = true;
+
+  # KasmVNC on-demand (see the KASMVNC ON-DEMAND section): the Sablier door is
+  # written as raw unit text, because nixpkgs' `systemd.services` cannot express
+  # the [X-Sablier] section (details in the section below), so its commands are
+  # named scripts here.
+  kasmDoorStart = pkgs.writeShellScript "kasmvnc-sablier-start" ''
+    set -eu
+    # reset-failed first: after start-limit-hit (leftover X lock, crash loop)
+    # the user unit stays "failed" and a plain start is refused.
+    ${pkgs.systemd}/bin/systemctl --user -M ${config.services.kasmvnc.user}@.host reset-failed kasmvnc.service >/dev/null 2>&1 || true
+    ${pkgs.systemd}/bin/systemctl --user -M ${config.services.kasmvnc.user}@.host start kasmvnc.service
+    # KasmVNC is Type=simple: start returns before Xkasmvnc binds the port. The
+    # TLS port answering IS the readiness signal (measured: 200 on / as soon as
+    # the server is up, 000 before).
+    for _ in $(${pkgs.coreutils}/bin/seq 1 90); do
+      if ${pkgs.curl}/bin/curl -skf -o /dev/null --max-time 2 https://127.0.0.1:${toString config.services.kasmvnc.port}/; then
+        exit 0
+      fi
+      ${pkgs.coreutils}/bin/sleep 1
+    done
+    echo "kasmvnc: port ${toString config.services.kasmvnc.port} did not answer within 90s" >&2
+    exit 1
+  '';
+
+  kasmDoorStop = pkgs.writeShellScript "kasmvnc-sablier-stop" ''
+    set -eu
+    # No reset-failed here, the next ExecStart does it. Stopping the user unit
+    # closes Plasma with the X server.
+    ${pkgs.systemd}/bin/systemctl --user -M ${config.services.kasmvnc.user}@.host stop kasmvnc.service
+  '';
 in {
 
   # tower routes the phone's traffic to the internet (exit node) and announces the LAN
@@ -72,6 +102,13 @@ in {
     # Shared tailnet DNS policy (blocklists + short names) for this AdGuard
     # instance and the one on the VPS.
     ../../services/adguard/tailnet.nix
+    # Element Desktop (Matrix client), homeserver https://matrix (tailnet).
+    # Palette of Hermes Desktop on the Mac: Catppuccin Mocha, mauve accent.
+    ../../modules/nixos/element-desktop
+    # Niri IPC bridge: hermes gets the compositor socket of marc's session
+    # (bridge to /run/hermes-niri/niri.sock, see the module: no chmod of
+    # /run/user/1000, which would expose the whole session).
+    ../../modules/nixos/niri-ipc-bridge
     # Single MCP server: one process for all the home servers, on
     # a loopback URL. Measurement: 8 real servers, 90 tools, 85 MB of RSS,
     # versus 133 processes and 1.7 GB with one process per session. Hermes
@@ -100,6 +137,12 @@ in {
     # profile does not import: the 21/11 00:21 generation therefore lost it (units
     # gotify-matrix-relay / gotify-pont-provision gone). Explicit import.
     ../../services/gotify-matrix
+    # Crash-loop guard: a unit that keeps starting again and again while
+    # burning CPU gets stopped and reported in the "Hermes" Matrix room.
+    # Justified by 05/12/2026: podman-reactive-resume had restarted 39 times,
+    # invisible in `systemctl --failed` because systemd's default start limit
+    # (5 starts / 10 s) never fills when each attempt lasts ~20 s.
+    ../../services/system-health-guard
     # Hermes voice bridge (8999) + Pangolin resource voice.marcpartensky.com.
     ../../services/hermes-voice
     ../../services/jupyterhub
@@ -206,6 +249,11 @@ in {
     inputs.mnemo.nixosModules.default
   ];
 
+  # hermes drives marc's desktop through niri
+  # (`NIRI_SOCKET=/run/hermes-niri/niri.sock niri msg ...`): socket-activated
+  # proxy, the outbound side stays marc because niri only answers its own uid.
+  my.niriIpcBridge.enable = true;
+
   # Purge of Alexandre's guest agent, removed from the flake on 2026-11-24 (own OS
   # user, own HERMES_HOME, Pangolin domain, Zitadel project). This one-shot
   # deletes the old home, which contains its state.db (conversations, memory,
@@ -225,6 +273,10 @@ in {
   # Boot safety net: restarts matrix / immich / attic if they are
   # not active within 2 h after boot, 6 attempts max per unit.
   services.bootRecovery.enable = true;
+
+  # Watchdog against slow crash loops (see services/system-health-guard).
+  # Stops a looping unit, reports failed and CPU-hot units in Matrix.
+  services.system-health-guard.enable = true;
 
   # pqbox encrypted backups in three tiers (daily core, weekly
   # volume, manually pruned). Public key in services/backup-pqbox,
@@ -272,8 +324,9 @@ in {
   services.presence.enable = true;
 
   # Hard limits: outside these hours no Hermes automation may run.
+  # Hours are LOCAL time on tower = America/New_York (NYC), never UTC.
   #   weekday (Mon-Fri): 02:00-08:00, 10:00-12:00, 14:00-17:00
-  #   weekend (Sat-Sun): 03:30-08:00
+  #   weekend (Sat-Sun): 03:30-08:00 only — nothing runs in the NYC daytime.
   # Written to /var/lib/hermes/presence-dashboard/presence.json, read by the
   # presence service (verdict of automatic runs) and by the `within-window`
   # gate that opens every frequent cron script.
@@ -308,6 +361,11 @@ in {
   # filters for date window, time of day, radius around home/office, source,
   # price, headcount, theme and city, all applied on the browser side.
   services.cityEvents.enable = true;
+
+  # Paperclip (paperclip.marcpartensky.com): self-hosted orchestration of AI
+  # agents, the app from NetworkChuck's video. Official ghcr image pulled by
+  # podman, external Postgres, Sablier door in front, SSO Zitadel via Pangolin.
+  services.paperclip.enable = true;
 
   services.windmillFleet = {
     enable = true;
@@ -389,25 +447,30 @@ in {
   # i.e. ~18 GB on the root dataset (186 GB). Same fix as
   # profiles/anywhere (500M): we keep enough to diagnose a week, not
   # enough to fill a pool already at 96 %. The rest of /var/log (atop, 3 days
-  # wanted) is not concerned.
-  services.journald.extraConfig = "SystemMaxUse=1G";
+  # wanted) is not concerned. 1G held a full week with room to spare; 500M
+  # keeps ~4 days, and every MB here is page cache charged to the "used" line.
+  services.journald.extraConfig = "SystemMaxUse=500M";
 
   # Cap on the ZFS ARC cache. Without it, zfs_arc_max is 0 (default) and the
   # cache climbs to ~61 GB out of 62, which pushes the services and builds
   # into swap: eval measurement 236 s under pressure versus 90 s at rest.
   # This parameter applies at module load, so at boot.
-  boot.kernelParams = ["panic=10" "zfs.zfs_arc_max=17179869184"];
+  # 8 GiB since 05/12/2026 (was 16): measured after eviction settled, 60 s windows
+  # 16 GiB -> 464 misses/min, 12 GiB -> 230, 8 GiB -> 605 (10 reads/s), hit ratio
+  # 99.98-99.99 % in all three cases and IO pressure back to 0.00. The upper half
+  # of the cache was dead weight: 8 GiB holds the hot Nix/store working set.
+  boot.kernelParams = ["panic=10" "zfs.zfs_arc_max=8589934592"];
 
   # Hot application, without reboot: a no-op at boot (the value is already
   # set by the kernel parameter) and immediate effect at the first switch.
   systemd.services.zfs-arc-cap = {
-    description = "Caps the ZFS ARC cache at 16 GB";
+    description = "Caps the ZFS ARC cache at 8 GB";
     wantedBy = ["multi-user.target"];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = "${pkgs.writeShellScript "zfs-arc-cap" ''
-        want=17179869184
+        want=8589934592
         cur=$(cat /sys/module/zfs/parameters/zfs_arc_max)
         if [ "$cur" != "$want" ]; then
           echo "$want" > /sys/module/zfs/parameters/zfs_arc_max || true
@@ -446,6 +509,23 @@ in {
   # safety net without the false positives. `panic=10` above stays: a real
   # panic must not leave a headless host hung.
   systemd.settings.Manager.RuntimeWatchdogSec = "2min";
+
+  # Slow crash loops: NOT handled here on purpose.
+  # A manager-wide DefaultStartLimitIntervalSec=15min looked like the obvious
+  # one-line fix to "5 starts per 10 s never fills when each attempt lives 20 s",
+  # but systemd counts TIMER activations as starts: the guard below runs every
+  # 60 s, beef-tunnel-sync and tunnel-health-probe every minute too, so they all
+  # reached 5 starts in the window and ended in start-limit-hit — the watchdog
+  # killed itself and every timer-driven oneshot went dead (measured
+  # 05/12/2026, system-health-guard.service: Result=start-limit-hit).
+  # The loop is handled where it can be expressed precisely instead:
+  #   - containers: StartLimitIntervalSec=900 + RestartSec=10 in
+  #     services/quadlets/render.sh (and per-service `podman create` units);
+  #   - systemd units: services/system-health-guard stops what actually burns
+  #     CPU and reports it in Matrix;
+  #   - units that must retry forever set startLimitIntervalSec = 0 themselves
+  #     (the SSH tunnels to the sleeping Mac/phone, autossh-rack-tunnel).
+
   boot.kernelModules = ["vkms"];
   boot.initrd.secrets."/etc/secrets/zfs-root.key" = "/etc/secrets/zfs-root.key";
 
@@ -474,6 +554,13 @@ in {
 
   users.users.hermes.openssh.authorizedKeys.keys = lib.mkAfter [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
+    # marc@tower: the LOCAL key of marc's tower session, i.e. the one the
+    # Desktop window uses (gateway-connections.json declares an ssh connection to
+    # hermes@127.0.0.1). Without it the window boots "Permission denied
+    # (publickey)" and the app stays empty. /var/lib/hermes must stay 2750 for
+    # sshd StrictModes, otherwise every key is refused with "bad ownership or
+    # modes for directory /var/lib/hermes".
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkrh5qlOm1ywCaAHzZujK9G4S5ivoUt0lmqU1j+ktUb marc@tower"
     # Laptop (hermes@nixos), added on 2026-11-14: it is the one that pulls the
     # pqbox backups over SSH (pg_dump + tar of the Hermes state in streaming).
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMTNk2eJYoD87QP/Ajg6iCX/EwYCjVVvoTfTAFqh2qnW hermes@laptop"
@@ -620,6 +707,85 @@ in {
     # for ITS OWN Basic Auth (password generated by kasmvncpasswd), a double
     # login that even vnc.marcpartensky.com (noVNC) does not impose.
     disableBasicAuth = true;
+    # On-demand desktop: nothing starts it at boot (neither default.target nor
+    # kasmvnc-kick). The Sablier door below is the only entry point.
+    startAtBoot = false;
+  };
+
+  # ========================================================================
+  # KASMVNC ON-DEMAND - Sablier door
+  # ========================================================================
+  # The desktop costs ~1 GB of RSS (Plasma 352 Mo, kwin 108, Xvnc 126,
+  # kasmvncserver 30x2, ksmserver 95, kaccess 94, startplasma 34 - measured
+  # 05/12/2026) for a few minutes of use per week, so it is stopped when idle
+  # and started by the first request.
+  #
+  # Sablier runs ONE provider per process and the podman instance cannot touch
+  # a systemd unit, so this door is carried by the second daemon,
+  # `sablier-systemd` (services/sablier, provider systemd, port 10001).
+  #
+  # The door is a SYSTEM unit: starting marc's USER unit needs the system bus
+  # (`systemctl --user -M marc@.host`, the same call kasmvnc-kick and the
+  # activation script already make). It declares itself to Sablier with a
+  # section in its own file:
+  #
+  #   [X-Sablier]
+  #   Enable=true
+  #   Group=kasm
+  #
+  # Sablier reads that section at the unit's FragmentPath, sees one instance in
+  # group `kasm`, starts it on the first request and stops it when the session
+  # expires. ExecStart blocks until KasmVNC answers: Sablier holds the request
+  # (waiting page, refreshed every 5 s) instead of handing out a 502 while
+  # Plasma boots.
+  systemd.units."kasmvnc-sablier.service" = {
+    # Raw text on purpose: Sablier reads the labels of the unit FILE itself
+    # (FragmentPath - a drop-in is invisible to it), and nixpkgs' systemd.services
+    # writes every `unitConfig` key into [Unit], so a nested
+    # `unitConfig."X-Sablier" = { ... }` dies at eval with
+    # "cannot coerce a set to a string: { Enable = "true"; Group = "kasm"; }"
+    # (measured 05/12/2026). The section is the whole reason for this unit.
+    text = ''
+      [Unit]
+      Description=Sablier door: start the KasmVNC desktop on first request, stop it when idle
+
+      [X-Sablier]
+      Enable=true
+      Group=kasm
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      TimeoutStartSec=120
+      TimeoutStopSec=60
+      ExecStart=${kasmDoorStart}
+      ExecStop=${kasmDoorStop}
+    '';
+    # enable = true so the file really lands in /etc/systemd/system (with
+    # enable = false nixpkgs replaces the unit with /dev/null, and Sablier has
+    # nothing to read). Nothing pulls it in: there is no [Install] section and
+    # no wantedBy, so it stays inactive until Sablier starts it.
+    enable = true;
+  };
+
+  # Sablier's systemd provider lists the units LOADED IN MEMORY
+  # (ListUnitsByPatterns): a unit that merely sits on disk is invisible to it,
+  # the group is then unknown and the front answers `group kasm not found`.
+  # `After=` from sablier-systemd.service (services/sablier, see the comment
+  # there) pins the door in memory without starting it: it stays inactive,
+  # which is the asleep state Sablier expects.
+
+  services.sablier.systemdFrontedServices.kasm = {
+    group = "kasm";
+    unit = "kasmvnc-sablier.service";
+    displayName = "Kasm desktop";
+    # Publishes kasm.marcpartensky.com through the loopback router of the intra
+    # proxy; the Pangolin resource itself points at the Sablier front (9080).
+    publicHost = "kasm.marcpartensky.com";
+    # An open KasmVNC tab holds a websocket, so the session does not expire
+    # while it is open. Closing the tab = 15 min later the desktop (and
+    # everything running in it, unsaved included) is stopped.
+    sessionDuration = "15m";
   };
 
   # ========================================================================
@@ -679,14 +845,21 @@ in {
         install -d -m 0755 /var/lib/kasmvnc
         printf '%s' "$want" > /var/lib/kasmvnc/password.sha256
         ${pkgs.systemd}/bin/systemctl --user -M marc@.host reset-failed kasmvnc.service 2>/dev/null || true
-        ${pkgs.systemd}/bin/systemctl --user -M marc@.host restart kasmvnc.service 2>/dev/null || true
-        code="000"
-        for i in 1 2 3 4 5 6 7 8 9 10; do
-          code="$(${pkgs.curl}/bin/curl -sk -o /dev/null -w '%{http_code}' -u "marc:$pw" https://127.0.0.1:8443/ 2>/dev/null || true)"
-          if [ "$code" = "200" ]; then break; fi
-          sleep 2
-        done
-        echo "kasmvnc: password (re)generated, local authentication -> HTTP $code" >&2
+        # try-restart, not restart: the desktop is on demand now, so it is
+        # normally DOWN and a switch must not wake it (KasmVNC only reads this
+        # file at startup, so a RUNNING desktop does have to be restarted).
+        ${pkgs.systemd}/bin/systemctl --user -M marc@.host try-restart kasmvnc.service 2>/dev/null || true
+        if ${pkgs.systemd}/bin/systemctl --user -M marc@.host is-active --quiet kasmvnc.service; then
+          code="000"
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            code="$(${pkgs.curl}/bin/curl -sk -o /dev/null -w '%{http_code}' -u "marc:$pw" https://127.0.0.1:8443/ 2>/dev/null || true)"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 2
+          done
+          echo "kasmvnc: password (re)generated, local authentication -> HTTP $code" >&2
+        else
+          echo "kasmvnc: password (re)generated, desktop asleep (on demand): not tested" >&2
+        fi
       fi
       unset pw want have
     fi
@@ -786,10 +959,15 @@ in {
   # native VNC mode would require a connector > 1.13. Same schema
   # constraint as services/newt: this Pangolin expects `proxy-resources` + `protocol`
   # (`public-resources`/`mode` are silently ignored -> domain in 404).
-  # No healthcheck: even with disableBasicAuth, not verified enough to
-  # change this rule without retesting (lesson of the noVNC healthcheck in
-  # services/newt: a target that seems to respond can still make
-  # the Pangolin probe fail for another reason).
+  # The target is the SABLIER FRONT (9080), not the nginx vhost (8288): that
+  # front is what wakes the desktop (middleware sablier-sd-kasm on router
+  # kasm-pangolin) and then proxies the streaming websocket to 8288.
+  # Healthcheck moved to Traefik's /ping, like cv: the "/" of the vhost wakes
+  # the desktop, so a 30 s probe on it would keep Kasm awake all day (measured
+  # 05/12/2026: Pinging kasm / at 30 s wakes any sleeping service of the group).
+  # /ping is answered by Traefik itself, inside no router, so it wakes nothing.
+  # A target with healthcheck disabled ends up dropped from the server list
+  # once its (stale) state is unhealthy -> "no available server".
   services.newt.blueprint.proxy-resources.kasm = {
     name = "kasm";
     protocol = "http";
@@ -798,18 +976,13 @@ in {
     targets = [
       {
         hostname = "127.0.0.1";
-        port = 8288;
+        port = config.services.sablier.front.port;
         method = "http";
-        # Healthcheck on the local nginx vhost (8288 -> https KasmVNC 8443).
-        # KasmVNC responds 200 text/html on "/" (disableBasicAuth): measurement
-        # of 2026-10-11 on http://127.0.0.1:8288/ -> 200. Same schema as
-        # noVNC/winnie in services/newt (old schema: proxy-resources +
-        # protocol, validated by this Pangolin).
         healthcheck = {
           enabled = true;
           hostname = "127.0.0.1";
-          port = 8288;
-          path = "/";
+          port = config.services.sablier.front.port;
+          path = "/ping";
           scheme = "http";
           mode = "http";
           method = "GET";
@@ -1066,6 +1239,36 @@ in {
   services.hermes-agent.mcpServers.partiful = {
     command = "/var/lib/hermes/.hermes/mcp/partiful/run.sh";
   };
+
+  # Every MCP server that is not needed at turn one starts on its first tool
+  # call instead of at session start (`lazy: true`, cf. the option's comment in
+  # services/hermes/default.nix for the measured connect costs). This is the
+  # process-side twin of the mcp-host sablier: the daemon reaps idle stdio
+  # children, this stops the per-backend connection stampede.
+  #
+  # Names are limited to servers whose schema cache is COMPLETE (verified
+  # 05/12/2026 with `hermes mcp test`: nextcloud 154, hermes-tools 377,
+  # arrmcp 36, btsh 11, tts 8, anki 61, fin 6 - all identical to the cache).
+  # fin is already `lazy: true` in config.yaml (it carries its secret); it is
+  # listed anyway so the intent is written down.
+  services.hermes.lazyMcpServers = [
+    "anki"
+    "arrmcp"
+    "btsh"
+    "fin"
+    "hermes-tools"
+    "nextcloud"
+    "tts"
+  ];
+
+  # chrome-mac: the Chrome extension bridge of the Mac, reached through the
+  # mac-mcp-chrome-tunnel loopback. Measured 05/12/2026: no schema cache entry
+  # (so `lazy` cannot apply, it would fall back to eager) and the connect
+  # FAILS after 27 s because the bridge is not running. A dead peer that every
+  # session pays for is worth less than the line it takes to re-enable it:
+  # set `enabled = true` here and open one live `hermes mcp test` to fill the
+  # cache before adding it to lazyMcpServers.
+  services.hermes-agent.mcpServers.chrome-mac.enabled = false;
 
   services.mcp-host = {
     enable = true;

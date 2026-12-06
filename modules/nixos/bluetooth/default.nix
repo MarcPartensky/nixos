@@ -8,10 +8,12 @@
   hardware.bluetooth.powerOnBoot = true; # powers up the default Bluetooth controller on boot
   hardware.bluetooth.settings = {
     General = {
-      ControllerMode = "bredr"; # Fix frequent Bluetooth audio dropouts
+      # "dual" = BR/EDR + LE. LE is required for Bluetooth LE HID keyboards
+      # (MX Keys channels 2/3) and for BLE sensors; it also fixes BT audio
+      # dropouts, which was the original reason for "bredr".
+      ControllerMode = "dual";
       Experimental = true;
       FastConnectable = true;
-      Disable = "input";
       ClassicBondedOnly = false;
       # Essential for pairing with the Switch
       Class = "0x000540";
