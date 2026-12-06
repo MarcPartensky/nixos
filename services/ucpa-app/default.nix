@@ -18,6 +18,12 @@
 # The catalog is cached on disk per date window (3 h) and
 # rebuilt in the background: a request never stays 70 s on a
 # sweep. First startup = an immediate rebuild.
+#
+# The code is not packaged here: it lives in its own repository
+# (/home/marc/git/ucpa) and is deployed to /var/lib/hermes/ucpa-prod/app by
+# `just deploy` (rsync + restart). This module only declares the unit, the
+# state directory and the Pangolin route, so iterating on the app never needs
+# a rebuild.
 {
   config,
   lib,
@@ -29,10 +35,12 @@
   port = 9175;
   domain = "ucpa.marcpartensky.com";
 
-  # Catalog cache (one file per date window, ~200 kB each).
-  stateDir = "/var/lib/ucpa-app";
-
-  clientModule = ../../mcp/modules/ucpa.py;
+  # Catalog cache, accounts, votes and the code itself. The code is NOT
+  # packaged in the store: the app lives in its own repository
+  # (/home/marc/git/ucpa) and this directory is filled by `just deploy`, so a
+  # change is an rsync plus a restart, never a NixOS rebuild.
+  stateDir = "/var/lib/hermes/ucpa-prod/state";
+  appDir = "/var/lib/hermes/ucpa-prod/app";
 in {
   options.services.ucpaApp = {
     enable = lib.mkEnableOption "UCPA stays search interface";
@@ -40,7 +48,7 @@ in {
 
   config = lib.mkIf cfg.enable {
     systemd.services.ucpa-app = {
-      description = "UCPA stay browser (ski/snowboard, price per session)";
+      description = "UCPA stays browser + group week vote (ski/snowboard)";
       wantedBy = ["multi-user.target"];
       after = ["network-online.target"];
       wants = ["network-online.target"];
@@ -55,10 +63,26 @@ in {
           "UCPA_APP_HOST=127.0.0.1"
           "UCPA_APP_PORT=${toString port}"
           "UCPA_APP_STATE=${stateDir}"
-          "UCPA_APP_INDEX=${./index.html}"
-          "UCPA_MODULE=${clientModule}"
+          "UCPA_APP_INDEX=${appDir}/index.html"
+          "UCPA_VOTE_HTML=${appDir}/vote.html"
+          "UCPA_VOTE_DB=${stateDir}/vote.db"
+          "UCPA_VOTE_USERS=${stateDir}/users.json"
+          # One group = one ranking. The owner is marc, proved by Zitadel
+          # (OIDC, public client + PKCE) or by the secret admin link whose
+          # token lives in ${stateDir}/admin-token.
+          "UCPA_VOTE_GROUP=ucpa-fevrier"
+          "UCPA_VOTE_OWNER=marc"
+          "UCPA_ADMIN_TOKEN=${stateDir}/admin-token"
+          "UCPA_OIDC_ISSUER=https://auth.marcpartensky.com"
+          "UCPA_OIDC_CLIENT_ID=402507775885771052"
+          "UCPA_OIDC_REDIRECT=https://ucpa.marcpartensky.com/api/vote/auth/oidc/callback"
+          "UCPA_OIDC_ALLOW=314403750725353478,marc@marcpartensky.com"
+          "UCPA_VOTE_FROM=2027-02-01"
+          "UCPA_VOTE_TO=2027-03-31"
+          "UCPA_MODULE=${appDir}/ucpa.py"
         ];
-        ExecStart = "${pkgs.python3}/bin/python3 ${./server.py}";
+        ExecStart = "${pkgs.python3}/bin/python3 ${appDir}/server.py";
+        WorkingDirectory = appDir;
         Restart = "always";
         RestartSec = 5;
         # The first sweep takes ~70 s; we give it some margin.
@@ -84,7 +108,12 @@ in {
     };
 
     systemd.tmpfiles.rules = [
+      "d ${appDir} 0755 hermes hermes -"
       "d ${stateDir} 0750 hermes hermes -"
+      # Until this file exists the app is served by hermes' systemd --user unit
+      # (deploy/ucpa-app.service in the ucpa repo). Creating it here makes that
+      # unit step aside, so the two never fight for port 9175.
+      "f /var/lib/hermes/ucpa-prod/system-unit-owns-port 0644 root root -"
     ];
 
     # The port stays closed in the firewall: access via the tailnet (trusted

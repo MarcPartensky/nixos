@@ -115,15 +115,18 @@
 <body>
 <header>
   <div class="bar">
-    <div class="brand"><b>UCPA</b><span>February 2027 · ski &amp; snowboard · age 26</span></div>
+    <div class="brand"><b>UCPA</b><span id="brandline">February 2027 · weeks · ski &amp; snowboard · age 26</span></div>
     <div class="spacer"></div>
     <div class="stat" id="stat">loading…</div>
+    <a class="iconbtn" href="/vote" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;background:var(--navy);color:#fff">On choisit la semaine →</a>
     <button class="iconbtn" id="refresh">Refresh</button>
   </div>
 </header>
 
 <div class="filters">
   <div class="inner">
+    <div class="grp"><label>Month</label>
+      <select id="f-month" style="max-width:150px"></select></div>
     <div class="grp"><label>Discipline</label><div class="chips" id="f-family"></div></div>
     <div class="grp"><label>Formula</label><div class="chips" id="f-formula"></div></div>
     <div class="grp"><label>Duration</label><div class="chips" id="f-nights"></div></div>
@@ -163,9 +166,78 @@
 </footer>
 
 <script>
-const state = { family:'all', formula:'all', nights:'all', price:2600,
-                sort:'price', age:true, open:false, guar:false, full:false, q:'' };
+const state = { family:'all', formula:'all', nights:'week', price:2600,
+                sort:'price', age:true, open:false, guar:false, full:false, q:'',
+                from:'2027-02-01', to:'2027-02-28' };
 let DATA = null;
+
+// --------------------------------------------------------------- URL filters
+// Every control is mirrored in the query string, so a filter set is a link:
+//   ?m=2027-02&nights=week&formula=mini&sort=price
+// `m` is shorthand for a whole month (from/to are the full-month bounds);
+// `from`/`to` override it for a custom window.
+const DEFAULT_WINDOW = ['2027-02-01','2027-02-28'];
+const MONTH_NAMES = ['janvier','février','mars','avril','mai','juin','juillet',
+  'août','septembre','octobre','novembre','décembre'];
+const SEASON_MONTHS = ['2026-11','2026-12','2027-01','2027-02','2027-03',
+  '2027-04','2027-05'];
+
+const monthEnd = m => {
+  const [y,mo] = m.split('-').map(Number);
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return m+'-'+String(last).padStart(2,'0');
+};
+const monthName = m => {
+  const [y,mo] = m.split('-').map(Number);
+  return MONTH_NAMES[mo-1]+' '+y;
+};
+
+function readUrl(){
+  const q = new URLSearchParams(location.search);
+  const mon = q.get('m') || q.get('month');
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if(mon && /^\d{4}-\d{2}$/.test(mon)){
+    state.from = mon+'-01'; state.to = monthEnd(mon);
+  }
+  if(iso.test(q.get('from')||'')) state.from = q.get('from');
+  if(iso.test(q.get('to')||'')) state.to = q.get('to');
+  if(state.from > state.to){ const t = state.from; state.from = state.to; state.to = t; }
+
+  const pick = (key, allowed) => {
+    const v = q.get(key);
+    if(v && allowed.includes(v)) state[key] = v;
+  };
+  pick('family', FAMILIES.map(f=>f[0]));
+  pick('formula', FORMULAS.map(f=>f[0]));
+  pick('nights', ['all','week','short']);
+  pick('sort', ['price','night','date','stock']);
+
+  const price = parseInt(q.get('price'), 10);
+  if(price > 0) state.price = Math.min(2600, Math.max(300, price));
+
+  if(q.get('age') === '0') state.age = false;
+  ['open','guar','full'].forEach(k => { if(q.get(k) === '1') state[k] = true; });
+  const search = (q.get('q')||'').trim().toLowerCase();
+  if(search) state.q = search;
+}
+
+function syncUrl(){
+  // Always writes the full state: the address bar is the source of truth, no
+  // value is left implicit in a default. `m`/`month` are still accepted on
+  // input, but the URL is rewritten with explicit from/to bounds.
+  const p = new URLSearchParams();
+  p.set('from', state.from);
+  p.set('to', state.to);
+  p.set('family', state.family);
+  p.set('formula', state.formula);
+  p.set('nights', state.nights);
+  p.set('price', state.price >= 2600 ? 'all' : String(state.price));
+  p.set('sort', state.sort);
+  p.set('age', state.age ? '1' : '0');
+  ['open','guar','full'].forEach(k => p.set(k, state[k] ? '1' : '0'));
+  if(state.q) p.set('q', state.q);
+  history.replaceState(null, '', '?'+p.toString());
+}
 
 const fmtEuro = n => (n==null? '—' : Math.round(n).toLocaleString('fr-FR')+' €');
 const fmtDate = iso => { const [y,m,d]=iso.split('-'); return d+'/'+m; };
@@ -177,7 +249,7 @@ function chips(el, items, key){
     const b=document.createElement('button');
     b.className='chip'+(state[key]===value?' on':'');
     b.textContent=label;
-    b.onclick=()=>{ state[key]=value; render(); };
+    b.onclick=()=>{ state[key]=value; syncUrl(); render(); };
     el.appendChild(b);
   });
 }
@@ -189,20 +261,48 @@ const FORMULAS=[['all','All'],['mini','Mini'],['mi-temps','Half-time'],
   ['hors-piste','Off-piste'],['rando','Touring']];
 const NIGHTS=[['all','All'],['week','Week (6-8 n)'],['short','Short (2-5 n)']];
 
+// Sessions of the selected month and duration. Everything below (count, price
+// shown, sort key) is computed on this subset, otherwise a 2-night session of
+// a week-filtered stay would display a price the filter does not allow.
+function sessionOk(s){
+  const n = s.nights;
+  if(state.nights==='week' && !(n>=6&&n<=8)) return false;
+  if(state.nights==='short' && !(n>=2&&n<=5)) return false;
+  if(state.from && s.date < state.from) return false;
+  if(state.to && s.date > state.to) return false;
+  return true;
+}
+const byPrice = (a,b) => (a.price??9e9)-(b.price??9e9);
+const byDate  = (a,b) => a.date < b.date ? -1 : 1;
+
+function view(r){
+  const ss = (r.sessions||[]).filter(sessionOk).slice().sort(byPrice);
+  const priced = ss.filter(s=>s.price!=null);
+  const cheapest = priced[0] || null;
+  return {...r, ss,
+    price_min: priced.length ? priced[0].price : null,
+    price_max: priced.length ? priced[priced.length-1].price : null,
+    price_per_night: cheapest && cheapest.nights
+      ? Math.round(cheapest.price/cheapest.nights*100)/100 : null,
+    first_date: ss.length ? ss.slice().sort(byDate)[0].date : null,
+    open_count: ss.filter(s=>s.available && (s.stock??1)>0).length,
+    guar_any: ss.some(s=>(s.guaranteed||'').toLowerCase().startsWith('départ garanti')),
+  };
+}
+
 function matches(r){
+  const ss = r.ss;
+  if(!ss.length) return false;
   if(state.family!=='all' && r.family!==state.family) return false;
   if(state.formula!=='all' && r.formula!==state.formula) return false;
-  if(state.nights==='week' && !(r.nights||[]).some(n=>n>=6&&n<=8)) return false;
-  if(state.nights==='short' && !(r.nights||[]).some(n=>n>=2&&n<=5)) return false;
   if(state.price<2600 && (r.price_min==null || r.price_min>state.price)) return false;
   if(state.age && !((r.age_min<=26)&&(r.age_max>=26))) return false;
   if(state.open){
-    const best = Math.max(0, ...(r.sessions||[])
-      .filter(s=>s.available && s.stock!=null).map(s=>s.stock));
+    const best = Math.max(0, ...ss.filter(s=>s.available && s.stock!=null).map(s=>s.stock));
     if(best < 3) return false;
   }
-  if(state.guar && !r.guaranteed) return false;
-  if(!state.full && !(r.sessions_open>0)) return false;
+  if(state.guar && !r.guar_any) return false;
+  if(!state.full && !r.open_count) return false;
   if(state.q){
     const hay=((r.name||'')+' '+(r.center||'')+' '+(r.activity_name||'')).toLowerCase();
     if(!hay.includes(state.q)) return false;
@@ -214,14 +314,15 @@ function sortRows(rows){
   const s=state.sort;
   return rows.slice().sort((a,b)=>{
     if(s==='night') return (a.price_per_night??9e9)-(b.price_per_night??9e9);
-    if(s==='date') return (a.next_date||'9')<(b.next_date||'9')?-1:1;
-    if(s==='stock') return (b.sessions_open||0)-(a.sessions_open||0);
-    return (a.price_min??9e9)-(b.price_min??9e9);
+    if(s==='date') return (a.first_date||'9')<(b.first_date||'9')?-1:1;
+    if(s==='stock') return (b.open_count||0)-(a.open_count||0);
+    return (a.price_min??9e9)-(b.price_min??9e9)
+        || (a.first_date||'9').localeCompare(b.first_date||'9');
   });
 }
 
 function card(r){
-  const dates = (r.sessions||[]).slice(0,4).map(s=>{
+  const dates = (r.ss||[]).slice(0,4).map(s=>{
     const low = s.stock!=null && s.stock<=2;
     return `<span class="dt">${fmtDate(s.date)} · <b>${fmtEuro(s.price)}</b>${low?' <span style="color:var(--red)">· '+s.stock+' spots</span>':''}</span>`;
   }).join('');
@@ -240,11 +341,28 @@ function card(r){
       <span class="badge formula">${formulaLabel}</span>
       <span class="badge">${nights} nights</span>
       <span class="badge age">${r.age_min}–${r.age_max} years</span>
-      ${r.guaranteed?'<span class="badge guar">guaranteed departure</span>':''}
-      <span class="badge ${r.sessions_open?'stock':'low'}">${r.sessions_open} open session${r.sessions_open>1?'s':''}</span>
+      ${r.guar_any?'<span class="badge guar">guaranteed departure</span>':''}
+      <span class="badge ${r.open_count?'stock':'low'}">${r.open_count} open session${r.open_count>1?'s':''}</span>
     </div>
     <div class="dates">${dates}</div>
   </article>`;
+}
+
+function monthOptions(){
+  const el = document.getElementById('f-month');
+  const cur = state.from.slice(0,7);
+  const months = SEASON_MONTHS.slice();
+  if(!months.includes(cur)) months.push(cur);
+  months.sort();
+  el.innerHTML = months.map(m =>
+    `<option value="${m}"${m===cur?' selected':''}>${monthName(m)}</option>`).join('');
+}
+
+function brandline(){
+  const dur = state.nights==='week' ? 'weeks of 6–8 nights'
+            : state.nights==='short' ? 'short stays 2–5 nights' : 'all durations';
+  document.getElementById('brandline').textContent =
+    `${monthName(state.from.slice(0,7))} · ${dur} · ski & snowboard · age 26`;
 }
 
 function render(){
@@ -252,9 +370,16 @@ function render(){
   chips(document.getElementById('f-family'),FAMILIES,'family');
   chips(document.getElementById('f-formula'),FORMULAS,'formula');
   chips(document.getElementById('f-nights'),NIGHTS,'nights');
+  monthOptions(); brandline();
   document.getElementById('f-price-out').textContent =
     state.price>=2600?'all':fmtEuro(state.price);
-  const rows = sortRows(DATA.rows.filter(matches));
+  document.getElementById('f-sort').value = state.sort;
+  const qEl = document.getElementById('f-q');
+  if(document.activeElement !== qEl) qEl.value = state.q;
+  document.getElementById('f-age').checked = state.age;
+  [['f-open','open'],['f-guar','guar'],['f-full','full']]
+    .forEach(([id,k]) => { document.getElementById(id).checked = state[k]; });
+  const rows = sortRows(DATA.rows.map(view).filter(matches));
   const el=document.getElementById('list');
   document.getElementById('countline').innerHTML =
     `<b>${rows.length}</b> stay${rows.length>1?'s':''} of ${DATA.rows.length}`+
@@ -262,15 +387,14 @@ function render(){
     ` <button id="reset" class="chip" style="margin-left:6px">reset</button>`;
   const reset = document.getElementById('reset');
   if(reset) reset.onclick = () => {
-    state.family='all'; state.formula='all'; state.nights='all'; state.price=2600;
+    const moved = state.from !== DEFAULT_WINDOW[0] || state.to !== DEFAULT_WINDOW[1];
+    state.family='all'; state.formula='all'; state.nights='week'; state.price=2600;
     state.sort='price'; state.age=true; state.open=false; state.guar=false;
     state.full=false; state.q='';
+    state.from = DEFAULT_WINDOW[0]; state.to = DEFAULT_WINDOW[1];
     document.getElementById('f-price').value=2600;
-    document.getElementById('f-sort').value='price';
-    document.getElementById('f-q').value='';
-    document.getElementById('f-age').checked=true;
-    ['f-open','f-guar','f-full'].forEach(id=>document.getElementById(id).checked=false);
-    render();
+    syncUrl();
+    if(moved) load(); else render();
   };
   el.innerHTML = rows.length? `<div class="grid">${rows.map(card).join('')}</div>`
                             : '<div class="empty">no stay matching these criteria</div>';
@@ -278,8 +402,10 @@ function render(){
 }
 
 function openDetail(uuid){
-  const r = DATA.rows.find(x=>x.uuid===uuid); if(!r) return;
-  const rows = (r.sessions||[]).map(s=>`<tr>
+  const raw = DATA.rows.find(x=>x.uuid===uuid); if(!raw) return;
+  const r = view(raw);
+  const hidden = (raw.sessions||[]).length - r.ss.length;
+  const rows = r.ss.map(s=>`<tr>
       <td>${s.date.split('-').reverse().join('/')}</td>
       <td>${s.nights} nights</td>
       <td class="n"><b>${fmtEuro(s.price)}</b></td>
@@ -299,6 +425,8 @@ function openDetail(uuid){
       <th style="text-align:right">With transport</th><th style="text-align:right">Spots</th><th>Status</th></tr>
       ${rows}
     </table>
+    ${hidden>0?`<p class="muted" style="margin:10px 0 0">${hidden} session${hidden>1?'s':''}
+      hidden by the ${monthName(state.from.slice(0,7))} / duration filter.</p>`:''}
     <p class="muted" style="margin-top:14px">
       Price per person, lodging + full board + pass + equipment
       ${r.formula==='mini'?'(no lessons)':''}. <a href="${r.url}" target="_blank" rel="noopener"
@@ -310,17 +438,26 @@ function closeDetail(){ document.getElementById('modal').classList.remove('on');
 document.getElementById('modal').onclick = e => { if(e.target.id==='modal') closeDetail(); };
 document.addEventListener('keydown', e => { if(e.key==='Escape') closeDetail(); });
 
-document.getElementById('f-price').oninput = e => { state.price=+e.target.value; render(); };
-document.getElementById('f-sort').onchange = e => { state.sort=e.target.value; render(); };
+const rerender = () => { syncUrl(); render(); };
+document.getElementById('f-price').oninput = e => { state.price=+e.target.value; rerender(); };
+document.getElementById('f-sort').onchange = e => { state.sort=e.target.value; rerender(); };
 ['f-age','f-open','f-guar','f-full'].forEach(id=>{
   const key = {'f-age':'age','f-open':'open','f-guar':'guar','f-full':'full'}[id];
-  document.getElementById(id).onchange = e => { state[key]=e.target.checked; render(); };
+  document.getElementById(id).onchange = e => { state[key]=e.target.checked; rerender(); };
 });
+document.getElementById('f-month').onchange = e => {
+  const m = e.target.value;
+  state.from = m+'-01'; state.to = monthEnd(m);
+  syncUrl();
+  document.getElementById('list').innerHTML =
+    `<div class="loading"><span class="dot"></span>loading ${monthName(m)}…</div>`;
+  load();
+};
 let qtimer;
 document.getElementById('f-q').oninput = e => {
   clearTimeout(qtimer);
   const v = e.target.value.trim().toLowerCase();
-  qtimer = setTimeout(()=>{ state.q=v; render(); }, 90);
+  qtimer = setTimeout(()=>{ state.q=v; rerender(); }, 90);
 };
 
 function statText(){
@@ -332,9 +469,21 @@ function statText(){
     (DATA.stale?' · <span style="color:var(--yellow)">update in progress</span>':'');
 }
 
+// One catalog per date window: a month that was never opened needs a fresh UCPA
+// sweep (~3 min), the server answers 202 and we poll until the file lands.
+let loadToken = 0;
 async function load(){
-  const r = await fetch('/api/catalog');
-  if(r.status===202){ setTimeout(load, 2500); return; }
+  const token = ++loadToken;
+  const r = await fetch(`/api/catalog?from=${state.from}&to=${state.to}`);
+  if(token !== loadToken) return;
+  if(r.status===202){
+    document.getElementById('list').innerHTML =
+      `<div class="loading"><span class="dot"></span>first sweep for
+       ${monthName(state.from.slice(0,7))}… a cold month takes ~3 min,
+       then it is cached</div>`;
+    setTimeout(load, 4000);
+    return;
+  }
   DATA = await r.json();
   statText(); render();
   if(DATA.building || DATA.stale) setTimeout(load, 4000);
@@ -342,10 +491,14 @@ async function load(){
 
 document.getElementById('refresh').onclick = async e => {
   e.target.disabled=true; e.target.textContent='refreshing…';
-  await fetch('/api/refresh',{method:'POST'});
+  await fetch(`/api/refresh?from=${state.from}&to=${state.to}`,{method:'POST'});
   setTimeout(()=>{ load(); e.target.disabled=false; e.target.textContent='Refresh'; }, 3000);
 };
 
+readUrl();
+syncUrl();
+monthOptions(); brandline();
+document.getElementById('f-price').value = state.price;
 load();
 </script>
 </body>

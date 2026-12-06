@@ -17,18 +17,22 @@ rebuilt in a background task when it is stale, so a request never blocks
 
 Endpoints:
   GET  /                 the page (index.html, next to this file)
+  GET  /vote             the group ranking app (vote.html), login required
   GET  /healthz          health probe for Pangolin
   GET  /api/catalog      catalog (from, to, activities in query, optional)
   GET  /api/meta         cache and last build status
   POST /api/refresh      forces a rebuild (returns immediately, async)
+  /api/vote/*            accounts, duels, Bradley-Terry + Kemeny result (vote.py)
 
 Env: UCPA_MODULE, UCPA_APP_STATE (default /var/lib/ucpa-app), UCPA_APP_HOST,
-UCPA_APP_PORT (default 9175), UCPA_APP_TTL (default 10800).
+UCPA_APP_PORT (default 9175), UCPA_APP_TTL (default 10800),
+UCPA_VOTE_FROM / UCPA_VOTE_TO (candidate window, default Feb-Mar 2027).
 """
 
 import importlib.util
 import json
 import os
+import sys
 import threading
 import time
 import traceback
@@ -40,6 +44,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # In Nix, server.py is copied alone into the store: the page is therefore passed via
 # UCPA_APP_INDEX (store path), with a fallback on the neighboring file in dev.
 INDEX = os.environ.get("UCPA_APP_INDEX") or os.path.join(HERE, "index.html")
+VOTE_HTML = os.environ.get("UCPA_VOTE_HTML") or os.path.join(HERE, "vote.html")
+VOTE_FROM = os.environ.get("UCPA_VOTE_FROM", "2027-02-01")
+VOTE_TO = os.environ.get("UCPA_VOTE_TO", "2027-03-31")
+# Render bench only: /vote?as=<user>&view=<tab> opens a session without a
+# password. The systemd unit never sets this, so it is dead in production.
+DEV_LOGIN = os.environ.get("UCPA_VOTE_DEV_LOGIN") == "1"
+
+sys.path.insert(0, HERE)
+import vote as vote  # noqa: E402  (sibling module, copied next to this file)
+
 MODULE = os.environ.get(
     "UCPA_MODULE", "/home/marc/git/nixos/mcp/modules/ucpa.py"
 )
@@ -303,17 +317,27 @@ def get_catalog(date_from, date_to, activities, force=False):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ucpa-app/1.0"
+    server_version = "ucpa-app/1.1"
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def _json(self, code, payload, headers=None):
+        return self._send(
+            200 if code is None else code,
+            json.dumps(payload, ensure_ascii=False),
+            "application/json; charset=utf-8",
+            headers,
+        )
 
     def _query(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -321,33 +345,221 @@ class Handler(BaseHTTPRequestHandler):
         get = lambda k, d="": (params.get(k) or [d])[0].strip()  # noqa: E731
         return parsed.path, get
 
+    def _body(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _user(self):
+        cookies = vote.parse_cookie(self.headers.get("Cookie"))
+        return vote.user_for_token(cookies.get(vote.COOKIE))
+
+    def _client_ip(self):
+        forwarded = self.headers.get("X-Forwarded-For") or ""
+        return (forwarded.split(",")[0].strip() or self.client_address[0])
+
+    # ------------------------------------------------------------ vote API
+
+    def _vote_api(self, path, method, body):
+        """Handles /api/vote/*; returns True when the path belonged to it."""
+        if not path.startswith("/api/vote/"):
+            return False
+
+        if path == "/api/vote/login" and method == "POST":
+            if not vote.login_allowed(self._client_ip()):
+                self._json(429, {"error": "trop d'essais, réessaie dans une minute"})
+                return True
+            token, user = vote.login(body.get("user"), body.get("password"))
+            if not token:
+                vote.login_failed(self._client_ip())
+                self._json(401, {"error": "identifiant ou mot de passe incorrect"})
+                return True
+            cookie = (
+                f"{vote.COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; "
+                f"Max-Age={vote.SESSION_DAYS * 86400}"
+            )
+            self._json(200, vote.state(user), {"Set-Cookie": cookie})
+            return True
+
+        if path == "/api/vote/logout" and method == "POST":
+            cookies = vote.parse_cookie(self.headers.get("Cookie"))
+            vote.logout(cookies.get(vote.COOKIE))
+            self._json(
+                200, {"ok": True},
+                {"Set-Cookie": f"{vote.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"},
+            )
+            return True
+
+        user = self._user()
+
+        if path == "/api/vote/me" and method == "GET":
+            if not user:
+                self._json(401, {"error": "login"})
+                return True
+            self._json(200, vote.state(user))
+            return True
+
+        if path == "/api/vote/result" and method == "GET":
+            self._json(200, vote.result())
+            return True
+
+        if path == "/api/vote/ranking" and method == "GET":
+            self._json(200, vote.ranking())
+            return True
+
+        if not user:
+            self._json(401, {"error": "login"})
+            return True
+
+        if path == "/api/vote/next" and method == "GET":
+            pair = vote.next_pair(user)
+            if pair is None:
+                self._json(
+                    200,
+                    {
+                        "pair": None,
+                        "reason": "no candidates in your sports yet",
+                        "progress": vote.state(user).get("progress"),
+                    },
+                )
+                return True
+            self._json(200, {"pair": pair})
+            return True
+
+        if path == "/api/vote/pick" and method == "POST":
+            try:
+                vote.record_pick(user, body.get("a", ""), body.get("b", ""), body.get("winner", ""))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return True
+            self._json(200, {"ok": True, "progress": vote.state(user)["progress"]})
+            return True
+
+        if path == "/api/vote/prefs" and method == "POST":
+            activities = body.get("activities") or []
+            if not isinstance(activities, list):
+                self._json(400, {"error": "activities must be a list"})
+                return True
+            vote.set_prefs(user, [str(a) for a in activities])
+            self._json(200, vote.state(user))
+            return True
+
+        if path == "/api/vote/reset-mine" and method == "POST":
+            vote.reset_picks(user)
+            self._json(200, vote.state(user))
+            return True
+
+        if path == "/api/vote/candidates" and method == "GET":
+            self._json(200, {"candidates": vote.candidates(), "prefs": vote.get_prefs(user)})
+            return True
+
+        # ---------------------------------------------------------- admin
+        if user != "marc":
+            if path.startswith("/api/vote/admin/"):
+                self._json(403, {"error": "admin only"})
+                return True
+            self._json(404, {"error": "not found"})
+            return True
+
+        if path == "/api/vote/admin/generate" and method == "POST":
+            date_from = body.get("from") or VOTE_FROM
+            date_to = body.get("to") or VOTE_TO
+            key, cached, _stale = get_catalog(date_from, date_to, "ski")
+            if cached is None:
+                self._json(
+                    202,
+                    {"building": True, "key": key,
+                     "message": "préparation du catalogue UCPA, réessaie dans 3 min"},
+                )
+                return True
+            cands = vote.generate(
+                cached.get("rows") or [],
+                per_week_family=int(body.get("per_week_family") or 2),
+                sort=body.get("sort") or "price",
+                max_price=float(body["max_price"]) if body.get("max_price") else None,
+                min_nights=int(body.get("min_nights") or 6),
+                max_nights=int(body.get("max_nights") or 8),
+            )
+            if not cands:
+                self._json(409, {"error": "aucun séjour ne correspond aux filtres"})
+                return True
+            vote.replace_candidates(cands, keep_votes=bool(body.get("keep_votes", True)))
+            self._json(200, {"ok": True, "candidates": len(cands), "key": key})
+            return True
+
+        if path == "/api/vote/admin/remove" and method == "POST":
+            vote.remove_candidate(body.get("key", ""))
+            self._json(200, {"ok": True, "candidates": len(vote.candidates())})
+            return True
+
+        if path == "/api/vote/admin/reset" and method == "POST":
+            vote.reset_picks(None)
+            self._json(200, {"ok": True})
+            return True
+
+        if path == "/api/vote/admin/catalog" and method == "POST":
+            key, _cached, _stale = get_catalog(VOTE_FROM, VOTE_TO, "ski", force=True)
+            self._json(202, {"refreshing": key})
+            return True
+
+        self._json(404, {"error": "not found"})
+        return True
+
+    # ---------------------------------------------------------------- http
+
     def do_GET(self):  # noqa: N802
         path, get = self._query()
         if path == "/healthz":
-            return self._send(200, json.dumps({"ok": True}), "application/json")
+            return self._json(200, {"ok": True})
         if path in ("/", "/index.html"):
             with open(INDEX, "rb") as fh:
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
+        if path in ("/vote", "/vote/"):
+            if DEV_LOGIN and get("as"):
+                token = vote.login_as(get("as"))
+                if token:
+                    view = get("view")
+                    location = "/vote" + (f"#{view}" if view else "")
+                    return self._send(
+                        302, b"",
+                        "text/plain; charset=utf-8",
+                        {
+                            "Location": location,
+                            "Set-Cookie": (
+                                f"{vote.COOKIE}={token}; Path=/; HttpOnly; "
+                                f"SameSite=Lax; Max-Age={vote.SESSION_DAYS * 86400}"
+                            ),
+                        },
+                    )
+            with open(VOTE_HTML, "rb") as fh:
+                return self._send(200, fh.read(), "text/html; charset=utf-8")
+        if self._vote_api(path, "GET", {}):
+            return None
         if path == "/api/meta":
             key, cached, stale = get_catalog(
                 get("from", DEFAULT_FROM), get("to", DEFAULT_TO),
                 get("activities", DEFAULT_ACTIVITIES),
             )
-            return self._send(
+            return self._json(
                 200,
-                json.dumps(
-                    {
-                        "key": key,
-                        "cached": bool(cached),
-                        "stale": stale,
-                        "building": key in _building,
-                        "generated_at": (cached or {}).get("generated_at"),
-                        "products": (cached or {}).get("products"),
-                        "build_seconds": (cached or {}).get("build_seconds"),
-                        "last_status": _status.get(key),
-                    },
-                    ensure_ascii=False,
-                ),
+                {
+                    "key": key,
+                    "cached": bool(cached),
+                    "stale": stale,
+                    "building": key in _building,
+                    "generated_at": (cached or {}).get("generated_at"),
+                    "products": (cached or {}).get("products"),
+                    "build_seconds": (cached or {}).get("build_seconds"),
+                    "last_status": _status.get(key),
+                },
             )
         if path == "/api/catalog":
             key, cached, stale = get_catalog(
@@ -355,40 +567,56 @@ class Handler(BaseHTTPRequestHandler):
                 get("activities", DEFAULT_ACTIVITIES),
             )
             if cached is None:
-                return self._send(
+                return self._json(
                     202,
-                    json.dumps(
-                        {
-                            "building": True,
-                            "key": key,
-                            "message": "first UCPA sweep in progress",
-                        }
-                    ),
+                    {"building": True, "key": key,
+                     "message": "first UCPA sweep in progress"},
                 )
             payload = dict(cached)
             payload["stale"] = stale
             payload["building"] = key in _building
-            return self._send(200, json.dumps(payload, ensure_ascii=False))
-        return self._send(404, json.dumps({"error": "not found"}))
+            return self._json(200, payload)
+        return self._json(404, {"error": "not found"})
 
     def do_POST(self):  # noqa: N802
         path, get = self._query()
+        body = self._body()
+        if self._vote_api(path, "POST", body):
+            return None
         if path == "/api/refresh":
             key, _cached, _stale = get_catalog(
                 get("from", DEFAULT_FROM), get("to", DEFAULT_TO),
                 get("activities", DEFAULT_ACTIVITIES), force=True,
             )
-            return self._send(202, json.dumps({"refreshing": key}))
-        return self._send(404, json.dumps({"error": "not found"}))
+            return self._json(202, {"refreshing": key})
+        return self._json(404, {"error": "not found"})
 
     def log_message(self, format, *args):  # noqa: A002, N802
         return
 
 
+def _ensure_candidates():
+    """Seed the vote list from the cached catalog once it exists."""
+    for _ in range(120):
+        try:
+            if vote.candidates():
+                return
+            _key, cached, _stale = get_catalog(VOTE_FROM, VOTE_TO, "ski")
+            if cached and cached.get("rows"):
+                vote.replace_candidates(vote.generate(cached["rows"]))
+                print("vote candidates seeded", flush=True)
+                return
+        except Exception as exc:  # noqa: BLE001
+            print(f"vote seed failed: {exc}", flush=True)
+        time.sleep(10)
+
+
 def main():
+    vote.init()
     # First startup: if no catalog exists, we build it in a
     # background task right away, the page shows the wait.
     get_catalog(DEFAULT_FROM, DEFAULT_TO, DEFAULT_ACTIVITIES)
+    threading.Thread(target=_ensure_candidates, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
     print(f"ucpa-app on http://{HOST}:{PORT}", flush=True)

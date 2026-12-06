@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UCPA · on choisit la semaine</title>
+<style>
+  :root{
+    --base:#1e1e2e; --mantle:#181825; --crust:#11111b;
+    --surface0:#313244; --surface1:#45475a; --surface2:#585b70;
+    --text:#cdd6f4; --subtext:#a6adc8; --overlay:#6c7086;
+    --lavender:#b4befe; --green:#a6e3a1; --red:#f38ba8; --yellow:#f9e2af;
+    --peach:#fab387; --teal:#94e2d5; --mauve:#cba6f7;
+    --radius:16px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--base); color:var(--text);
+    font:16px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--lavender);text-decoration:none}
+  a:hover{text-decoration:underline}
+  header.top{
+    position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;
+    padding:12px 18px;background:rgba(24,24,37,.92);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--surface0);
+  }
+  .brand{font-weight:800;letter-spacing:.5px;font-size:18px;color:var(--text)}
+  .brand span{color:var(--lavender)}
+  nav.tabs{display:flex;gap:6px;flex:1}
+  nav.tabs a{
+    padding:7px 12px;border-radius:999px;color:var(--subtext);font-size:14px;font-weight:600;
+  }
+  nav.tabs a.active{background:var(--surface0);color:var(--text)}
+  .who{font-size:13px;color:var(--subtext);display:flex;align-items:center;gap:10px}
+  .who b{color:var(--lavender)}
+  .who button{font:inherit;font-size:12px;background:transparent;color:var(--overlay);
+    border:1px solid var(--surface1);border-radius:999px;padding:4px 10px;cursor:pointer}
+  main{max-width:980px;margin:0 auto;padding:20px 16px 80px}
+  .card{background:var(--mantle);border:1px solid var(--surface0);border-radius:var(--radius);padding:18px}
+  h1{font-size:22px;margin:0 0 6px}
+  h2{font-size:18px;margin:26px 0 10px}
+  h3{font-size:16px;margin:0}
+  p.lead{color:var(--subtext);margin:0 0 18px}
+  .login{max-width:380px;margin:8vh auto 0}
+  .login h1{font-size:24px}
+  label{display:block;font-size:13px;color:var(--subtext);margin:14px 0 6px}
+  input[type=text],input[type=password],input[type=date],input[type=number],select{
+    width:100%;padding:11px 12px;border-radius:12px;border:1px solid var(--surface1);
+    background:var(--crust);color:var(--text);font:inherit;
+  }
+  input:focus,select:focus{outline:2px solid var(--lavender);outline-offset:1px}
+  button.primary{
+    margin-top:18px;width:100%;padding:12px;border-radius:12px;border:0;cursor:pointer;
+    background:var(--lavender);color:var(--crust);font-weight:800;font-size:15px;
+  }
+  button.primary:disabled{opacity:.5;cursor:progress}
+  .err{color:var(--red);font-size:13px;margin-top:10px;min-height:18px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+  .chip{
+    padding:7px 14px;border-radius:999px;border:1px solid var(--surface1);background:var(--crust);
+    color:var(--subtext);font-size:13px;font-weight:600;cursor:pointer;user-select:none;
+  }
+  .chip.on{background:var(--lavender);border-color:var(--lavender);color:var(--crust)}
+  .bar{height:8px;background:var(--surface0);border-radius:999px;overflow:hidden}
+  .bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--lavender),var(--teal));width:0;transition:width .3s}
+  .progressline{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--subtext);margin:10px 0 6px}
+  .duel{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px;align-items:stretch}
+  @media (max-width:720px){ .duel{grid-template-columns:1fr} }
+  .pick{
+    display:flex;flex-direction:column;overflow:hidden;cursor:pointer;position:relative;
+    background:var(--mantle);border:1px solid var(--surface0);border-radius:var(--radius);
+    transition:transform .12s,border-color .12s,box-shadow .12s;
+  }
+  .pick:hover{border-color:var(--lavender);transform:translateY(-2px)}
+  .pick:active{transform:scale(.99)}
+  .pick img,.pick .noimg{width:100%;aspect-ratio:16/10;object-fit:cover;background:
+    linear-gradient(135deg,var(--surface0),var(--surface1));display:block}
+  .pick .body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:4px;flex:1}
+  .kicker{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--teal);font-weight:700}
+  .pick h3{font-size:16px;line-height:1.25}
+  .meta{font-size:13px;color:var(--subtext)}
+  .price{font-size:20px;font-weight:800;color:var(--lavender);margin-top:2px}
+  .price small{font-size:12px;font-weight:500;color:var(--overlay)}
+  .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .tag{font-size:11px;padding:3px 8px;border-radius:999px;background:var(--surface0);color:var(--subtext)}
+  .tag.good{background:rgba(166,227,161,.15);color:var(--green)}
+  .tag.warn{background:rgba(249,226,175,.13);color:var(--yellow)}
+  .keyhint{position:absolute;top:10px;left:10px;font-size:11px;font-weight:800;
+    background:rgba(17,17,27,.75);color:var(--lavender);border-radius:8px;padding:3px 8px}
+  .actions{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+  .actions button{
+    font:inherit;font-size:14px;padding:10px 16px;border-radius:12px;cursor:pointer;
+    background:var(--surface0);color:var(--text);border:1px solid var(--surface1);font-weight:600;
+  }
+  .actions button.ghost{background:transparent;color:var(--subtext)}
+  .empty{padding:28px;text-align:center;color:var(--subtext)}
+  .weeks{width:100%;border-collapse:collapse;font-size:14px}
+  .weeks th{ text-align:left;font-weight:600;color:var(--overlay);font-size:12px;
+    text-transform:uppercase;letter-spacing:.5px;padding:8px 8px;border-bottom:1px solid var(--surface0)}
+  .weeks td{padding:10px 8px;border-bottom:1px solid var(--surface0);vertical-align:top}
+  .weeks tr.win td{background:rgba(180,190,254,.07)}
+  .weeks tr.win td:first-child{box-shadow:inset 3px 0 0 var(--lavender)}
+  .rank{color:var(--overlay);font-weight:700;width:28px}
+  .wk{font-weight:700}
+  .wk small{display:block;font-weight:400;color:var(--overlay);font-size:12px}
+  .pour{font-size:12px;color:var(--subtext);white-space:nowrap}
+  .grade{letter-spacing:2px;color:var(--yellow);white-space:nowrap}
+  .banner{
+    background:linear-gradient(135deg,rgba(180,190,254,.16),rgba(148,226,213,.08));
+    border:1px solid rgba(180,190,254,.35);border-radius:var(--radius);padding:20px;margin-bottom:8px;
+  }
+  .banner .k{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--lavender);font-weight:800}
+  .banner .w{font-size:28px;font-weight:850;margin:4px 0 2px;text-transform:capitalize}
+  .banner .s{color:var(--subtext);font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:14px}
+  .who-pick{background:var(--crust);border:1px solid var(--surface0);border-radius:12px;padding:12px}
+  .who-pick .u{font-size:12px;color:var(--teal);font-weight:800;text-transform:uppercase;letter-spacing:.5px}
+  .who-pick .n{font-weight:700;margin:4px 0 2px}
+  .who-pick .d{font-size:12px;color:var(--subtext)}
+  .who-pick.none{opacity:.55}
+  .stats{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--subtext);margin-top:10px}
+  .stats b{color:var(--text)}
+  .stays{width:100%;border-collapse:collapse;font-size:13px}
+  .stays td{padding:8px;border-bottom:1px solid var(--surface0)}
+  .stays .nm{font-weight:700}
+  .stays .nm small{display:block;font-weight:400;color:var(--overlay)}
+  .voters{display:flex;gap:4px;flex-wrap:wrap}
+  .v{font-size:11px;background:var(--surface0);color:var(--subtext);border-radius:6px;padding:2px 6px}
+  .v.hot{background:rgba(180,190,254,.18);color:var(--lavender)}
+  .admin-row{display:flex;justify-content:space-between;gap:10px;align-items:center;
+    padding:9px 0;border-bottom:1px solid var(--surface0);font-size:13px}
+  .admin-row button{font:inherit;font-size:12px;background:transparent;color:var(--red);
+    border:1px solid var(--surface1);border-radius:8px;padding:4px 9px;cursor:pointer}
+  .admin-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:6px}
+  .admin-form label{margin:0}
+  .foot{margin-top:34px;font-size:12px;color:var(--overlay);line-height:1.6}
+  .foot code{color:var(--subtext)}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--surface0);
+    color:var(--text);padding:10px 16px;border-radius:999px;font-size:13px;opacity:0;
+    pointer-events:none;transition:opacity .2s;z-index:50}
+  .toast.show{opacity:1}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--surface2);
+    border-top-color:var(--lavender);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">UCPA<span>.</span></a>
+  <nav class="tabs" id="tabs" hidden>
+    <a href="#duel" data-view="duel">Duels</a>
+    <a href="#resultats" data-view="resultats">Résultat</a>
+    <a href="#admin" data-view="admin" id="tab-admin" hidden>Admin</a>
+  </nav>
+  <div class="who" id="who"></div>
+</header>
+
+<main>
+  <section id="login" class="card login" hidden>
+    <h1>On choisit la semaine</h1>
+    <p class="lead">Chacun classe les séjours de son sport. Le calcul sort la semaine qui arrange le groupe.</p>
+    <form id="login-form">
+      <label for="u">Ton prénom</label>
+      <input id="u" type="text" autocomplete="username" placeholder="marc, fred, jean-paul, hugues" required>
+      <label for="p">Mot de passe</label>
+      <input id="p" type="password" autocomplete="current-password" required>
+      <button class="primary" id="login-btn" type="submit">Entrer</button>
+      <div class="err" id="login-err"></div>
+    </form>
+  </section>
+
+  <section id="duel" hidden>
+    <div class="chips" id="prefs"></div>
+    <div class="progressline">
+      <span id="progress-text"></span><span id="coverage-text"></span>
+    </div>
+    <div class="bar"><i id="progress-bar"></i></div>
+    <div class="duel" id="duel-cards"></div>
+    <div class="actions">
+      <button class="ghost" data-tie id="tie-btn">Égalité / je passe</button>
+    </div>
+  </section>
+
+  <section id="resultats" hidden></section>
+  <section id="admin" hidden></section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const el = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const money = (v) => v == null ? "?" : new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
+  const FAMILY = { ski: "Ski", snowboard: "Snowboard", rando: "Rando", nordique: "Nordique", raquettes: "Raquettes", biathlon: "Biathlon" };
+  const FORMULA = { mini: "Pack mini", "mi-temps": "Mi-temps", "plein-temps": "Plein temps", decouverte: "Découverte", apprendre: "Apprendre", "hors-piste": "Hors-piste", rando: "Rando", nordique: "Nordique", autre: "" };
+  let me = null, pair = null, busy = false, toastTimer = null;
+
+  function toast(msg) {
+    const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+  }
+
+  async function api(path, opts) {
+    const res = await fetch(path, Object.assign({ credentials: "same-origin", headers: { "Content-Type": "application/json" } }, opts || {}));
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* empty body */ }
+    if (!res.ok) { const err = new Error((data && data.error) || res.statusText); err.status = res.status; err.data = data; throw err; }
+    return data;
+  }
+
+  // ------------------------------------------------------------ login
+  $("#login-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = $("#login-btn");
+    btn.disabled = true; $("#login-err").textContent = "";
+    try {
+      me = await api("/api/vote/login", { method: "POST", body: JSON.stringify({ user: $("#u").value, password: $("#p").value }) });
+      showApp();
+      route();
+      if (location.hash === "" || location.hash === "#duel") loadPair();
+    } catch (e) {
+      $("#login-err").textContent = e.status === 401 ? "Identifiant ou mot de passe incorrect." : (e.message || "Erreur");
+    } finally { btn.disabled = false; }
+  });
+
+  function showLogin() {
+    $("#login").hidden = false; $("#tabs").hidden = true;
+    $("#duel").hidden = true; $("#resultats").hidden = true; $("#admin").hidden = true;
+    $("#who").innerHTML = "";
+  }
+
+  function showApp() {
+    $("#login").hidden = true; $("#tabs").hidden = false;
+    $("#tab-admin").hidden = !me.is_admin;
+    $("#who").innerHTML = `<span>${esc(me.user)}</span><button id="logout">sortir</button>`;
+    $("#logout").onclick = async () => { await api("/api/vote/logout", { method: "POST" }); location.reload(); };
+    renderPrefs();
+  }
+
+  function renderPrefs() {
+    const box = $("#prefs"); box.innerHTML = "";
+    box.appendChild(el("span", "chip on", "Je fais&nbsp;:")).classList.add("labelchip");
+    box.firstChild.style.background = "transparent"; box.firstChild.style.border = "0"; box.firstChild.style.color = "var(--overlay)"; box.firstChild.style.cursor = "default";
+    ["ski", "snowboard"].forEach((f) => {
+      const on = (me.prefs || []).includes(f);
+      const c = el("span", "chip" + (on ? " on" : ""), FAMILY[f]);
+      c.onclick = async () => {
+        const set = new Set(me.prefs || []);
+        set.has(f) ? set.delete(f) : set.add(f);
+        if (!set.size) { toast("garde au moins un sport"); return; }
+        me = await api("/api/vote/prefs", { method: "POST", body: JSON.stringify({ activities: [...set] }) });
+        renderPrefs(); loadPair();
+      };
+      box.appendChild(c);
+    });
+  }
+
+  // ------------------------------------------------------------- router
+  function route() {
+    const view = (location.hash || "#duel").replace("#", "");
+    const known = ["duel", "resultats", "admin"];
+    const v = known.includes(view) ? view : "duel";
+    document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("active", a.dataset.view === v));
+    $("#duel").hidden = v !== "duel";
+    $("#resultats").hidden = v !== "resultats";
+    $("#admin").hidden = v !== "admin";
+    if (v === "duel") loadPair();
+    if (v === "resultats") loadResult();
+    if (v === "admin") loadAdmin();
+  }
+  window.addEventListener("hashchange", () => { if (me) route(); });
+
+  // -------------------------------------------------------------- duels
+  function card(c, side) {
+    const tags = [];
+    const fam = FAMILY[c.family] || c.activity || "";
+    if (c.formula && FORMULA[c.formula]) tags.push(`<span class="tag">${esc(FORMULA[c.formula])}</span>`);
+    if (c.nights) tags.push(`<span class="tag">${c.nights} nuits</span>`);
+    if (c.stock != null) tags.push(`<span class="tag warn">${c.stock} places</span>`);
+    if ((c.guaranteed || "").toLowerCase().startsWith("départ garanti")) tags.push(`<span class="tag good">départ garanti</span>`);
+    const node = el("article", "pick");
+    node.dataset.pick = side;
+    const img = c.image ? `<img loading="lazy" src="${esc(c.image.replace("w_240", "w_600"))}" alt="">` : `<div class="noimg"></div>`;
+    node.innerHTML = `
+      <div class="keyhint">${side === "a" ? "←" : "→"}</div>
+      ${img}
+      <div class="body">
+        <div class="kicker">${esc(fam)} · ${esc(c.center || "")}</div>
+        <h3>${esc(c.name)}</h3>
+        <div class="meta">${esc(c.week_label || c.date)}</div>
+        <div class="price">${money(c.price)} <small>sans transport</small></div>
+        <div class="tags">${tags.join("")}</div>
+      </div>`;
+    node.onclick = () => pick(side);
+    return node;
+  }
+
+  function renderProgress(p) {
+    if (!p) return;
+    $("#progress-text").textContent = `${p.picks} duels · ${p.seen}/${p.candidates} séjours vus`;
+    $("#coverage-text").textContent = `${Math.round(p.coverage)}%`;
+    $("#progress-bar").style.width = Math.min(100, 100 * p.picks / Math.max(1, p.target)) + "%";
+  }
+
+  async function loadPair() {
+    $("#duel-cards").innerHTML = `<div class="empty">chargement…</div>`;
+    try {
+      const r = await api("/api/vote/next");
+      pair = r.pair;
+      renderProgress((pair && pair.progress) || r.progress);
+      const box = $("#duel-cards"); box.innerHTML = "";
+      if (!pair) { box.innerHTML = `<div class="empty">Pas encore de séjours à comparer.<br>Marc doit générer la liste.</div>`; return; }
+      box.appendChild(card(pair.a, "a"));
+      box.appendChild(card(pair.b, "b"));
+    } catch (e) {
+      if (e.status === 401) { me = null; showLogin(); }
+    }
+  }
+
+  async function pick(side) {
+    if (!pair || busy) return;
+    busy = true;
+    try {
+      const r = await api("/api/vote/pick", { method: "POST", body: JSON.stringify({ a: pair.a.key, b: pair.b.key, winner: side }) });
+      renderProgress(r.progress);
+      await loadPair();
+    } catch (e) { toast(e.message || "erreur"); }
+    finally { busy = false; }
+  }
+
+  $("#tie-btn").onclick = () => pick("skip");
+  document.addEventListener("keydown", (ev) => {
+    if (!me || $("#duel").hidden || !pair) return;
+    if (ev.key === "ArrowLeft") { pick("a"); ev.preventDefault(); }
+    if (ev.key === "ArrowRight") { pick("b"); ev.preventDefault(); }
+    if (ev.key === "ArrowDown" || ev.key === " ") { pick("skip"); ev.preventDefault(); }
+  });
+
+  // ------------------------------------------------------------ results
+  function stars(grade) {
+    if (grade == null) return "·";
+    const n = Math.round(grade * 4) / 4;
+    let out = "";
+    for (let i = 0; i < 4; i++) out += (i < Math.round(n) ? "●" : "○");
+    return out;
+  }
+
+  async function loadResult() {
+    const box = $("#resultats");
+    box.innerHTML = `<div class="empty"><span class="spin"></span> calcul…</div>`;
+    try {
+      const [res, rank] = await Promise.all([api("/api/vote/result"), api("/api/vote/ranking")]);
+      if (!res.ready) { box.innerHTML = `<div class="card empty">Aucun séjour candidat pour l'instant.</div>`; return; }
+      box.innerHTML = "";
+      box.appendChild(renderVerdict(res));
+      box.appendChild(renderWeeks(res));
+      box.appendChild(renderTops(rank, res));
+      box.appendChild(renderTally(res));
+      box.appendChild(renderMethod(res));
+    } catch (e) { box.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+  }
+
+  function renderVerdict(res) {
+    const w = res.winner;
+    const box = el("div", "banner");
+    const incomplete = Object.entries(res.per_user_picks || {}).map(([u, n]) => `${u} ${n}`).join(" · ");
+    box.innerHTML = `
+      <div class="k">Semaine qui sort du vote</div>
+      <div class="w">${esc(w.label)}</div>
+      <div class="s">${res.consensus != null ? `consensus ${res.consensus}% (Kemeny, coût ${res.kemeny_cost})` : ""}
+        ${w.tier_ok ? "" : " · ⚠ cette semaine ne va pas à tout le monde"}</div>`;
+    const grid = el("div", "grid");
+    const users = res.voters || [];
+    users.forEach((u) => {
+      const data = w.per_user[u];
+      const best = data && data.best;
+      const node = el("div", "who-pick" + (best ? "" : " none"));
+      node.innerHTML = `
+        <div class="u">${esc(u)}</div>
+        ${best ? `
+          <div class="n">${esc(best.name)}</div>
+          <div class="d">${esc(best.center || "")} · ${esc(FAMILY[best.family] || "")}</div>
+          <div class="d">${money(best.price)} · ${best.nights} nuits</div>
+          <div class="d">${best.url ? `<a href="${esc(best.url)}" target="_blank" rel="noopener">voir sur ucpa.com ↗</a>` : ""}</div>`
+        : `<div class="d">rien dans son sport cette semaine</div>`}
+      `;
+      grid.appendChild(node);
+    });
+    box.appendChild(grid);
+    const stats = el("div", "stats");
+    stats.innerHTML = `<span>duels par personne&nbsp;: <b>${esc(incomplete)}</b></span>
+      <span>séjours candidats&nbsp;: <b>${res.candidates}</b></span>`;
+    box.appendChild(stats);
+    return box;
+  }
+
+  function renderWeeks(res) {
+    const section = el("section");
+    section.innerHTML = `<h2>Les semaines</h2>`;
+    const table = el("table", "weeks");
+    table.innerHTML = `<thead><tr>
+      <th></th><th>Semaine</th><th>Faisable</th><th>Note du groupe</th><th>Meilleur séjour</th></tr></thead>`;
+    const tbody = el("tbody");
+    (res.weeks || []).forEach((w, i) => {
+      const tr = el("tr", (res.winner && w.date === res.winner.date) ? "win" : "");
+      const best = w.best_all;
+      tr.innerHTML = `
+        <td class="rank">${i + 1}</td>
+        <td class="wk">${esc(w.label)}<small>${w.candidates} séjours</small></td>
+        <td class="pour">${w.feasible_for}/${w.voters}</td>
+        <td class="grade" title="note médiane">${stars(w.grade)}</td>
+        <td>${best ? `${esc(best.name)}<br><span class="meta">${esc(best.center || "")} · ${money(best.price)}</span>` : "—"}</td>`;
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    section.appendChild(table);
+    return section;
+  }
+
+  function renderTops(rank, res) {
+    const section = el("section");
+    section.innerHTML = `<h2>Le top de chacun</h2><p class="lead">Chaque colonne est le classement personnel (modèle Bradley-Terry sur ses duels).</p>`;
+    const table = el("table", "stays");
+    const voters = rank.voters || [];
+    table.innerHTML = `<thead><tr><th>#</th><th>Séjour</th><th>Semaine</th><th>Prix</th>${voters.map((v) => `<th>${esc(v)}</th>`).join("")}</tr></thead>`;
+    const tbody = el("tbody");
+    const rows = (rank.stays || []).filter((s) => s.votes > 0).slice(0, 15);
+    rows.forEach((s) => {
+      const tr = el("tr");
+      tr.innerHTML = `
+        <td class="rank">${s.rank}</td>
+        <td class="nm">${esc(s.name)}<small>${esc(s.center || "")} · ${esc(FAMILY[s.family] || "")}</small></td>
+        <td class="meta">${esc(s.week_label)}</td>
+        <td>${money(s.price)}</td>
+        ${voters.map((v) => `<td>${s.ratings[v] != null ? `<span class="v ${s.ratings[v] > 1 ? "hot" : ""}">${s.ratings[v].toFixed(2)}</span>` : '<span class="v">—</span>'}</td>`).join("")}`;
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    section.appendChild(table);
+    return section;
+  }
+
+  function renderTally(res) {
+    const section = el("section");
+    section.innerHTML = `<h2>Qui a voté</h2>`;
+    const box = el("div", "card");
+    box.innerHTML = Object.entries(res.per_user_picks || {}).map(([u, n]) =>
+      `<div class="admin-row"><span>${esc(u)}</span><span>${n} duels</span></div>`).join("");
+    section.appendChild(box);
+    return section;
+  }
+
+  function renderMethod(res) {
+    const section = el("section");
+    section.innerHTML = `<h2>Comment le gagnant est calculé</h2>
+      <div class="card foot">
+        <p><b>1. Dans chaque tête</b> — tes duels nourrissent un modèle de Bradley-Terry
+        (<code>P(i bat j) = πi/(πi+πj)</code>, ajusté par l'algorithme MM). C'est l'estimation
+        du maximum de vraisemblance de la force de chaque séjour ; Elo n'en est qu'une approximation
+        en ligne.</p>
+        <p><b>2. D'une tête aux semaines</b> — la valeur d'une semaine pour toi est celle de ton
+        <i>meilleur</i> séjour disponible cette semaine-là (tu n'en réserves qu'un). Une semaine sans
+        séjour dans ton sport est classée dernière : on cherche une semaine que tout le monde peut
+        prendre, pas une moyenne.</p>
+        <p><b>3. Entre les têtes</b> — agrégation de rangs de Kemeny-Young, calculée exactement par
+        programmation dynamique sur les sous-ensembles : c'est le classement qui minimise le nombre
+        total de désaccords par paires (distance de Kendall). Schulze (beatpath) est calculé en
+        contrôle ; le score de consensus est le pourcentage d'accords par paires.</p>
+        <p><b>4. La note</b> — la médiane des notes individuelles, chaque note étant
+        l'utilité relative de la semaine chez la personne (échelle 0-4). C'est le clin d'œil au
+        jugement majoritaire de Balinski-Laraki, qui sert ici de seconde lecture, pas de décideur.</p>
+      </div>`;
+    return section;
+  }
+
+  // -------------------------------------------------------------- admin
+  async function loadAdmin() {
+    if (!me || !me.is_admin) return;
+    const box = $("#admin");
+    box.innerHTML = `<div class="empty"><span class="spin"></span></div>`;
+    try {
+      const data = await api("/api/vote/candidates");
+      box.innerHTML = "";
+      const form = el("div", "card");
+      form.innerHTML = `<h2 style="margin-top:0">Générer la liste</h2>
+        <div class="admin-form">
+          <div><label>Du</label><input type="date" id="g-from" value="2027-02-01"></div>
+          <div><label>Au</label><input type="date" id="g-to" value="2027-03-31"></div>
+          <div><label>Séjours / semaine / sport</label><input type="number" id="g-per" value="2" min="1" max="6"></div>
+          <div><label>Tri</label><select id="g-sort"><option value="price">prix</option><option value="random">aléatoire</option></select></div>
+          <div><label>Prix max (€)</label><input type="number" id="g-max" placeholder="illimité"></div>
+        </div>
+        <div class="actions" style="justify-content:flex-start">
+          <button id="g-run">Générer / compléter</button>
+          <button class="ghost" id="g-refresh">Rafraîchir le catalogue UCPA</button>
+          <button class="ghost" id="g-reset">Effacer tous les votes</button>
+        </div>
+        <div class="err" id="g-err"></div>`;
+      box.appendChild(form);
+      $("#g-run").onclick = async () => {
+        $("#g-err").textContent = "";
+        try {
+          const r = await api("/api/vote/admin/generate", { method: "POST", body: JSON.stringify({
+            from: $("#g-from").value, to: $("#g-to").value,
+            per_week_family: +$("#g-per").value, sort: $("#g-sort").value,
+            max_price: $("#g-max").value || null, keep_votes: true }) });
+          toast(`${r.candidates} séjours candidats`);
+          loadAdmin();
+        } catch (e) { $("#g-err").textContent = e.message; }
+      };
+      $("#g-refresh").onclick = async () => { await api("/api/vote/admin/catalog", { method: "POST" }); toast("catalogue en reconstruction (~3 min)"); };
+      $("#g-reset").onclick = async () => { if (confirm("Effacer tous les duels de tout le monde ?")) { await api("/api/vote/admin/reset", { method: "POST" }); toast("votes effacés"); } };
+
+      const list = el("div", "card");
+      list.innerHTML = `<h2 style="margin-top:0">Candidats (${data.candidates.length})</h2>`;
+      const byWeek = {};
+      data.candidates.forEach((c) => (byWeek[c.date] = byWeek[c.date] || []).push(c));
+      Object.keys(byWeek).sort().forEach((week) => {
+        list.appendChild(el("h3", "", byWeek[week][0].week_label));
+        byWeek[week].forEach((c) => {
+          const row = el("div", "admin-row");
+          row.innerHTML = `<span>${esc(c.name)} <span class="meta">· ${esc(FAMILY[c.family] || "")} · ${esc(c.center || "")} · ${money(c.price)}</span></span>`;
+          const del = el("button", "", "retirer");
+          del.onclick = async () => { await api("/api/vote/admin/remove", { method: "POST", body: JSON.stringify({ key: c.key }) }); loadAdmin(); };
+          row.appendChild(del);
+          list.appendChild(row);
+        });
+      });
+      box.appendChild(list);
+    } catch (e) { box.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+  }
+
+  // --------------------------------------------------------------- boot
+  (async function boot() {
+    try { me = await api("/api/vote/me"); showApp(); route(); }
+    catch (e) { showLogin(); }
+  })();
+})();
+</script>
+</body>
+</html>
