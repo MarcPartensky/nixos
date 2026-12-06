@@ -42,6 +42,12 @@
     # server, and they run with the host's own toolchains: /nix, /etc/nix and
     # /run/current-system are mounted into the worker container.
     ../../services/windmill
+
+    # Jellyfin, second instance (local only, 8096): tower's module is bound to
+    # its AMD iGPU, its /srv/media tree, its Zitadel SSO and its Pangolin
+    # route, none of which exist here. The admin account is created from a
+    # sops password by a oneshot, not by a human in the web wizard.
+    ../../services/jellyfin-laptop
   ];
 
   my.chromiumHermesPolicies.enable = true;
@@ -167,6 +173,13 @@
   # The gemini provider therefore stays inactive on the fallback (deepseek by default).
   services.hermes.enableGeminiToken = false;
 
+  # Same story for secrets/deepseek.yml (tower's age key only). The fallback
+  # therefore runs WITHOUT a DeepSeek token: its deepseek provider answers 401 and
+  # must lean on the local providers (laptop-llama). Do not turn this back on
+  # before making the laptop a recipient of that file, or activation aborts
+  # before the udev rules and the services.
+  services.hermes.enableDeepseekToken = false;
+
   # The Matrix token is single-host for a material reason: two gateways
   # connected with the same token fight over the connection and the
   # E2EE sessions diverge. The fallback speaks via the webapp and the API, not via Element.
@@ -215,4 +228,44 @@
       ExecStart = "${pkgs.util-linux}/bin/umount -l /run/media/marc/exfat";
     };
   };
+
+  # The Windows test VM runs as user hermes and has no network of its own to
+  # fall back on: to stay reachable it needs a real radio. QEMU can only give
+  # it one by claiming the internal USB Bluetooth adapter with `usb-host`, and
+  # /dev/bus/usb nodes are root:root by default. Hand that single device to the
+  # hermes group (0660) so the VM can run a btsh BLE node; nothing is paired on
+  # this host and bluetoothd is unused headless, so losing the adapter while
+  # the VM runs costs nothing. Ids: 8087:0aaa Intel 9460/9560 Jefferson Peak.
+  services.udev.extraRules = ''
+    SUBSYSTEM=="usb", ATTR{idVendor}=="8087", ATTR{idProduct}=="0aaa", MODE="0660", GROUP="hermes"
+  '';
+
+  # One-shot: apply the new USB rule to devices already enumerated (the rule
+  # itself is declarative above; a switch restarts systemd-udevd but does not
+  # re-trigger existing devices).
+  # Immediate application of the USB rule (tmpfiles runs as root, outside the
+  # activation sandbox, and re-runs on every switch).
+  systemd.services.hermes-bt-perms = {
+    description = "Hand the Intel Bluetooth USB node to the hermes group";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      for d in /sys/bus/usb/devices/*; do
+        [ -r "$d/idVendor" ] || continue
+        [ "$(cat "$d/idVendor")" = "8087" ] || continue
+        [ "$(cat "$d/idProduct")" = "0aaa" ] || continue
+        node="/dev/bus/usb/$(printf %03d "$(cat "$d/busnum")")/$(printf %03d "$(cat "$d/devnum")")"
+        chgrp hermes "$node" && chmod 0660 "$node"
+      done
+    '';
+  };
+
+  system.activationScripts.hermesBtTrigger.text = ''
+    ${pkgs.udev}/bin/udevadm control --reload-rules 2>/dev/null || true
+    ${pkgs.udev}/bin/udevadm trigger --action=change --subsystem-match=usb 2>/dev/null || true
+    sleep 1
+  '';
 }
