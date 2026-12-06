@@ -49,6 +49,15 @@
   # on this host: a PYTHONPATH copy of hermes_constants.py wins over the venv's).
   # toPythonModule keeps the package in the venv's own Python family, which is
   # what the module filters extraPythonPackages on.
+  # Same delivery mechanism for the MCP cache hook (./mcp-ttl-sitecustomize.py):
+  # it rides in the same site-packages dir, i.e. the same PYTHONPATH entry, as
+  # `sitecustomize.py`. `site` imports that module at interpreter startup, so the
+  # patch lands before Hermes reads config.yaml - and it costs nothing when idle
+  # (a meta_path hook fires only if/when tools.mcp_schema_cache is imported).
+  # It exists because the venv writes the SEP-2549 `ttlMs: 0` hint into the cache
+  # and then reads it back as "expired at once": `lazy: true` silently degraded
+  # to an eager connect for every server, which is the startup stampede lazy is
+  # supposed to remove (measured 2026-12-05, see the hook's docstring).
   hermesConstantsManagedHome =
     config.services.hermes-agent.package.python.pkgs.toPythonModule (
       pkgs.runCommand "hermes-constants-managed-home"
@@ -61,6 +70,8 @@
           cp ${inputs.hermes-agent}/hermes_constants.py "$site/hermes_constants.py"
           chmod u+w "$site/hermes_constants.py"
           python3 ${./hermes-agent-managed-home.py} $out
+          # Hermes-local patch: MCP schema cache, SEE the file's docstring.
+          install -m 0644 ${./mcp-ttl-sitecustomize.py} "$site/sitecustomize.py"
         ''
     );
 in {
@@ -100,6 +111,16 @@ in {
     description = "Declare the Gemini key (secrets/hermes-gemini.yml, tower only).";
   };
 
+  # Option: the direct DeepSeek account key (secrets/deepseek.yml, recipients =
+  # tower only). True on tower, false on a fallback host that cannot decrypt
+  # this file: without it, setupSecrets fails and NOTHING is written, which
+  # aborts the whole activation (services, /etc, udev rules).
+  options.services.hermes.enableDeepseekToken = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = "Declare the DeepSeek key (secrets/deepseek.yml, tower only).";
+  };
+
   # Option: launch the hermes-agent gateway (chat) on this host. Default active
   # everywhere this module is imported. Turning it off (e.g. racknerd VPS, where chat
   # is inert: no Matrix/Discord token, DirectSDK model without claude
@@ -122,6 +143,40 @@ in {
     default = null;
     example = "12-15";
     description = "CPUs reserved exclusively for hermes.slice (null = no isolation).";
+  };
+
+  # MCP servers that Hermes must NOT connect to at session start: `lazy: true`
+  # makes their tools appear from cache/mcp_schema_cache.json and defers the
+  # spawn/connection to the first tool call (docs: features/mcp, "Lazy start").
+  #
+  # Why it matters on tower (measurement of 05/12/2026, `hermes mcp test`):
+  # a live connect costs 15.1 s for nextcloud, 12.6 s for btsh, 9.4 s for tts,
+  # 8.7 s for hermes-tools, 5.9 s for arrmcp, and FAILS after 18-27 s for a peer
+  # that is asleep or down. Every Desktop window's backend, the gateway, the
+  # dashboard and the mobile serve pay that bill at startup, for servers the
+  # session may never use. Lazy: 0 connection, 0 child, tools still listed.
+  #
+  # Precondition, verified for each name before enabling it: the schema cache
+  # entry must be COMPLETE (one live `hermes mcp test <name>` gives the real
+  # tool count; the cache must hold the same names). An incomplete entry makes
+  # the session register fewer tools than the server exposes - silently. An
+  # entry that does not exist at all falls back to the eager connect, so the
+  # server keeps working, it just keeps its startup cost.
+  #
+  # Freshness: the cache fingerprint covers command/args/url/transport/tools
+  # filters but not `lazy`, so flipping this costs no cache invalidation. A
+  # server that changes its tools (or a mcp-host daemon rebuilt with a new
+  # stdio server) does NOT refresh the lazy listing by itself: delete that
+  # server's entry from cache/mcp_schema_cache.json to force a live connect.
+  options.services.hermes.lazyMcpServers = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    example = [ "nextcloud" "arrmcp" "tts" ];
+    description = ''
+      MCP servers declared with `lazy: true` (start on first tool call).
+      Leave empty on a host that does not declare those servers: the setting
+      would create stub entries in its config.yaml.
+    '';
   };
 
   # hermes no longer has direct access to nixos-rebuild: only the wrapper
@@ -258,9 +313,11 @@ in {
         ++ [ config.sops.templates."hermes-api-server.env".path ]
         # DEEPSEEK_API_KEY (direct account), consumed by the custom
         # provider deepseek: without this file the provider exists but the call goes
-        # out without a token and returns 401.
+        # out without a token and returns 401. secrets/deepseek.yml is encrypted
+        # for tower only, so a fallback host turns enableDeepseekToken off.
+        ++ lib.optional config.services.hermes.enableDeepseekToken
+        config.sops.secrets."hermes_deepseek_env".path
         ++ [
-          config.sops.secrets."hermes_deepseek_env".path
           # MODEL_API_KEY (Meta Model API account, INTEGRATED meta-ai provider).
           # Same mechanism, dotenv content. REAL key set on 20/11/2026
           # (48 chars, LLM_ prefix; catalog muse-spark/wonder/ember + sam-3.1).
@@ -409,7 +466,16 @@ in {
         # `settings` is copied as-is into config.yaml, where the key is valid;
         # the merge at activation keeps the file's existing keys, so
         # this one survives even without being in the typed option.
-        mcp_servers.hermes-tools.transport = "sse";
+        #
+        # `lazy` (same mechanism): the typed option has no `lazy` key either, but
+        # the key is valid in config.yaml, so it rides along through `settings`.
+        # Every name of `services.hermes.lazyMcpServers` gets `lazy: true`: the
+        # tools are registered from cache/mcp_schema_cache.json at startup and
+        # the spawn/connection happens on the FIRST tool call. See the option's
+        # comment for the measurements.
+        mcp_servers = lib.recursiveUpdate
+          { "hermes-tools".transport = "sse"; }
+          (lib.genAttrs config.services.hermes.lazyMcpServers (_: { lazy = true; }));
 
         # --- Fast sessions: cap the context replayed on each turn ---
         # Measurement of 25/11/2026: `threshold: 0.5` applies to the
@@ -1078,6 +1144,11 @@ in {
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
+      # The peer is a phone that sleeps: a failed attempt is the NORMAL state
+      # and the tunnel must retry until it answers. Without this, the global
+      # DefaultStartLimitIntervalSec=15min (profiles/tower) would give up after
+      # 5 attempts and leave the tunnel dead until someone starts it.
+      startLimitIntervalSec = 0;
       serviceConfig = {
         User = "hermes";
         Group = "users";
@@ -1123,6 +1194,8 @@ in {
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
+      # Peer asleep = expected failure: retry forever (cf. phone-mcp-tunnel).
+      startLimitIntervalSec = 0;
       serviceConfig = {
         User = "hermes";
         Group = "users";
@@ -1152,6 +1225,8 @@ in {
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
+      # Peer asleep = expected failure: retry forever (cf. phone-mcp-tunnel).
+      startLimitIntervalSec = 0;
       serviceConfig = {
         User = "hermes";
         Group = "users";
@@ -1241,7 +1316,7 @@ in {
     # (secrets/deepseek.yml): one rotation point, rewrite both keys
     # (deepseek_api_key + hermes_deepseek_env) together. The stale
     # hermes_deepseek_env entry left in hermes-agent.yml is no longer read.
-    sops.secrets."hermes_deepseek_env" = {
+    sops.secrets."hermes_deepseek_env" = lib.mkIf config.services.hermes.enableDeepseekToken {
       key = "hermes_deepseek_env";
       sopsFile = ../../secrets/deepseek.yml;
     };
