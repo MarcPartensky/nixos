@@ -181,6 +181,22 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # OIDC client secret of the Zitadel app behind cv.marcpartensky.com
+  # (services/reactive-resume). Dedicated file, same reason as zipline /
+  # jellyfin-oidc: it is written from tower with the PUBLIC age key alone, the
+  # existing reactive-resume.yml can only be re-encrypted by a host holding the
+  # private key. Tower only: the container and its rendered env file live there.
+  - path_regex: secrets/reactive-resume-oidc\.yml$
+    key_groups:
+      - age:
+          - *tower
+  # Paperclip (services/paperclip): Postgres password, session-signing secret
+  # and tool-action signing secret of the self-hosted agent orchestration app.
+  # Tower only: the container, the rendered env file and the database live there.
+  - path_regex: secrets/paperclip\.yml$
+    key_groups:
+      - age:
+          - *tower
   # Shlink (services/shlink): Postgres password + initial API key.
   - path_regex: secrets/shlink\.yml$
     key_groups:
@@ -343,6 +359,17 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+
+  # Admin password of the LAPTOP's Jellyfin instance (services/jellyfin-laptop):
+  # read by the jellyfin-admin-setup oneshot to close the startup wizard.
+  # tower is a recipient so the agent's host can re-encrypt it (the agent has
+  # no age key, this is just about who may rotate the file); the laptop
+  # decrypts it with its SSH host key.
+  - path_regex: secrets/jellyfin-laptop\.yml$
+    key_groups:
+      - age:
+          - *tower
+          - *laptop
 
   # ---------------------------------------------------------------------------
   # Rules recovered from the laptop checkout (2026-11-25). These secret files
