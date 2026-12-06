@@ -307,6 +307,10 @@
         # Exposed as a package: it replaces the `nix build --impure --expr` that
         # did a getFlake of the current flake.
         mcp-host-env = nixpkgs.legacyPackages.x86_64-linux.python3.withPackages (ps: [ps.fastmcp]);
+        # hcpu: CPU per task at five granularities (Python, copy-only build):
+        # `nix run .#hcpu`, `just build hcpu`. Same derivation as the one in
+        # profiles/common/packages.nix.
+        hcpu = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/cpu-by-task {};
         # Presence service (Rust): `nix build .#presence` without evaluating the NixOS conf.
         presence = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/presence/package.nix {};
         # Sablier (Go, on-demand start / idle stop): `nix build .#sablier`.

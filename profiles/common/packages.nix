@@ -9,6 +9,11 @@
   # (nix build .#); both copies carry the same version and the same sha256.
   thclaws = pkgs.callPackage ../../services/thclaws/package.nix { };
 
+  # hcpu: CPU usage of the host broken down by task at five granularities
+  # (machine -> cgroup slice -> Hermes instance -> process -> thread).
+  # `hcpu`, `hcpu 10`, `hcpu --loop`; pure /proc reader, no root, no compile.
+  hcpu = pkgs.callPackage ../../services/cpu-by-task { };
+
   # Correct initialization of NUR
   nur = import inputs.nur {
     inherit pkgs;
@@ -113,7 +118,10 @@
     # TUI version of typer.macpartensky.com, same word lists. In the system
     # profile so it is usable right away by marc AND by the agent.
     ttyper
-  ] ++ [ thclaws ];
+  ] ++ [
+    thclaws
+    hcpu
+  ];
 
   unfree = with pkgs; [
     steam
