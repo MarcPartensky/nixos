@@ -119,7 +119,12 @@ in {
   config = lib.mkIf cfg.enable {
     systemd.services.anki-mcp = {
       description = "Anki + AnkiMCP headless (Anki MCP server for the agent)";
-      wantedBy = ["multi-user.target"];
+      # OFF since 05/12/2026: 2 GB resident (QtWebEngine zygotes, Anki's UI is a
+      # web view) for zero CallTool in 7 days of journal. Enabled only on
+      # demand: `sudo systemctl start anki-mcp`, and the MCP tools come back
+      # without a rebuild. A headless port over libanki (no Qt, ~200 MB) would
+      # make the 65 tools permanent again; see the file header.
+      wantedBy = lib.mkForce [];
       after = ["network-online.target"];
       wants = ["network-online.target"];
       # Sync is driven by the MCP's `sync` tool, not at startup:

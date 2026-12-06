@@ -160,12 +160,19 @@ in {
     code-cursor
     claude-code
     nautilus
+    # Finder-like file manager: places sidebar, breadcrumb, tabs, split view,
+    # and Quick Look on space (nemo-preview). nemo-seahorse adds the GPG
+    # actions. GTK look comes from modules/home/gtk (Catppuccin Mocha
+    # lavender), so both nemo and nautilus follow the theme.
+    (nemo-with-extensions.override {
+      extensions = [nemo-preview nemo-seahorse];
+    })
     firefox
     crosspipe
     gtk3
     gtk4
     onionshare
-    harmonoid
+    # harmonoid
     feishin
     beekeeper-studio
     dbgate
@@ -179,7 +186,7 @@ in {
     ncspot
     spotify-player
     invidious
-    discord
+    # discord
     signal-desktop
     libratbag
     solaar
@@ -216,13 +223,13 @@ in {
     builtins.elem (lib.getName pkg) [
       "claude-code"
       "spotify"
-      "cursor"
-      "harmonoid"
+      # "cursor"
+      # "harmonoid"
       "steam-run"
       "steam-unwrapped"
       "ventoy-gtk3"
       "ventoy"
-      "discord"
+      # "discord"
     ];
 
   nixpkgs.config.permittedInsecurePackages = [

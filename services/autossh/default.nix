@@ -23,6 +23,10 @@
   # in a tight loop). We bound it: autossh gives up after 30 s, systemd
   # restarts 10 s later.
   systemd.services.autossh-rack-tunnel = {
+    # The VPS may be unreachable for a while (reboot, network): retrying is the
+    # normal behaviour, so the global 5 tries / 15 min start limit of tower must
+    # not give up on it (cf. services/hermes phone-mcp-tunnel).
+    startLimitIntervalSec = 0;
     serviceConfig = {
       Restart = lib.mkForce "always";
       RestartSec = lib.mkForce "10s";

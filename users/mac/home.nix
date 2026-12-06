@@ -121,6 +121,11 @@
     SOPS_AGE_KEY_FILE = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
   };
 
+  # `uv tool install` drops its console scripts in ~/.local/bin (btsh, ruff…).
+  # Prepend it so those tools resolve in every shell without an explicit
+  # export, and win over an older nix-provided binary of the same name.
+  home.sessionPath = ["$HOME/.local/bin"];
+
   # sops.age.keyFile = "/Users/marc/.config/sops/age/keys.txt";
   sops.age.keyFile = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
   # secrets/mac.yml was orphaned: nothing declared a sops secret out of it

@@ -56,6 +56,12 @@ unit, wanted, name = sys.argv[1], sys.argv[2], sys.argv[4]
 out = [
     "[Unit]",
     f"Description={spec.get('description') or spec['image']}",
+    # Slow crash-loop guard: systemd's default (5 starts / 10 s) never fills
+    # when each attempt lives ~20 s, so a broken container was restarted
+    # forever (reactive-resume: 39 restarts on 05/12/2026, ~1.3 core burnt).
+    # 5 starts / 15 min is already pathological whatever the cycle length.
+    "StartLimitIntervalSec=900",
+    "StartLimitBurst=5",
 ]
 # Startup order: quadlet accepts the classic unit directives.
 for dep in spec.get("unitAfter") or []:
@@ -96,7 +102,17 @@ if health.get("cmd"):
         f"HealthRetries={health.get('retries', 3)}",
     ]
 out += spec.get("extraLines") or []
-out += ["", "[Service]", "Restart=always", "", "[Install]", f"WantedBy={wanted}", ""]
+out += [
+    "",
+    "[Service]",
+    "Restart=always",
+    # Do not hammer: 10 s between attempts instead of systemd's 100 ms.
+    "RestartSec=10",
+    "",
+    "[Install]",
+    f"WantedBy={wanted}",
+    "",
+]
 open(unit + ".tmp", "w").write("\n".join(out))
 PY
 
