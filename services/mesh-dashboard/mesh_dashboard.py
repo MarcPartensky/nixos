@@ -36,11 +36,17 @@ PORT = int(os.environ.get("MESH_DASHBOARD_PORT", "9140"))
 STATE_FILE = os.environ.get("MESH_DASHBOARD_STATE", "/var/lib/mesh-dashboard/state.json")
 GOTIFY_URL = os.environ.get("MESH_DASHBOARD_GOTIFY_URL", "http://127.0.0.1:8070").rstrip("/")
 GOTIFY_TOKEN_FILE = os.environ.get("MESH_DASHBOARD_GOTIFY_TOKEN_FILE", "")
-# Marc's machines, the reference list of the cards (JSON, from the module):
-# [{name, role, node, tunnel}]. A device without a tailnet node is not
-# dropped: it is shown with its reverse tunnel state (Nix-on-Droid devices,
-# a Windows PC), or as a grey card when nothing answers at all.
-MACHINES = json.loads(os.environ.get("MESH_DASHBOARD_MACHINES") or "[]")
+# Marc's machines, the reference list of the cards (JSON file written by
+# the module; the MESH_DASHBOARD_MACHINES env var is kept as a fallback
+# for manual runs). A device without a tailnet node is not dropped: it is
+# shown with its reverse tunnel state (Nix-on-Droid devices, a Windows
+# PC), or as a grey card when nothing answers at all.
+_machines_file = os.environ.get("MESH_DASHBOARD_MACHINES_FILE", "")
+if _machines_file:
+    with open(_machines_file) as fh:
+        MACHINES = json.load(fh)
+else:
+    MACHINES = json.loads(os.environ.get("MESH_DASHBOARD_MACHINES") or "[]")
 # Snapshot of the tunnel health probe (services/tunnel-health, unit
 # tunnel-health-probe on tower). The dashboard measures no tunnel itself:
 # it rereads this file and shows a dedicated section at the bottom of the page.

@@ -70,13 +70,13 @@ let
     }
     {
       name = "tablet";
-      role = "Nix-on-Droid tablet (relay 2226, wstunnel 2227)";
-      node = null;
+      role = "Lenovo tablet (userspace tailscaled, relay 2226)";
+      node = "tablet";
       tunnel = "tablet";
     }
     {
       name = "phone2";
-      role = "second phone, Nix-on-Droid (relay 2228, wstunnel 2229)";
+      role = "second phone, Nix-on-Droid via android-tunnel.sh (relay 2303)";
       node = null;
       tunnel = "phone2";
     }
@@ -103,6 +103,13 @@ let
   gotifySecretFile = ../../secrets/gotify-mesh.yml;
   gotifyTokenAvailable = builtins.pathExists gotifySecretFile;
   gotifyTokenPath = "/run/secrets/gotify/mesh_token";
+
+  # The machine list as a file, NOT an Environment= value: systemd parses
+  # Environment= assignments itself (splitting on spaces, stripping quotes),
+  # so a JSON value arrives mangled (quotes gone, spaces split) and the
+  # service crashes at startup with a JSONDecodeError. A store file is
+  # immune to that parsing.
+  machinesFile = pkgs.writeText "mesh-dashboard-machines.json" (builtins.toJSON machines);
 in
 {
   users.users.mesh-dash = {
@@ -143,8 +150,9 @@ in
         # Gotify runs on tower on loopback: no network egress needed.
         "MESH_DASHBOARD_GOTIFY_URL=https://gotify.marcpartensky.com"
         # The machine list, single source of the cards (roles, and the link
-        # between a card and its tunnel alias).
-        "MESH_DASHBOARD_MACHINES=${builtins.toJSON machines}"
+        # between a card and its tunnel alias). Passed as a file: JSON does
+        # not survive systemd's Environment= parsing (quotes stripped).
+        "MESH_DASHBOARD_MACHINES_FILE=${machinesFile}"
         # "tunnels" section at the bottom of the page: snapshot written by the
         # services/tunnel-health probe (same host, every 60 s). Read-only:
         # the dashboard measures no tunnel itself.

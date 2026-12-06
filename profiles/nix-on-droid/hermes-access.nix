@@ -46,6 +46,60 @@ let
   inherit (config.nod-access) relayPort;
   relayKey = "${home}/.ssh/relay_ed25519";
 
+  # --- Tailscale in userspace mode (tablet only) -------------------------
+  # Nix-on-Droid is an unprivileged Android app: no TUN device, so tailscaled
+  # runs with `--tun=userspace-networking` and republishes the local sshd on
+  # the mesh with `tailscale serve --tcp=22` (mesh 22 -> 127.0.0.1:8023).
+  #
+  # The binary is NOT a nix package on purpose: the nixpkgs pinned by
+  # nix-on-droid is from 2024-02 (tailscale too old for headscale 0.28) and
+  # `nix` itself hangs on registry fetches on this device. It is the upstream
+  # static tarball, unpacked by hand under ${home}/ts (see node-bootstrap
+  # notes), and ITS VERSION MUST MATCH THE REST OF THE TAILNET: the
+  # post-quantum WireGuard handshake is not interoperable across the
+  # 1.98/1.106 boundary (measured 05/12/2026: a 1.106 client initiates
+  # "hybrid" frames that a 1.98 peer drops silently -- disco ping passes,
+  # every real TCP connection times out). Keep this string equal to the
+  # tailscale version of tower/laptop/mac/vps.
+  tsVersion = "1.98.10";
+  tsDir = "${home}/ts/tailscale_${tsVersion}_arm64";
+  tsState = "${home}/.tailscale-state";
+  tsSocket = "${tsState}/tailscaled.sock";
+
+  # Idempotent: starts tailscaled if absent, then (re)applies the serve
+  # config. Called from phone-up, so it is replayed by the watchdog and at
+  # every session start.
+  tailscaleUp = pkgs.writeScriptBin "tablet-tailscale-up" ''
+    #!${pkgs.runtimeShell}
+    core=${pkgs.coreutils}/bin
+    bin=${tsDir}
+    if [ ! -x "$bin/tailscaled" ]; then
+      exit 0 # not the tablet (or tarball not installed yet)
+    fi
+    $core/mkdir -p ${tsState}
+    pidfile=${sshdDir}/tailscaled.pid
+    if [ -f "$pidfile" ] && kill -0 "$($core/cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+      :
+    else
+      $core/rm -f "$pidfile"
+      $core/nohup "$bin/tailscaled" \
+        --tun=userspace-networking \
+        --state=${tsState}/state.json \
+        --socket=${tsSocket} \
+        --port=41641 \
+        --no-logs-no-support >> ${sshdDir}/tailscaled.log 2>&1 &
+      echo $! > "$pidfile"
+    fi
+    n=0
+    while [ "$n" -lt 20 ]; do
+      [ -S ${tsSocket} ] && break
+      n=$((n + 1))
+      $core/sleep 1
+    done
+    # No-op when the node is not logged in yet; replayed on the next round.
+    "$bin/tailscale" --socket=${tsSocket} serve --bg --tcp=22 tcp://127.0.0.1:${toString sshdPort} >/dev/null 2>&1 || true
+  '';
+
   # Keys authorized on the phone's sshd.
   authorizedKeys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower"
@@ -187,6 +241,13 @@ let
       echo $! > ${sshdDir}/wstunnel.pid
     fi
 
+    # 2c) Tailscale userspace node (tablet): a real mesh node on top of the
+    # reverse tunnel, so the device is reachable by its mesh IP even when it
+    # is not on the home LAN (and not only through rack:2226).
+    if [ "${lib.boolToString config.nod-access.tailscaleUserspace}" = "true" ]; then
+      ${tailscaleUp}/bin/tablet-tailscale-up >> ${sshdDir}/up.log 2>&1 || true
+    fi
+
     # 3) watchdog: replays phone-up in a loop (restarts what is dead)
     if alive ${sshdDir}/watchdog.pid; then
       :
@@ -234,6 +295,9 @@ let
     check tunnel ${sshdDir}/tunnel.pid
     check watchdog ${sshdDir}/watchdog.pid
     check wstunnel ${sshdDir}/wstunnel.pid
+    ${lib.optionalString config.nod-access.tailscaleUserspace ''
+      check tailscale ${sshdDir}/tailscaled.pid
+    ''}
     echo "== tunnel.log (5 dernieres lignes)"
     ${pkgs.coreutils}/bin/tail -n 5 ${sshdDir}/tunnel.log 2>/dev/null || true
     echo "== up.log (5 dernieres lignes)"
@@ -275,6 +339,16 @@ in
       type = lib.types.port;
       default = 1082;
     };
+    tailscaleUserspace = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Run a userspace tailscaled (no TUN, `tailscale serve` publishes the
+        sshd on port 22 of the node's mesh IP). Enabled on the tablet only:
+        it needs the static tarball under ~/ts, and its version must match
+        the rest of the tailnet.
+      '';
+    };
   };
 
   config = {
@@ -289,6 +363,7 @@ in
       phoneWatchdog
       phoneUpdate
       phoneStatus
+      tailscaleUp # userspace mesh node (no-op on devices without the tarball)
       nodBootstrap # (re)provisions the device: switch + phone-up + verification
     ];
 

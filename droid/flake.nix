@@ -45,6 +45,8 @@
       default = mkNod [];
 
       # Tablet: relay 2226, sshd published by wstunnel 2227, proxies 1083/1084.
+      # Also a real mesh node: userspace tailscaled (no TUN on Android),
+      # sshd on port 22 of its mesh IP via `tailscale serve`.
       tablet = mkNod [
         {
           nod-access = {
@@ -52,6 +54,7 @@
             wsSshdPort = 2227;
             wsSocksPort = 1083;
             wsHttpPort = 1084;
+            tailscaleUserspace = true;
           };
         }
       ];

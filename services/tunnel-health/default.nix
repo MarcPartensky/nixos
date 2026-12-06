@@ -75,15 +75,15 @@ let
       port = 2226;
       target = "rack:2226";
       user = "nix-on-droid";
-      purpose = "nix-on-droid tablet, its own relay tunnel (sshd published by wstunnel on 2227)";
+      purpose = "nix-on-droid tablet relay (fallback: the tablet is also a tailnet node, 100.64.0.6)";
     }
     {
       alias = "phone2";
       via = "rack";
-      port = 2228;
-      target = "rack:2228";
+      port = 2303;
+      target = "rack:2303";
       user = "nix-on-droid";
-      purpose = "second phone (Nix-on-Droid), its relay tunnel";
+      purpose = "second phone (Nix-on-Droid), relay enrolled by the public android-tunnel.sh (the flake profile phone2/2228 is not used)";
     }
     {
       alias = "wintun";

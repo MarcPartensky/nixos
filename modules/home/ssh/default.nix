@@ -9,6 +9,7 @@
 #
 #   tower -> tower.ts...    deck -> deck.ts...     laptop -> laptop.ts...
 #   mac   -> mac.ts...      phone -> phone.ts...   vps    -> vps.ts...
+#   tablet -> tablet.ts...  (userspace tailscaled on the Nix-on-Droid tablet)
 #
 # The non-mesh aliases (LAN, public bootstrap, reverse tunnels) stay at the
 # bottom as fallbacks.
@@ -55,6 +56,13 @@
         User = "nix-on-droid";
         Port = 8023;
       };
+      # Nix-on-Droid tablet (Lenovo TB-J706F): userspace tailscaled, its sshd
+      # is published on the mesh by `tailscale serve` on port 22.
+      "tablet" = {
+        HostName = "tablet.ts.marcpartensky.com";
+        User = "nix-on-droid";
+        Port = 22;
+      };
       # Controller, DERP, exit node and AdGuard of the mesh.
       "vps" = {
         HostName = "vps.ts.marcpartensky.com";
@@ -99,6 +107,14 @@
         HostName = "localhost";
         User = "nix-on-droid";
         Port = 2224;
+        ProxyJump = "rack";
+      };
+      # Tablet through its own reverse tunnel (rack:2226 -> tablet:8023),
+      # fallback when tailscaled is down on the device.
+      "tabletrelay" = {
+        HostName = "localhost";
+        User = "nix-on-droid";
+        Port = 2226;
         ProxyJump = "rack";
       };
       # wstunnel entry point of the VPS (services/wstunnel), for networks that
