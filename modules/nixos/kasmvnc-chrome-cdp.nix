@@ -22,15 +22,26 @@ let
       ${lib.concatStringsSep " " cfg.extraFlags} \
       about:blank
   '';
-  chromeCdpDesktop = pkgs.writeText "chrome-cdp.desktop" ''
-    [Desktop Entry]
-    Type=Application
-    Name=Chrome CDP
-    Comment=Chrome with Chrome DevTools Protocol for Playwright MCP
-    Exec=${chromeCdpLauncher}
-    Terminal=false
-    Categories=Network;WebBrowser;
-    OnlyShowIn=KDE;
+  # Launch the browser from KasmVNC's own xstartup (sessionPrelude), NOT from an
+  # XDG autostart entry. Measured 05/12/2026: when the desktop is started by the
+  # Sablier door instead of at boot, Plasma never runs its autostart phase (no
+  # app-*@autostart.service unit is created and nothing listens on the CDP port
+  # again), so the browser the agent drives through Playwright was gone after
+  # every wake. The prelude runs with the session env (DISPLAY, XAUTHORITY,
+  # session bus), which is exactly what an autostart .desktop provided.
+  chromeCdpPrelude = ''
+    (
+      # Wait for X to answer (KasmVNC serves its TLS port as soon as Xvnc is
+      # up), then take the lock: one instance only, the profile is single writer.
+      n=0
+      while [ "$n" -lt 90 ]; do
+        ${pkgs.curl}/bin/curl -skf -o /dev/null --max-time 2 https://127.0.0.1:${toString config.services.kasmvnc.port}/ && break
+        n=$((n + 1))
+        sleep 1
+      done
+      ${pkgs.curl}/bin/curl -sf -o /dev/null --max-time 2 http://127.0.0.1:${toString cfg.port}/json/version && exit 0
+      exec ${chromeCdpLauncher}
+    ) &
   '';
 in {
   options.services.kasmvnc.chrome-cdp = {
@@ -82,9 +93,12 @@ in {
 
     systemd.tmpfiles.rules = [
       "d ${cfg.profileDir} 0700 ${kasmUser} users - -"
-      "d /home/${kasmUser}/.config/autostart 0755 ${kasmUser} users - -"
-      "L+ /home/${kasmUser}/.config/autostart/chrome-cdp.desktop - - - - ${chromeCdpDesktop}"
+      # The autostart entry of older versions is gone (see the prelude above):
+      # remove the leftover so two instances never race for the profile.
+      "r /home/${kasmUser}/.config/autostart/chrome-cdp.desktop"
     ];
+
+    services.kasmvnc.sessionPrelude = [ chromeCdpPrelude ];
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
   };

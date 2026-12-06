@@ -166,6 +166,7 @@ let
       if [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && [ ! -S "$bus" ]; then
         unset DBUS_SESSION_BUS_ADDRESS
       fi
+      ${lib.concatStringsSep "\n" cfg.sessionPrelude}
       exec ${pkgs.kdePackages.plasma-workspace}/bin/startplasma-x11
     ''
     else ''
@@ -543,6 +544,21 @@ in {
       description = "Custom command to launch (when desktop=custom)";
     };
 
+    # Snippets run by xstartup before the desktop itself, in the X session's
+    # environment (DISPLAY, XAUTHORITY, session bus).
+    sessionPrelude = mkOption {
+      type = types.listOf types.lines;
+      default = [ ];
+      example = ''
+        ( chromium & )
+      '';
+      description = ''
+        Shell snippets executed by xstartup just before the desktop is exec'd,
+        with the session environment. They must background themselves: the next
+        line replaces the process with the desktop.
+      '';
+    };
+
     # Extra packages for desktop
     extraPackages = mkOption {
       type = types.listOf types.package;
@@ -565,6 +581,20 @@ in {
       type = types.bool;
       default = false;
       description = "Disables KasmVNC's own HTTP Basic Auth (-DisableBasicAuth). To be reserved for deployments already gated by an upstream SSO (e.g. Pangolin).";
+    };
+
+    # On-demand hosting (Sablier door, a systemd `kasmvnc-*.service` unit that
+    # starts and stops this user unit) needs the desktop to be DOWN at boot:
+    # without this, the unit is pulled in by default.target and by
+    # `kasmvnc-kick` no matter what the door believes.
+    startAtBoot = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Start the desktop at boot (user unit wanted by default.target, plus the
+        `kasmvnc-kick` oneshot). Set to false for an on-demand desktop that is
+        only started by a door unit.
+      '';
     };
   };
 
@@ -620,7 +650,9 @@ in {
       # depend on the local graphical session (Xwayland on :1). By wanting it
       # via default.target it also starts for a linger user, without
       # a local login, which is the goal of remote access.
-      wantedBy = [ "default.target" ];
+      # startAtBoot = false leaves it OUT of the boot transaction: only the door
+      # unit (Sablier) starts it then.
+      wantedBy = optional cfg.startAtBoot "default.target";
       # the perl wrapper requires xauth, xkbcomp and hostname on the PATH, otherwise it
       # refuses to start even before reading its config (inetutils provides
       # hostname: couldn't find "hostname" on your PATH).
@@ -716,7 +748,10 @@ in {
     # start does nothing if it is already running.
     systemd.services.kasmvnc-kick = {
       description = "Clears the kasmvnc user unit (start-limit-hit) and (re)starts it";
-      wantedBy = [ "multi-user.target" ];
+      # startAtBoot = false: nothing may start the desktop behind the door's
+      # back, otherwise the zero state at boot is a lie and the desktop
+      # runs all day. The door does the reset-failed + start itself.
+      wantedBy = optional cfg.startAtBoot "multi-user.target";
       after = [ "systemd-user-sessions.service" ];
       serviceConfig = {
         # no RemainAfterExit: the unit stays inactive, so each
