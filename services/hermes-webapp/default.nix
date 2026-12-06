@@ -32,6 +32,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }: let
   webappPort = 9123;
@@ -82,6 +83,116 @@ in {
         proxy_buffering off;
       '';
     };
+  };
+
+  # ---- Sablier: the public door only exists on demand ----------------------
+  # Sablier (services/sablier) drives CONTAINERS, and this Webapp is not one: it
+  # is the `webapp` listener INSIDE hermes-agent.service, the same process as
+  # the desktop, the CLI and Matrix, which must never stop. So the container
+  # Sablier starts and stops here is the DOOR, not the app: an empty
+  # `sleep infinity` container whose only meaningful state is "door open"
+  # (label sablier.group). The Traefik middleware `sablier-hermes-webapp`
+  # turns a closed door into the Sablier waiting page, starts the container,
+  # then the request is forwarded to 127.0.0.1:9124 as usual.
+  #
+  # Consequence, stated honestly: this saves no RAM (the gateway runs anyway).
+  # What is gained is that the public URL answers the Sablier waiting page
+  # instead of the app unless it was asked for less than `sessionDuration` ago.
+  services.sablier = {
+    enable = true;
+    # 30 min without a single request closes the door again. An open WebSocket
+    # (a tab on the app) counts as traffic: the door stays open while a
+    # conversation is live.
+    sessionDuration = "30m";
+  };
+
+  # A container Sablier can start and stop must PERSIST while it is stopped. The
+  # oci-containers module runs `podman run --rm`, so a Sablier stop destroys the
+  # container, the group becomes empty and the front answers the JSON error
+  # "group hermes-webapp not found" instead of the waiting page (measured
+  # 05/12/2026). Hence a plain, idempotent `podman create` at boot and at every
+  # switch: systemd only guarantees the container EXISTS, Sablier owns its
+  # start/stop lifecycle from there. Nothing runs until the first request.
+  systemd.services.hermes-door = {
+    description = "Sablier door container of the Hermes Webapp (created, never run by systemd)";
+    wantedBy = ["multi-user.target"];
+    wants = ["network-online.target"];
+    after = ["network-online.target" "podman.service"];
+    path = [pkgs.podman];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      set -eu
+      podman pull --quiet docker.io/library/alpine:3.22 ||
+        echo "hermes-door: image pull failed, keeping the local copy"
+      podman rm --force hermes-door >/dev/null 2>&1 || true
+      podman create \
+        --name hermes-door \
+        --log-driver=journald \
+        --health-cmd=true \
+        --health-interval=10s \
+        --label sablier.enable=true \
+        --label sablier.group=hermes-webapp \
+        docker.io/library/alpine:3.22 \
+        sleep infinity
+    '';
+  };
+
+  # Sablier discovers the groups ONCE, at startup, from the containers that are
+  # RUNNING (plus the podman events it sees afterwards). A door that is merely
+  # Created is invisible at that moment, the group never materialises and the
+  # front answers the JSON "group hermes-webapp not found" (measured
+  # 05/12/2026). So start the door right before Sablier's scan; Sablier's own
+  # autostop closes it immediately after, which leaves the door shut.
+  systemd.services.sablier.serviceConfig.ExecStartPre = [
+    "+${pkgs.writeShellScript "sablier-door-priming" ''
+      set -eu
+      ${pkgs.podman}/bin/podman start hermes-door >/dev/null 2>&1 || true
+    ''}"
+  ];
+
+  # Sablier scans the containers once at startup: when it starts before the door
+  # exists it never learns the group ("group not found", available_groups does
+  # not list hermes-webapp) until the next restart, measured 05/12/2026 on the
+  # very switch that created the container. Hence the ordering below.
+  systemd.services.sablier.after = ["hermes-door.service"];
+  systemd.services.sablier.wants = ["hermes-door.service"];
+
+  # A `podman rm`, a `podman prune`, or a failed cleanup can remove the door
+  # while its oneshot unit still reports "active (exited)": systemd then never
+  # recreates it and Sablier answers the JSON 404 "group hermes-webapp not
+  # found" instead of the waiting page (measured 05/12/2026). This guard puts
+  # the container back within two minutes.
+  systemd.services.hermes-door-ensure = {
+    description = "Recreate the Hermes Webapp Sablier door if it disappeared";
+    after = ["podman.socket"];
+    path = [pkgs.podman];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      # `systemctl start` is a no-op on a oneshot unit that is already
+      # "active (exited)"; only a restart re-runs the create script.
+      podman container exists hermes-door || systemctl restart hermes-door.service
+    '';
+  };
+
+  systemd.timers.hermes-door-ensure = {
+    description = "Guard the existence of the Hermes Webapp Sablier door";
+    wantedBy = ["timers.target"];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "2min";
+    };
+  };
+
+  # `hermes` is the modules/intra-hosts.nix name of this Webapp (-> 9124): the
+  # generated router `hermes-pangolin` forwards to it, and the middleware also
+  # guards the tailnet names (`https://hermes`), so both paths wake the door.
+  services.sablier.frontedServices.hermes = {
+    group = "hermes-webapp";
+    displayName = "Hermes";
+    publicHost = "hermes.marcpartensky.com";
   };
 
   # Safeguard: never a port at the firewall (the Webapp gives a full shell).

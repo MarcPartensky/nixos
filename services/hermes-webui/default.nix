@@ -184,13 +184,23 @@ in {
     targets = [
       {
         hostname = "127.0.0.1";
-        port = webappProxyPort;
+        # The Sablier front of the intra Traefik (services/sablier.front.port,
+        # 127.0.0.1:9080), NOT the Webapp proxy: Traefik serves the waiting
+        # page while the door is closed, starts the door container, then
+        # forwards to the Webapp proxy (127.0.0.1:9124). Pointing here directly
+        # would bypass the middleware and leave the URL open forever.
+        port = config.services.sablier.front.port;
         method = "http";
+        # Healthcheck ON, on the Traefik ping of the front (/ping is answered by
+        # Traefik itself, outside every router, so it does NOT wake the door).
+        # It must succeed: a target left in "unhealthy" with no check running is
+        # dropped from the server list and the public URL answers 503 "no
+        # available server" (measured 05/12/2026).
         healthcheck = {
           enabled = true;
           hostname = "127.0.0.1";
-          port = webappProxyPort;
-          path = "/";
+          port = config.services.sablier.front.port;
+          path = "/ping";
           scheme = "http";
           mode = "http";
           method = "GET";
