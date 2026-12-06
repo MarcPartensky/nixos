@@ -41,7 +41,10 @@ let
   plugin = pkgs.fetchFromGitHub {
     owner = "sablierapp";
     repo = "sablier-traefik-plugin";
-    rev = "v${cfg.pluginVersion}";
+    # `pluginVersion` already carries the `v` of the tag: prefixing it again
+    # gives `vv1.5.1`, a 404 on the archive URL (hit on 05/12/2026, first time
+    # the daemon was actually enabled).
+    rev = cfg.pluginVersion;
     hash = "sha256-LYKSPAen7ODEoWHbiksHxqRZtiRxjrIlicPRoZm22sU=";
   };
 
@@ -58,6 +61,36 @@ let
   # One middleware per group, even when several services share it.
   groups = lib.foldl' (acc: svc: acc // { ${svc.group} = svc; }) { } (lib.attrValues fronted);
 
+  # Same shape for the systemd provider instance (see `systemd` below). Its
+  # middlewares carry a distinct `sablier-sd-` prefix: they point at ANOTHER
+  # sablier process, and the two group namespaces are independent.
+  sdFronted = lib.mapAttrs (
+    name: svc: svc // { group = if svc.group == null then name else svc.group; }
+  ) cfg.systemdFrontedServices;
+  sdGroups = lib.foldl' (acc: svc: acc // { ${svc.group} = svc; }) { } (lib.attrValues sdFronted);
+
+  # Router entries of one fronted set: the middleware is attached to the two
+  # routers the intra proxy already generates from modules/intra-hosts.nix,
+  # plus a plain-HTTP loopback router for the public host when Pangolin
+  # publishes it (newt runs on this host, so no TLS is involved there).
+  routersFor =
+    prefix: set:
+    lib.mapAttrsToList (
+      name: svc:
+      {
+        "${name}-local".middlewares = [ "${prefix}${svc.group}" ];
+        "${name}-intra".middlewares = [ "${prefix}${svc.group}" ];
+      }
+      // lib.optionalAttrs (svc.publicHost != null) {
+        "${name}-pangolin" = {
+          rule = "Host(`${svc.publicHost}`)";
+          entryPoints = [ "web" ];
+          service = name;
+          middlewares = [ "${prefix}${svc.group}" ];
+        };
+      }
+    ) set;
+
   configFile = pkgs.writeText "sablier.yaml" ''
     provider:
       name: ${cfg.provider}
@@ -71,6 +104,39 @@ let
       port: ${toString cfg.port}
     sessions:
       default-duration: ${cfg.sessionDuration}
+      expiration-interval: 20s
+    logging:
+      level: ${cfg.logLevel}
+    strategy:
+      dynamic:
+        show-details-by-default: true
+        default-theme: hacker-terminal
+        default-refresh-frequency: 5s
+  '';
+
+  # Config of the SECOND instance, which drives systemd units instead of
+  # containers: Sablier has exactly ONE provider per process, so a service that
+  # is not a container cannot share the daemon above.
+  sdConfigFile = pkgs.writeText "sablier-systemd.yaml" ''
+    provider:
+      name: systemd
+      # NEITHER auto-stop here, deliberately. The workload of this instance is
+      # marc's remote desktop: a unit left running without a session (started by
+      # hand, or restarted by switch-to-configuration when its definition
+      # changed) must NOT be killed under him. The zero state still holds on its
+      # own: the door is inactive at boot, and a door that was started closes
+      # again when its session expires.
+      auto-stop-on-startup: false
+      auto-stop-externally-started: false
+      systemd:
+        # Server-side pre-filter: only the door units are listed and watched,
+        # so Sablier does not inspect every unit of the machine every 10 s.
+        unit-patterns:
+          - "*-sablier.service"
+    server:
+      port: ${toString cfg.systemd.port}
+    sessions:
+      default-duration: ${cfg.systemd.sessionDuration}
       expiration-interval: 20s
     logging:
       level: ${cfg.logLevel}
@@ -202,23 +268,103 @@ in
         }
       );
     };
+    # Second instance, for services that are SYSTEMD UNITS and not containers
+    # (a remote desktop, an agent, anything that cannot be `podman run`). Sablier
+    # takes exactly one provider per process, hence a separate daemon; it talks
+    # to the system D-Bus and must run as root.
+    #
+    # Opting a unit in is done IN THE UNIT FILE, not in this option set:
+    #
+    #   [X-Sablier]
+    #   Enable=true
+    #   Group=kasm
+    #
+    # (bare, capitalized keys: Sablier parses that section itself; `ini` is
+    # case-sensitive, so `sablier.enable` is silently ignored).
+    systemd = {
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 10001;
+        description = "Port of the systemd-provider instance (loopback only, like the podman one).";
+      };
+
+      sessionDuration = lib.mkOption {
+        type = lib.types.str;
+        default = "15m";
+        description = "Idle time before a unit fronted by the systemd instance is stopped again.";
+      };
+    };
+
+    systemdFrontedServices = lib.mkOption {
+      default = { };
+      description = ''
+        Services carried by the systemd-provider instance, keyed by their name in
+        modules/intra-hosts.nix. Only list a service whose unit carries the
+        [X-Sablier] section with `Enable=true` and the same `Group`.
+      '';
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            group = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "Group of the [X-Sablier] section, defaults to the attribute name.";
+            };
+
+            unit = lib.mkOption {
+              type = lib.types.str;
+              example = "kasmvnc-sablier.service";
+              description = ''
+                The unit of the group, i.e. the one whose file carries the
+                [X-Sablier] section. It is NOT started here: the daemon only
+                orders after it, which is what keeps systemd from unloading it
+                (see the comment in config).
+              '';
+            };
+
+            displayName = lib.mkOption {
+              type = lib.types.str;
+              description = "Name shown on the waiting page.";
+            };
+
+            sessionDuration = lib.mkOption {
+              type = lib.types.str;
+              default = cfg.systemd.sessionDuration;
+              description = "Idle time before this service is stopped again.";
+            };
+
+            publicHost = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              example = "kasm.marcpartensky.com";
+              description = ''
+                Host published by Pangolin, if any. Adds the loopback router
+                newt must target; leave null for a tailnet-only service.
+              '';
+            };
+          };
+        }
+      );
+    };
   };
 
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = lib.all (n: lib.elem n intraNames) (lib.attrNames cfg.frontedServices);
+        assertion = lib.all (n: lib.elem n intraNames) (
+          lib.attrNames cfg.frontedServices ++ lib.attrNames cfg.systemdFrontedServices
+        );
         message = ''
-          services.sablier.frontedServices lists a name that is not in
+          services.sablier frontedServices/systemdFrontedServices lists a name that is not in
           modules/intra-hosts.nix, so the intra proxy has no router to attach
           the middleware to. Known names: ${lib.concatStringsSep ", " intraNames}
         '';
       }
       {
         assertion = lib.all (s: s.publicHost != null -> lib.hasSuffix "marcpartensky.com" s.publicHost) (
-          lib.attrValues cfg.frontedServices
+          lib.attrValues cfg.frontedServices ++ lib.attrValues cfg.systemdFrontedServices
         );
-        message = "services.sablier.frontedServices.publicHost must be a marcpartensky.com host.";
+        message = "services.sablier frontedServices/systemdFrontedServices.publicHost must be a marcpartensky.com host.";
       }
     ];
 
@@ -247,6 +393,41 @@ in
       };
     };
 
+    # Second instance: the same daemon, `systemd` provider. Only declared when
+    # at least one service is fronted by it, so a host without systemd-fronted
+    # services keeps a single sablier process.
+    systemd.services.sablier-systemd = lib.mkIf (cfg.systemdFrontedServices != { }) {
+      description = "Sablier (systemd provider), start units on demand and stop them when idle";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      # `After` on the doors is NOT cosmetic and does NOT start them: it is what
+      # keeps systemd from unloading them. Measured 05/12/2026: a unit present
+      # on disk but never referenced is absent from ListUnits, so Sablier sees
+      # no group at all (`group kasm not found`, available_groups=[]), and even
+      # `systemctl show` (which prints LoadState=loaded) does not pin it: the
+      # next daemon-reload garbage-collects it. A unit that another loaded unit
+      # orders after stays loaded while that unit lives.
+      after =
+        [ "network-online.target" "dbus.service" ]
+        ++ lib.map (svc: svc.unit) (lib.attrValues cfg.systemdFrontedServices);
+
+      serviceConfig = {
+        ExecStart = "${cfg.package}/bin/sablier start --configFile ${sdConfigFile}";
+        Restart = "on-failure";
+        RestartSec = 5;
+        # root: org.freedesktop.systemd1.manage-units on the SYSTEM bus.
+        User = "root";
+        Group = "root";
+        NoNewPrivileges = true;
+
+        # Same reasoning as the podman instance: the HTTP API starts and stops
+        # units and cannot bind to one address, so the unit only reaches the
+        # loopback (the D-Bus socket is a unix socket, unaffected).
+        IPAddressAllow = "localhost";
+        IPAddressDeny = "any";
+      };
+    };
+
     # ---- Traefik: plugin + middlewares -------------------------------------
     # The plugin is a local plugin: Traefik looks for its source in
     # <workingDirectory>/plugins-local/src/<moduleName>, and the NixOS module
@@ -254,47 +435,71 @@ in
     services.traefik.staticConfigOptions = {
       experimental.localPlugins.sablier.moduleName = pluginName;
       entryPoints.web.address = "127.0.0.1:${toString cfg.front.port}";
+      # Health endpoint of the front, at /ping on that entrypoint, answered by
+      # Traefik itself BEFORE any router: a Pangolin target needs a healthcheck
+      # that succeeds (a target with hcEnabled=false and a stale "unhealthy"
+      # state is dropped from the server list, "no available server", met on
+      # 05/12/2026). /ping must not go through the sablier middleware, otherwise
+      # the probe would wake the workload every 30 s forever.
+      ping.entryPoint = "web";
     };
 
-    systemd.tmpfiles.rules = [
-      "L+ ${config.services.traefik.dataDir}/plugins-local/src/${pluginName} - - - - ${plugin}"
+    # The plugin source must sit in <dataDir>/plugins-local/src/<module> when
+    # Traefik starts. Two traps met on 05/12/2026, first time the daemon was
+    # enabled:
+    #  1. a systemd.tmpfiles `L+` rule is NOT enough: it lands in 00-nixos.conf
+    #     but the link never appears (Traefik creates the directory itself),
+    #     so the manifest is missing and ALL plugins are disabled;
+    #  2. the link cannot be created by the traefik user either: the parent
+    #     directory is root:root, `ln` fails with EACCES, preStart exits 1 and
+    #     the proxy goes to start-limit-hit (whole tailnet down).
+    # Hence a root ExecStartPre ("+" prefix) that creates and hands over the
+    # tree, then the link, idempotently.
+    # NB: the nixpkgs traefik module hardcodes User=traefik (there is a
+    # `group` option but no `user` one: reading it breaks the eval), so the
+    # owner is spelled out.
+    systemd.services.traefik.serviceConfig.ExecStartPre = lib.mkBefore [
+      "+${pkgs.writeShellScript "traefik-sablier-plugin-link" ''
+        set -eu
+        root=${config.services.traefik.dataDir}/plugins-local
+        install -d -m 0755 "$root/src/github.com/sablierapp"
+        ln -sfn ${plugin} "$root/src/${pluginName}"
+        chown -R traefik:${config.services.traefik.group} "$root"
+      ''}"
     ];
 
     services.traefik.dynamicConfigOptions.http = {
-      middlewares = lib.mapAttrs' (
-        group: svc:
-        lib.nameValuePair "sablier-${group}" {
-          plugin.sablier = {
-            sablierUrl = "http://127.0.0.1:${toString cfg.port}";
-            group = group;
-            sessionDuration = svc.sessionDuration;
-            failOpen = cfg.front.failOpen;
-            dynamic.displayName = svc.displayName;
-          };
-        }
-      ) groups;
+      middlewares =
+        lib.mapAttrs' (
+          group: svc:
+          lib.nameValuePair "sablier-${group}" {
+            plugin.sablier = {
+              sablierUrl = "http://127.0.0.1:${toString cfg.port}";
+              group = group;
+              sessionDuration = svc.sessionDuration;
+              failOpen = cfg.front.failOpen;
+              dynamic.displayName = svc.displayName;
+            };
+          }
+        ) groups
+        # One middleware per group of the systemd instance, pointing at ITS
+        # daemon (10001) and not at the podman one.
+        // lib.mapAttrs' (
+          group: svc:
+          lib.nameValuePair "sablier-sd-${group}" {
+            plugin.sablier = {
+              sablierUrl = "http://127.0.0.1:${toString cfg.systemd.port}";
+              group = group;
+              sessionDuration = svc.sessionDuration;
+              failOpen = cfg.front.failOpen;
+              dynamic.displayName = svc.displayName;
+            };
+          }
+        ) sdGroups;
 
       # Attached to the routers the intra proxy already generated (NixOS merges
       # the two definitions of the same router).
-      routers = lib.mkMerge (
-        lib.mapAttrsToList (
-          name: svc:
-          {
-            "${name}-local".middlewares = [ "sablier-${svc.group}" ];
-            "${name}-intra".middlewares = [ "sablier-${svc.group}" ];
-          }
-          // lib.optionalAttrs (svc.publicHost != null) {
-            # Plain HTTP, loopback only: newt (on this host) proxies the public
-            # name here, and the request keeps its Host header.
-            "${name}-pangolin" = {
-              rule = "Host(`${svc.publicHost}`)";
-              entryPoints = [ "web" ];
-              service = name;
-              middlewares = [ "sablier-${svc.group}" ];
-            };
-          }
-        ) fronted
-      );
+      routers = lib.mkMerge (routersFor "sablier-" fronted ++ routersFor "sablier-sd-" sdFronted);
     };
   };
 }
