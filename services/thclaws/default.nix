@@ -33,7 +33,12 @@
   thclaws = pkgs.callPackage ./package.nix { };
 
   envFile = "/run/thclaws/env";
+  # thClaws itself only listens on loopback: nginx sits in front on PORT and
+  # injects the Hermes Desktop theme (see the vhost below). Keeping the public
+  # port at 8453 means Pangolin/newt, its healthcheck and the tailnet fallback
+  # path need no change.
   port = 8453;
+  internalPort = 18453;
 in {
   # thClaws reads its keys either from the OS keychain (absent in headless), or from
   # environment variables. We extract only marc's three providers from
@@ -86,7 +91,7 @@ in {
       # StateDirectory creates /var/lib/thclaws, but systemd resolves
       # WorkingDirectory at the moment of chdir: we create it explicitly beforehand.
       ExecStartPre = "+${pkgs.coreutils}/bin/mkdir -p /var/lib/thclaws";
-      ExecStart = "${thclaws}/bin/thclaws --serve --port ${toString port} --bind 0.0.0.0";
+      ExecStart = "${thclaws}/bin/thclaws --serve --port ${toString internalPort} --bind 127.0.0.1";
       Restart = "always";
       RestartSec = 5;
       TimeoutStopSec = 20;
@@ -98,6 +103,59 @@ in {
       PrivateTmp = true;
       ProtectHome = false;
       ProtectSystem = false;
+    };
+  };
+
+  # Hermes Desktop theme. thClaws has no theme hook and no custom-CSS setting:
+  # its whole palette lives in `:root[data-theme=dark]{--bg-primary:...}` inside
+  # the binary's single HTML document. So nginx rewrites that one document on
+  # the fly and links a stylesheet we own; no file of the package is patched and
+  # an upstream bump cannot break the theme.
+  #
+  # Same technique as modules/nixos/nginx/adguard-theme. Two pitfalls:
+  #   - the anchor must NOT be `</head>`: the JS bundle is one huge module
+  #     script inside <head> and contains its own "</head>" template strings, so
+  #     a </head> filter rewrites a JS literal and silently does nothing;
+  #   - Accept-Encoding must be stripped upstream, otherwise thClaws answers
+  #     gzipped and sub_filter has nothing to match.
+  services.nginx.virtualHosts."thclaws" = {
+    # TLS is terminated by Pangolin/newt: plain HTTP here. Same shape as
+    # modules/nixos/nginx/adguard-theme (no IPv6 listen: nothing reaches it).
+    listen = [
+      {
+        addr = "0.0.0.0";
+        port = port;
+        ssl = false;
+      }
+    ];
+
+    locations = {
+      "/" = {
+        proxyPass = "http://127.0.0.1:${toString internalPort}";
+        # chat + terminal are WebSockets; without this the UI stays mute.
+        proxyWebsockets = true;
+        extraConfig = ''
+          # thClaws refuses a non-loopback Host AND Origin ("403 non-loopback
+          # Host/Origin"): it guards against DNS rebinding and cross-site WS
+          # hijacking. Bound to 127.0.0.1 it only trusts localhost, so nginx
+          # rewrites both headers. These override the ones set by
+          # recommendedProxySettings / sent by the browser.
+          proxy_set_header Host "127.0.0.1:${toString internalPort}";
+          proxy_set_header Origin "http://127.0.0.1:${toString internalPort}";
+          proxy_set_header Accept-Encoding "";
+          sub_filter_once on;
+          sub_filter '<meta charset="UTF-8" />' '<link rel="stylesheet" href="/__hermes-desktop.css"><meta charset="UTF-8" />';
+        '';
+      };
+
+      # Served by nginx from the repo, not by thClaws.
+      "= /__hermes-desktop.css" = {
+        alias = ./hermes-desktop.css;
+        extraConfig = ''
+          default_type text/css;
+          add_header Cache-Control "max-age=600";
+        '';
+      };
     };
   };
 }

@@ -96,6 +96,12 @@ in {
         "Technical Concepts Ltd 32S331 Unknown" = {
           scale = 1.5;
         };
+
+        # Physical HDMI monitor of tower (Beyond TV 4K): scale 1 renders 3840x2160
+        # worth of pixels, UI text becomes unreadable.
+        "HDMI-A-1" = {
+          scale = 2;
+        };
       };
 
       prefer-no-csd = true; # no bar
@@ -234,6 +240,23 @@ in {
         {
           matches = [{app-id = "Spotify";}];
           open-on-workspace = "3";
+        }
+        # Workspace stack: one row per kind of work. 1 terminals, 2 Zen,
+        # 3 agent harnesses, 4 agent-driven browsers.
+        {
+          matches = [
+            # Hermes Desktop: Electron sets its app_id to the StartupWMClass of
+            # the XDG entry, com.nousresearch.hermes.
+            {app-id = "(?i)^(com\\.nousresearch\\.)?hermes";}
+            # thClaws shell: Gtk.Application app_id == desktop file id.
+            {app-id = "(?i)^(com\\.marcpartensky\\.)?thclaws";}
+          ];
+          open-on-workspace = "3";
+        }
+        {
+          # Ungoogled-Chromium, the browser Hermes drives over CDP.
+          matches = [{app-id = "^chromium-browser";}];
+          open-on-workspace = "4";
         }
         {
           matches = [{is-active = false;}];

@@ -1,0 +1,43 @@
+/* thClaws palette, copied verbatim from the macOS shell
+   /Users/marc/git/thclaws-mac/Sources/main.swift (themeCSS), so tower and the
+   Mac render the same colours: canvas #151515, chrome #1a1a1a, text
+   #c7c7c7/#878787, lavender accent #c5a8f2, destructive #cf2d56.
+
+   thClaws exposes its palette as CSS custom properties: remapping them reskins
+   the whole UI without touching the served bundle. The macOS shell injects this
+   block at document end with WKUserScript; on tower the same sheet is injected
+   by WebKitGTK (UserContentManager.add_style_sheet), which is why every
+   declaration is !important and the selectors cover the light theme too.
+
+   Keep the two copies in sync by hand. nginx also injects
+   services/thclaws/hermes-desktop.css on the served page; this sheet wins (it
+   is a USER style sheet), which is what the Mac does as well. */
+:root, :root[data-theme="dark"], :root[data-theme="light"] {
+  color-scheme: dark !important;
+  --bg-primary: #151515 !important;
+  --bg-secondary: #1a1a1a !important;
+  --bg-tertiary: #232323 !important;
+  --border: #2c2a2f !important;
+  --text-primary: #c7c7c7 !important;
+  --text-secondary: #878787 !important;
+  --accent: #c5a8f2 !important;
+  --accent-dim: #a888e0 !important;
+  --accent-fg: #151515 !important;
+  --danger: #cf2d56 !important;
+  --warning: #e5c07b !important;
+  --terminal-bg: #151515 !important;
+  --terminal-fg: #c7c7c7 !important;
+  --modal-backdrop: #000000d9 !important;
+  --chat-user-bg: #2c2a2f !important;
+  --chat-user-fg: #c7c7c7 !important;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif !important;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace !important;
+  --radius-sm: 0.375rem !important;
+  --radius-md: 0.5rem !important;
+  --radius-lg: 0.625rem !important;
+}
+::selection { background: #c5a8f255 !important; color: #c7c7c7 !important; }
+/* xterm hardcodes its own background; align the terminal with the canvas. */
+.xterm, .xterm-viewport, .xterm-scrollable-element, .xterm-screen {
+  background-color: #151515 !important;
+}

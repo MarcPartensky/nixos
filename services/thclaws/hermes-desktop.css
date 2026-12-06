@@ -1,0 +1,67 @@
+/* Hermes Desktop theme for the thClaws webapp.
+ *
+ * Palette sampled pixel-by-pixel from the Hermes Desktop macOS window:
+ *   canvas #151515, chrome/sidebar #1a1a1a, status bar #131313,
+ *   primary text #c7c7c7, secondary text #878787,
+ *   lavender accent #c5a8f2 (the desktop composer focus ring is that exact
+ *   colour), destructive #cf2d56 (desktop --dt-destructive).
+ *
+ * thClaws renders its whole UI through these CSS variables (inline styles and
+ * Tailwind both read them), so the theme is a variable remap: no thClaws file
+ * is modified, and an upstream upgrade cannot break it.
+ *
+ * Specificity: thClaws ships its own CSS as a JS string that it injects into
+ * the document *after* this stylesheet loads, as `:root,:root[data-theme=dark]`
+ * -> (0,2,0). `html:root[...]` is (0,2,1) and wins the cascade.
+ *
+ * Scope: dark theme only. The light theme keeps the upstream palette.
+ */
+
+html:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-primary: #151515;
+  --bg-secondary: #1a1a1a;
+  --bg-tertiary: #232323;
+  --border: #2c2a2f;
+
+  --text-primary: #c7c7c7;
+  --text-secondary: #878787;
+
+  --accent: #c5a8f2;
+  --accent-dim: #a888e0;
+  --accent-fg: #151515;
+
+  --danger: #cf2d56;
+  --warning: #e5c07b;
+
+  --terminal-bg: #151515;
+  --terminal-fg: #c7c7c7;
+
+  --modal-backdrop: #000000d9;
+
+  /* thClaws paints user turns in a saturated green bubble; Hermes Desktop
+   * keeps every surface neutral and reserves lavender for accents only. */
+  --chat-user-bg: #2c2a2f;
+  --chat-user-fg: #c7c7c7;
+
+  /* Same UI stack as the desktop app; JetBrains Mono first for code. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    system-ui, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas,
+    monospace;
+
+  /* Hermes Desktop panels are a touch rounder than thClaws' defaults. */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+}
+
+/* The "running session" chip in the tab bar hardcodes thClaws' teal as an
+ * inline style (rgba(95,179,179,...)), so it survives the variable remap.
+ * Inline styles need !important to be overridden. */
+html:root[data-theme="dark"] .running-chip {
+  background: color-mix(in srgb, var(--accent) 15%, transparent) !important;
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent) !important;
+  color: var(--accent) !important;
+}
