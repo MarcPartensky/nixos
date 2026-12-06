@@ -44,12 +44,21 @@
   karaoke = "http://127.0.0.1:5199";                 # karaoke app
   kasm = "http://127.0.0.1:8288";                    # kasm desktop
   legal = "http://127.0.0.1:8077";                   # legal pages
+  # Matrix (Synapse, services/matrix). The backend is Synapse's own client API
+  # port, so `https://matrix` is a real homeserver URL for a tailnet client
+  # (Element: homeserver https://matrix, user id stays @x:matrix.marcpartensky.com).
+  # The public name matrix.marcpartensky.com is untouched: it stays the Pangolin
+  # resource, and the server_name above cannot change anyway.
+  matrix = "http://127.0.0.1:8008";                   # matrix-synapse (client API)
   mesh = "http://127.0.0.1:9140";                    # mesh dashboard
   mnemo = "http://127.0.0.1:9152";                   # mnemo (retention engine)
   music = "http://127.0.0.1:8099";                   # aonsoku -> navidrome
   navidrome = "http://127.0.0.1:4533";               # navidrome API
   notebook = "http://127.0.0.1:8556";                # open-notebook
   octo = "http://127.0.0.1:5274";                  
+  # Paperclip (agent orchestration, services/paperclip). `paperclip` is also the
+  # short name of the Sablier door (frontedServices.paperclip).
+  paperclip = "http://127.0.0.1:3100";
   radarr = "http://127.0.0.1:8086";                
   s = "http://127.0.0.1:8097";                       # shlink (liens courts)
   shlink = "http://127.0.0.1:8100";                  # shlink web client
