@@ -14,28 +14,9 @@ let
   browserBinary = "${browser.package}/${browser.binary}";
 
   # --- extensions -------------------------------------------------------
-  # CRX files come from the Web Store update service, pinned by hash. The
-  # prodversion only selects which build the service hands out; the hash is
-  # bound to it, so both move together.
-  crxProdVersion = "154.0.8037.57";
-  crxUrl = id: lib.concatStrings [
-    "https://clients2.google.com/service/update2/crx?response=redirect"
-    "&os=linux&arch=x86_64&os_arch=x86_64&nacl_arch=x86_64&prod=chromiumcrx"
-    "&prodchannel=unknown&prodversion=${crxProdVersion}&acceptformat=crx2,crx3"
-    "&x=id%3D${id}%26uc"
-  ];
-
-  extensionDirs = map (ext:
-    pkgs.runCommand "chromium-ext-${ext.name}" {
-      nativeBuildInputs = [ pkgs.python3 ];
-      src = pkgs.fetchurl {
-        url = crxUrl ext.id;
-        inherit (ext) hash;
-        name = "${ext.name}.crx";
-      };
-    } ''
-      python3 ${./crx2dir.py} "$src" "$out" ${ext.id}
-    '') extensions;
+  # Built by ./extension-dirs.nix so any other Chromium can reuse the exact
+  # same set.
+  extensionDirs = import ./extension-dirs.nix { inherit pkgs extensions; };
 
   # --- theme ------------------------------------------------------------
   # Catppuccin Mocha, lavender accent (marc's theme everywhere). Chromium

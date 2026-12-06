@@ -72,6 +72,8 @@ in {
           options = {
             name = lib.mkOption { type = lib.types.str; };
             id = lib.mkOption { type = lib.types.str; };
+            version = lib.mkOption { type = lib.types.str; };
+            url = lib.mkOption { type = lib.types.str; };
             hash = lib.mkOption { type = lib.types.str; };
           };
         });

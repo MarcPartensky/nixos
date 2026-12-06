@@ -75,13 +75,16 @@ in {
         options = {
           name = lib.mkOption { type = lib.types.str; };
           id = lib.mkOption { type = lib.types.str; };
+          version = lib.mkOption { type = lib.types.str; };
+          url = lib.mkOption { type = lib.types.str; };
           hash = lib.mkOption { type = lib.types.str; };
         };
       });
       default = import ./extensions.nix;
       description = ''
         Chrome Web Store extensions to load, the Chrome side of marc's Zen
-        addons. Adding one needs its ID and the CRX hash.
+        addons. Adding one needs its ID, its versioned Web Store blob URL and
+        the hash of that blob.
       '';
     };
 
