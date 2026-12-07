@@ -2,13 +2,20 @@
   # gammastep has no IP-based provider: redshift/gammastep only know a fixed
   # latitude/longitude, or GeoClue2, which locates through a WiFi-scan database
   # and a session agent that this session does not run. The screen therefore
-  # follows the location of the public IP: a move or a trip never leaves the
-  # night ramp on the coordinates of the old city. ipapi.co answers
-  # "lat,lon"; gammastep wants "lat:lon".
+  # follows the location of the public IP, so a move or a trip never leaves the
+  # night ramp on the coordinates of the old city.
+  #
+  # Both providers answer "lat,lon" (ipinfo through /loc, ipapi through
+  # /latlong) and gammastep wants "lat:lon". ipapi answers 429 once a machine
+  # has asked it too often, hence a second provider before the cached answer.
   ipLocation = pkgs.writeShellApplication {
     name = "gammastep-ip";
     runtimeInputs = [pkgs.curl pkgs.gammastep];
     text = ''
+      providers=(
+        https://ipinfo.io/loc
+        https://ipapi.co/latlong/
+      )
       # Last known good location, so a login without network still has one.
       cache="''${XDG_CACHE_HOME:-$HOME/.cache}/gammastep/location"
       fallback="40.68,-74.00" # NYC, overwritten by the first successful query
@@ -20,14 +27,19 @@
         esac
       }
 
-      loc="$(curl -fsS --max-time 8 https://ipapi.co/latlong/ || true)"
-      if is_coords "$loc"; then
-        mkdir -p "$(dirname "$cache")"
-        printf '%s\n' "$loc" >"$cache"
-      elif [ -r "$cache" ]; then
-        loc="$(cat "$cache")"
-      else
-        loc=""
+      loc=""
+      for url in "''${providers[@]}"; do
+        answer="$(curl -fsS --max-time 8 "$url" 2>/dev/null | tr -d '[:space:]' || true)"
+        if is_coords "$answer"; then
+          loc="$answer"
+          mkdir -p "$(dirname "$cache")"
+          printf '%s\n' "$loc" >"$cache"
+          break
+        fi
+      done
+
+      if [ -z "$loc" ] && [ -r "$cache" ]; then
+        loc="$(tr -d '[:space:]' <"$cache")"
       fi
       if ! is_coords "$loc"; then loc="$fallback"; fi
 
@@ -42,7 +54,7 @@ in {
     latitude = 40.68;
     longitude = -74.0;
     settings.general = {
-      # Definit la luminosite
+      # Screen brightness of the day and of the night
       brightness-day = 1.0;
       brightness-night = 0.6;
     };
