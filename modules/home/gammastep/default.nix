@@ -1,15 +1,58 @@
-{...}: {
+{config, lib, pkgs, ...}: let
+  # gammastep has no IP-based provider: redshift/gammastep only know a fixed
+  # latitude/longitude, or GeoClue2, which locates through a WiFi-scan database
+  # and a session agent that this session does not run. The screen therefore
+  # follows the location of the public IP: a move or a trip never leaves the
+  # night ramp on the coordinates of the old city. ipapi.co answers
+  # "lat,lon"; gammastep wants "lat:lon".
+  ipLocation = pkgs.writeShellApplication {
+    name = "gammastep-ip";
+    runtimeInputs = [pkgs.curl pkgs.gammastep];
+    text = ''
+      # Last known good location, so a login without network still has one.
+      cache="''${XDG_CACHE_HOME:-$HOME/.cache}/gammastep/location"
+      fallback="40.68,-74.00" # NYC, overwritten by the first successful query
+
+      is_coords() {
+        case "$1" in
+          [0-9-]*,[0-9.-]*) return 0 ;;
+          *) return 1 ;;
+        esac
+      }
+
+      loc="$(curl -fsS --max-time 8 https://ipapi.co/latlong/ || true)"
+      if is_coords "$loc"; then
+        mkdir -p "$(dirname "$cache")"
+        printf '%s\n' "$loc" >"$cache"
+      elif [ -r "$cache" ]; then
+        loc="$(cat "$cache")"
+      else
+        loc=""
+      fi
+      if ! is_coords "$loc"; then loc="$fallback"; fi
+
+      exec gammastep -c ${config.xdg.configHome}/gammastep/config.ini -l "''${loc/,/:}"
+    '';
+  };
+in {
   services.gammastep = {
     enable = true;
+    # Fallback coordinates only; the live ones are resolved from the IP below.
     provider = "manual";
-    latitude = 48.0;
-    longitude = 2.0;
-    settings = {
-      general = {
-        # Definit la luminosite
-        brightness-day = 1.0;
-        brightness-night = 0.6;
-      };
+    latitude = 40.68;
+    longitude = -74.0;
+    settings.general = {
+      # Definit la luminosite
+      brightness-day = 1.0;
+      brightness-night = 0.6;
     };
+  };
+
+  systemd.user.services.gammastep.Service = {
+    ExecStart = lib.mkForce "${ipLocation}/bin/gammastep-ip";
+    # Re-resolve the IP every 6 h: a move would otherwise keep the previous
+    # city's sun until the next login (RuntimeMaxSec ends the unit and the
+    # module's Restart=on-failure brings it back with fresh coordinates).
+    RuntimeMaxSec = "6h";
   };
 }
