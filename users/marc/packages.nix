@@ -223,7 +223,7 @@ in {
     builtins.elem (lib.getName pkg) [
       "claude-code"
       "spotify"
-      # "cursor"
+      "cursor" # code-cursor installs lib.getName "cursor"
       # "harmonoid"
       "steam-run"
       "steam-unwrapped"
