@@ -11,6 +11,14 @@ keys:
   - &laptop age1mxdsyddxl2p854hhulg9vwt7t36fy9z9jyudfdxujkacgfcp55uq9taurs
 
 creation_rules:
+  # Personal Vault (services/personal-vault, aivault.marcpartensky.com): one
+  # `env` value holding the session secret, the OIDC client secret of the
+  # "aivault" Zitadel app and the bootstrap token. Tower only: the pod runs
+  # there and the file is read by a root unit.
+  - path_regex: secrets/personal-vault\.yml$
+    key_groups:
+      - age:
+          - *tower
   # arr-mcp (services/arr-mcp): Radarr/Sonarr/Prowlarr/Jellyfin API keys and
   # MCP token. The container and hermes run on tower; no fallback
   # host decrypts this file (do not import it elsewhere).
@@ -85,6 +93,22 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # Certificates of that same CA: PUBLIC material (a root certificate is meant
+  # to be published), but marc does not want them in plaintext in the repo.
+  # They cannot feed security.pki.certificateFiles: that option is baked into
+  # the cacert derivation at BUILD time, so a sops path there fails the build.
+  # Hence the modules render them at activation and install the trust at
+  # runtime (modules/nixos/intra-ca-trust.nix). The root is needed by every
+  # client of the short names (tower, laptop, deck, mac), the intermediate by
+  # tower only, which signs the leaves.
+  - path_regex: secrets/intra-ca-certs\.yml$
+    key_groups:
+      - age:
+          - *tower
+          - *deck
+          - *deck-host
+          - *laptop
+          - *mac
   # ygg-mesh network (services/ygg-mesh): password common to the machines
   # that are members of the mesh. Same recipients as common.yml, without the mac.
   - path_regex: secrets/ygg-mesh\.yml$
@@ -234,6 +258,33 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # SECOND Gemini key (11/12/2026): Google AI Studio key of marc's YouTube
+  # account, pooled next to the first one so the free-tier quota of two
+  # accounts is available. Consumed by the built-in gemini provider as
+  # GEMINI_API_KEY (dotenv content, merged into $HERMES_HOME/.env by the
+  # module); the credential pool treats GOOGLE_API_KEY and GEMINI_API_KEY as
+  # two distinct entries. Recipients: tower (renders it) AND mac, so marc can
+  # still recover a personal credential if tower is lost.
+  - path_regex: secrets/hermes-gemini-ytb\.yml$
+    key_groups:
+      - age:
+          - *tower
+          - *mac
+  # The five extra free-tier Gemini accounts (garageisep, numeris,
+  # partenskymarc, juniorisep, gptl44) deliberately have NO sops file and no
+  # creation_rule here: they are runtime credentials of the credential pool
+  # (`hermes auth add gemini --type api-key`, stored in auth.json), archived as
+  # secure notes in the agent's Vaultwarden. Two canonical keys stay in sops
+  # above because a rebuild must restore the agent without a human.
+  # AI gateway added to hermes as an extra provider (06/12/2026): NanoGPT
+  # (custom provider, env NANOGPT_API_KEY). PREPAID account: nothing is billed
+  # until marc tops it up, so the file starts with an inert placeholder and
+  # only needs a value once the key exists. Tower only: the agent pays from
+  # there, a fallback host does not.
+  - path_regex: secrets/hermes-nanogpt\.yml$
+    key_groups:
+      - age:
+          - *tower
   # LLM usage dashboard (services/usage-dashboard): OpenRouter management key
   # (read-only, analytics) + inference key (real-time usage) + Moonshot
   # key (balance of the kimi direct provider).
@@ -339,6 +390,26 @@ creation_rules:
           - *laptop
           - *anywhere
           - *mac
+  # Agent-LOCAL tokens that used to sit in plaintext files under
+  # /var/lib/hermes/.hermes (matrix-token, podcast-hub-token, mnemo-token,
+  # simplefin-access-url, homarr key, partiful refresh token). sops-nix writes
+  # them back AT those historical paths (sops.secrets.<n>.path), so the skills
+  # and helper scripts that open the path keep working. Tower + laptop: both
+  # can run the gateway and the podcast helpers.
+  - path_regex: secrets/hermes-local\.yml$
+    key_groups:
+      - age:
+          - *tower
+          - *laptop
+  # Auth gate of the Hermes Mobile backend (services/hermes-mobile), one key
+  # holding the whole dotenv (HERMES_DASHBOARD_PUBLIC_URL + BASIC_AUTH_* +
+  # SESSION_TOKEN) that used to be the plaintext file
+  # /var/lib/hermes/.hermes/mobile-serve.env. Tower only: that unit exists only
+  # there.
+  - path_regex: secrets/hermes-mobile\.yml$
+    key_groups:
+      - age:
+          - *tower
   # OIDC secrets of the apps migrated to a DEDICATED ZITADEL PROJECT (one project per
   # app, cf. services/*/default.nix): each app has its own Zitadel client,
   # hence its own secret. tower hosts Gitea/Nextcloud/Immich, anywhere
@@ -445,6 +516,36 @@ creation_rules:
   # needed), same rule as secrets/firefox-sync.yml. Tower only: the service and
   # its Postgres live there.
   - path_regex: secrets/zipline\.yml$
+    key_groups:
+      - age:
+          - *tower
+  # Hugues's Windows PC (services/hermes -> hugues-vnc-tunnel, and the KasmVNC
+  # viewer in profiles/tower): the VNC password of the TightVNC server that
+  # mirrors the console of his PC. Written from tower with the PUBLIC age key
+  # alone. Tower only: that is the machine holding the tunnel and the viewer.
+  - path_regex: secrets/hugues\.yml$
+    key_groups:
+      - age:
+          - *tower
+
+  # Remote coupe-circuit of Hugues's PC (services/hugues-switch): token of the
+  # PC's loopback API (8099, behind the reverse tunnel 2284), PBKDF2 hash of the
+  # password the phone app logs in with, and the DEDICATED ssh key of the
+  # tower -> VPS forward. Written from tower with the PUBLIC age key alone.
+  # Tower only: the relay and the forward live there.
+  - path_regex: secrets/hugues-switch\.yml$
+    key_groups:
+      - age:
+          - *tower
+  - path_regex: secrets/personal-vault-owner\.yml$
+    key_groups:
+      - age:
+          - *tower
+  # ElevenReader (elevenreader.io): the Firebase refresh token of marc's reader
+  # account. No service consumes it (ElevenReader has no official API); it is
+  # kept here as the durable copy, the operational copy lives in the agent's
+  # Vaultwarden. Written from tower with the PUBLIC age key alone. Tower only.
+  - path_regex: secrets/elevenreader\.yml$
     key_groups:
       - age:
           - *tower
