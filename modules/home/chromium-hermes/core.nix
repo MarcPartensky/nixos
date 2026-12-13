@@ -18,6 +18,54 @@ let
   # same set.
   extensionDirs = import ./extension-dirs.nix { inherit pkgs extensions; };
 
+  # --- extension settings -----------------------------------------------
+  # The declared per-extension preferences, rendered once: seed.py reads them as
+  # JSON, so extensions.nix stays the only place a setting is written and the
+  # script itself knows no particular extension.
+  declaredSettings = pkgs.writeText "chromium-hermes-extensions.json" (builtins.toJSON (map (ext: {
+    inherit (ext) name id probe;
+    settings = ext.settings or { };
+  }) extensions));
+
+  # The only writer of extension preferences (./seed.py): `apply` writes the
+  # declared keys and reads them back, `check` exits 1 on drift, `dump` prints
+  # what the browser really holds -- the measurement the values in
+  # extensions.nix come from.
+  seeder = pkgs.writeShellScriptBin "chromium-hermes-extseed" ''
+    exec ${pkgs.python3}/bin/python3 ${./seed.py} \
+      --declared ${declaredSettings} \
+      --port "''${CHROMIUM_HERMES_PORT:-${toString port}}" \
+      --profile "''${CHROMIUM_HERMES_PROFILE:-${profileDir}}" \
+      "$@"
+  '';
+
+  # Applies the declared settings. Without arguments it only runs when the
+  # declaration changed since the last success -- the stamp is the hash of the
+  # rendered JSON, so a rebuild that touches a `settings` block re-applies on the
+  # next tick, and an unchanged config costs nothing (no page opened, no tab
+  # flashed). `--force` skips that gate: chromium-hermes-ensure passes it when it
+  # has just started the browser, so a UI change made in the meantime is reverted
+  # at every fresh session.
+  applySettings = pkgs.writeShellScriptBin "chromium-hermes-extseed-if-changed" ''
+    set -uo pipefail
+    stamp="''${XDG_STATE_HOME:-$HOME/.local/state}/chromium-hermes/extseed.sha256"
+    force=0
+    for argument in "$@"; do
+      [ "$argument" = "--force" ] && force=1
+    done
+    ${pkgs.coreutils}/bin/mkdir -p "$(${pkgs.coreutils}/bin/dirname "$stamp")"
+    want="$(${pkgs.coreutils}/bin/sha256sum ${declaredSettings} | ${pkgs.coreutils}/bin/cut -d' ' -f1)"
+    if [ "$force" = 0 ] && [ "$(${pkgs.coreutils}/bin/cat "$stamp" 2>/dev/null || true)" = "$want" ]; then
+      exit 0
+    fi
+    if ${seeder}/bin/chromium-hermes-extseed apply; then
+      printf '%s\n' "$want" > "$stamp"
+    else
+      echo "chromium-hermes: declared extension settings NOT applied (will retry)" >&2
+      exit 1
+    fi
+  '';
+
   # --- theme ------------------------------------------------------------
   # Catppuccin Mocha, lavender accent (marc's theme everywhere). Chromium
   # derives the ID of an unpacked extension from its path, so the theme has
@@ -134,6 +182,7 @@ let
 
     if $curl -fsS "$base/json/version" >/dev/null 2>&1 && ! grep -q "Extension error" "$log" 2>/dev/null; then
       echo "chromium-hermes already up, CDP on $base/json/version"
+      ${applySettings}/bin/chromium-hermes-extseed-if-changed || true
       exit 0
     fi
     if grep -q "Extension error" "$log" 2>/dev/null; then
@@ -155,6 +204,7 @@ let
     for _ in $(seq 1 60); do
       if $curl -fsS "$base/json/version" >/dev/null 2>&1; then
         echo "chromium-hermes started, CDP on $base/json/version"
+        ${applySettings}/bin/chromium-hermes-extseed-if-changed --force || true
         exit 0
       fi
       sleep 0.5
@@ -163,5 +213,5 @@ let
     exit 1
   '';
 in {
-  inherit extensionDirs themeManifest themeStoreDir flags hermesLog launcher ensure;
+  inherit extensionDirs declaredSettings seeder applySettings themeManifest themeStoreDir flags hermesLog launcher ensure;
 }

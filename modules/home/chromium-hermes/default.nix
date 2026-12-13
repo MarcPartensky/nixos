@@ -71,20 +71,13 @@ in {
     };
 
     extensions = lib.mkOption {
-      type = lib.types.listOf (lib.types.submodule {
-        options = {
-          name = lib.mkOption { type = lib.types.str; };
-          id = lib.mkOption { type = lib.types.str; };
-          version = lib.mkOption { type = lib.types.str; };
-          url = lib.mkOption { type = lib.types.str; };
-          hash = lib.mkOption { type = lib.types.str; };
-        };
-      });
+      type = lib.types.listOf (import ./extension-type.nix { inherit lib; });
       default = import ./extensions.nix;
       description = ''
         Chrome Web Store extensions to load, the Chrome side of marc's Zen
-        addons. Adding one needs its ID, its versioned Web Store blob URL and
-        the hash of that blob.
+        addons, with the preferences this config owns. Adding one needs its ID,
+        its versioned Web Store blob URL, the hash of that blob, and a probe
+        page when it declares settings.
       '';
     };
 
@@ -118,7 +111,7 @@ in {
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
-      home.packages = [ cfg.package core.launcher core.ensure ];
+      home.packages = [ cfg.package core.launcher core.ensure core.seeder ];
 
       home.file.".local/share/chromium-hermes/theme/manifest.json".text = core.themeManifest;
 

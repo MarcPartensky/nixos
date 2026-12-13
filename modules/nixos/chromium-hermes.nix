@@ -68,15 +68,7 @@ in {
       };
 
       extensions = lib.mkOption {
-        type = lib.types.listOf (lib.types.submodule {
-          options = {
-            name = lib.mkOption { type = lib.types.str; };
-            id = lib.mkOption { type = lib.types.str; };
-            version = lib.mkOption { type = lib.types.str; };
-            url = lib.mkOption { type = lib.types.str; };
-            hash = lib.mkOption { type = lib.types.str; };
-          };
-        });
+        type = lib.types.listOf (import ../home/chromium-hermes/extension-type.nix { inherit lib; });
         default = import ../home/chromium-hermes/extensions.nix;
         description = "Chrome Web Store extensions to load (shared with the macOS side).";
       };
@@ -106,7 +98,7 @@ in {
 
     (lib.mkIf browserCfg.enable {
       # The launcher pulls the browser, the theme and the extensions in.
-      environment.systemPackages = [ core.launcher core.ensure ];
+      environment.systemPackages = [ core.launcher core.ensure core.seeder ];
 
       systemd.tmpfiles.rules = [
         "d ${cfg.homeDirectory}/.local/share/chromium-hermes 0755 ${browserCfg.user} users -"

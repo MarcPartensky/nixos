@@ -6,7 +6,7 @@
 #   loopback, on the Mac side: modules/home-mac/firefox-hermes).
 # - bitwarden.nix: hermes user's `bw` CLI, "bitwarden" backend of the
 #   Hermes browser vault (browser_vault), pointed at tower's
-#   Vaultwarden (vault.marcpartensky.com).
+#   Vaultwarden (vault.intra.marcpartensky.com).
 #
 # Outside this folder, as they are tied to other stacks: services/firefox-mcp
 # (tower's headless LibreWolf) and modules/nixos/kasmvnc-chrome-cdp.nix (the

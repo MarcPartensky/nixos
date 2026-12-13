@@ -5,10 +5,11 @@
 # through the conversation: Hermes asks for it in a masked prompt (bw unlock
 # --passwordenv), the session token stays in memory.
 #
-# - Server: https://vault.marcpartensky.com (tower's Vaultwarden). The 2026
-#   CLI refuses any http server, so no direct 127.0.0.1:8222;
-#   the API must be reachable without the Pangolin SSO (bypass rules
-#   on /api, /identity, /notifications of the Pangolin resource).
+# - Server: https://vault.intra.marcpartensky.com (Vaultwarden on the VPS,
+#   proxied by tower's internal proxy). The 2026 CLI refuses any http server, so
+#   no direct 100.64.0.1:8222. The intra twin is used because the Node runtime
+#   of `bw` trusts its own bundled roots: the internal CA that signs the short
+#   name `vault` would be rejected.
 # - Initial login, only once, by marc: `sudo -u hermes bw login`.
 # - users.users.hermes.packages rather than environment.systemPackages: tool
 #   specific to the agent, and the addition does not restart hermes-agent.
@@ -16,7 +17,7 @@
   pkgs,
   ...
 }: let
-  server = "https://vault.marcpartensky.com";
+  server = "https://vault.intra.marcpartensky.com";
   bw = "${pkgs.bitwarden-cli}/bin/bw";
 in {
   users.users.hermes.packages = [pkgs.bitwarden-cli];
