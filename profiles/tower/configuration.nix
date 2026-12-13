@@ -348,6 +348,9 @@ in {
     # The workers run on deck / anywhere and take the jobs from the
     # same database via the tailnet. tower does NOT host a worker: it stays free.
     ../../services/windmill
+    # The k3s app of the windmill server, tower only: services/windmill/default.nix
+    # defines no k3sApps, because the worker hosts do not declare that option.
+    ../../services/windmill/k3s.nix
     # Personal F-Droid repo (fdroid.marcpartensky.com): the release APKs of
     # marc's apps, addable in Droidify. See services/fdroid-repo.
     ../../services/fdroid-repo

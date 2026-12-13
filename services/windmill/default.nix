@@ -115,26 +115,8 @@ in
     systemd.tmpfiles.rules = [ "d ${stateDir} 0755 root root -" ];
 
     # ── Containers ────────────────────────────────────────────────────────
-    # tower (role = server) runs in k3s: the cluster already exists there, and
-    # the rootful podman layer is being folded into it. The other hosts
-    # (deck/anywhere/laptop, role = worker) keep podman: they have no cluster.
-    services.k3sApps.windmill-server = lib.mkIf (cfg.role == "server" && options ? services.k3sApps) {
-      inherit image;
-      envFiles = [config.sops.templates."windmill.env".path];
-      volumes = ["${stateDir}:/tmp/windmill"];
-      env =
-        {
-          MODE = "server";
-          BASE_URL = cfg.baseUrl;
-          PORT = toString cfg.port;
-        }
-        // lib.optionalAttrs cfg.noAuth {NO_AUTH = "true";};
-      ports = [{containerPort = cfg.port;}];
-      # Postgres on the host loopback, like the podman container: the pod is
-      # host-networked. Ordering only, the server retries its migrations.
-      after = ["windmillFleet-db.service"];
-      limits.memory = "3Gi";
-    };
+    # K3s app on tower: services/windmill/k3s.nix (imported by profiles/tower
+    # alone), because the worker hosts do not declare services.k3sApps.
 
     virtualisation.oci-containers.containers."windmill-${cfg.role}" = lib.mkIf (cfg.role == "worker") {
       inherit image;
