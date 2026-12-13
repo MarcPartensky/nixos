@@ -60,6 +60,7 @@ let
     allow_local=0
     if [ -n "''${NIXOS_ALLOW_LOCAL_BUILD:-}" ]; then allow_local=1; fi
     args=()
+    extra=()
     for a in "$@"; do
       case "$a" in
         --impure|--impure=*)
@@ -81,20 +82,65 @@ let
       if canonical != null then
         ''
           # Activations only from the canonical repo (see `canonical` above).
-          act=""; flake=""; want_flake=0
+          #
+          # `--store-path` is the exception: in that mode nixos-rebuild
+          # evaluates NOTHING and refuses to be combined with --flake, so there
+          # is no flake source to compare with the canonical repo. The tree
+          # soundness is then guaranteed upstream by the fingerprint check of
+          # the `nixos` recipe (services/nixos-prebuild only records a system
+          # path together with the fingerprint of the tree it was built from).
+          # What this wrapper can still check is the SHAPE of the path: a NixOS
+          # system closure of THIS host, never an arbitrary closure.
+          act=""; flake=""; want_flake=0; store_path=""; want_store=0
           for a in "$@"; do
             if [ "$want_flake" = 1 ]; then flake="$a"; want_flake=0; continue; fi
+            if [ "$want_store" = 1 ]; then store_path="$a"; want_store=0; continue; fi
             case "$a" in
+              --store-path) want_store=1 ;;
+              --store-path=*) store_path="''${a#--store-path=}" ;;
               --flake) want_flake=1 ;;
               --flake=*) flake="''${a#--flake=}" ;;
               switch|boot|test|dry-activate) act="$a" ;;
             esac
           done
-          if [ -n "$act" ]; then
+          if [ -n "$act" ] && [ -n "$store_path" ]; then
+            case "$store_path" in
+              *.drv)
+                printf 'REFUSED: --store-path %s is a derivation, not a built system.\n' \
+                  "$store_path" >&2
+                exit 94
+                ;;
+              /nix/store/*-nixos-system-${config.networking.hostName}-*) ;;
+              *)
+                printf 'REFUSED: --store-path %s is not a nixos-system closure of %s.\n' \
+                  "$store_path" '${config.networking.hostName}' >&2
+                exit 94
+                ;;
+            esac
+            # Second condition: the path must be the one services/nixos-prebuild
+            # recorded for the tree named in /var/lib/nixos-prebuild/fp. Without
+            # it, --store-path would be a hole: any closure of this host would
+            # pass the shape check, including one built from a stale copy.
+            recorded="$(cat /var/lib/nixos-prebuild/system 2>/dev/null || true)"
+            if [ "$store_path" != "$recorded" ]; then
+              printf 'REFUSED: --store-path %s is not the system recorded by services/nixos-prebuild (%s).\n' \
+                "$store_path" "''${recorded:-none}" >&2
+              exit 93
+            fi
+            printf 'nixos-rebuild-gated: activating prebuilt %s (no eval)\n' "$store_path" >&2
+            # nixos-rebuild-ng re-execs itself before activating, by building
+            # `config.system.build.nixos-rebuild` -- from `<nixpkgs/nixos>`
+            # when there is no flake, which explodes on this machine because
+            # the pure policy leaves NIX_PATH empty ("file 'nixos-config' was
+            # not found"). Nothing is being built here, so skip the re-exec.
+            extra+=(--no-reexec)
+          elif [ -n "$act" ]; then
             src="''${flake%%#*}"
             ok=1
             case "$src" in
-              "") src=/etc/nixos ;;
+              # No source at all and no prebuilt path: refuse, there is nothing
+              # to trust (`/etc/nixos` is not this repo).
+              "") ok=0 ;;
               path:*) src="''${src#path:}" ;;
               git+file://*) src="''${src#git+file://}"; src="''${src%%\?*}" ;;
               /*|.|./*|..|../*) ;;
@@ -122,15 +168,21 @@ let
       if offload then
         ''
           if [ "$allow_local" = 0 ]; then
-            action=""; have_builders=0; have_maxjobs=0
+            action=""; have_builders=0; have_maxjobs=0; have_storepath=0
             for a in "$@"; do
               case "$a" in
+                --store-path|--store-path=*) have_storepath=1 ;;
                 --builders|--builders=*) have_builders=1 ;;
                 --max-jobs|--max-jobs=*) have_maxjobs=1 ;;
                 switch|boot|test|build|dry-build|dry-activate) action="$a" ;;
               esac
             done
-            if [ -n "$action" ] && [ "$have_builders" = 0 ]; then
+            # Nothing is built when activating a prebuilt system path: probing
+            # ssh builders would only add up to 15 s and could even refuse the
+            # activation (rc 96) for a configuration that needs no builder.
+            if [ -n "$action" ] && [ "$have_storepath" = 1 ]; then
+              :
+            elif [ -n "$action" ] && [ "$have_builders" = 0 ]; then
               # nix-builders-pick logs its probe (headroom, RAM) to stderr: we
               # let it through and only capture the spec on stdout. Store path
               # hardcoded: sudo may restrict the PATH (secure_path).
@@ -168,7 +220,7 @@ let
       printf 'REFUSED: another rebuild has held %s for more than an hour.\n' "$lock" >&2
       exit 98
     fi
-    exec /run/current-system/sw/bin/nixos-rebuild "$@"
+    exec /run/current-system/sw/bin/nixos-rebuild "$@" ''${extra[@]}
   '';
 in
 {

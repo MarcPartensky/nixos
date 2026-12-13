@@ -1,6 +1,7 @@
 {
   pkgs,
   lib,
+  inputs,
   ...
 }:
 let
@@ -14,7 +15,14 @@ let
   };
 in {
   # 1. Enable Niri (handles the installation and the session file)
-  programs.niri.enable = true;
+  # The session launched by SDDM must be the SAME build as the one home-manager
+  # puts in marc's PATH: 26.04 (pkgs.niri) drops virtual-keyboard keys for its
+  # own binds, so a remote session (wayvnc) cannot use the navigation shortcuts.
+  # See the niri-unstable pin in flake.nix.
+  programs.niri = {
+    enable = true;
+    package = inputs.niri.packages.${pkgs.stdenv.hostPlatform.system}.niri-unstable;
+  };
 
   # 2. Configure the Display Manager (SDDM)
   services.displayManager = {

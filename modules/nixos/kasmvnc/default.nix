@@ -410,7 +410,12 @@ let
       resolution:
         width: ${width}
         height: ${height}
-      allow_resize: true
+      # false: with it on, ANY client resizes the X framebuffer to its own
+      # viewport, so a small client (phone, an 800x600 headless browser) shrinks
+      # the desktop and pushes windows placed at a fixed geometry outside the
+      # visible area -- measured 06/12/2026, the TigerVNC mirror window vanished.
+      # Clients scale the 1920x1080 desktop instead (vnc.html?resize=scale).
+      allow_resize: false
       pixel_depth: 24
       # gpu is a SUB-block of desktop (not a top-level key).
       gpu:
