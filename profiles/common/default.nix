@@ -20,9 +20,9 @@ in {
     inputs.home-manager.nixosModules.default
 
     # Root of the tailnet's internal CA (Smallstep, modules/nixos/intra-ca):
-    # signs the short names of the tower proxy (`https://mesh`,
-    # `https://jellyfin`). Public certificate, the root key is on no
-    # machine of the flake.
+    # signs the short names of the tower proxy (`https://vault`, `https://mesh`).
+    # The root certificate itself lives in sops (secrets/intra-ca-certs.yml) and
+    # is rendered at activation; its private key is on no machine of the flake.
     ../../modules/nixos/intra-ca-trust.nix
 
     ../../users.nix

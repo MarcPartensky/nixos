@@ -120,7 +120,14 @@
         port = 8444;
         enableHTTPS = false;
       };
-      settings.restrict-config = toString ./wstunnel-restrictions.yaml;
+      # "${...}" and not `toString`: toString DROPS the string context, so the
+      # file was referenced by an absolute /nix/store/<flake-src>-source path
+      # that nothing kept alive. On tower it worked (the source sits in the
+      # local store); on anywhere the path simply did not exist, and wstunnel
+      # died in a restart loop with "Cannot parse restriction file: No such
+      # file or directory" the moment the system was activated from a foreign
+      # build. Interpolating the path puts the FILE in the closure.
+      settings.restrict-config = "${./wstunnel-restrictions.yaml}";
     };
   };
 
@@ -177,6 +184,19 @@
   # loopback is already in trust and other databases live in the same cluster).
   services.gotify.publishViaNewt = false;
   services.gotify.managePostgresAuth = false;
+
+  # Exit node endpoint = the VPS public IP, not the dashboard hostname.
+  # Why (12/12/2026): the nixpkgs module sets gerbil.base_endpoint to the
+  # dashboard domain, so newt advertises/caches
+  # `pangolin.vps.marcpartensky.com` as the WireGuard endpoint. On tower that
+  # name is answered by AdGuard with the mesh address 100.64.0.3 (tower
+  # itself, services/adguard/tailnet.nix), so newt sent its WireGuard
+  # handshake to itself: wg0 kept no `latest handshake` ever, no byte of the
+  # 100.89.128.0/24 tunnel reached the site, and every proxy resource of the
+  # tower site answered 504/timeout at the edge. A WireGuard endpoint is UDP
+  # and needs no name, so an IP is both simpler and immune to the mesh
+  # rewrite.
+  services.pangolin.settings.gerbil.base_endpoint = "104.129.12.158";
 
   sops.secrets."anthropic_api_key" = {
     sopsFile = ../../secrets/common.yml;
@@ -246,6 +266,16 @@
       AllowTcpForwarding yes
       GatewayPorts no   # if you do not want to expose the port externally
       PermitTunnel yes  # optional, for lower-level tunneling
+      # A reverse tunnel whose client vanishes must DIE, not keep its listening
+      # port: measured on this VPS (13/12/2026), a Mac tunnel session outlived
+      # its client, held 127.0.0.1:2223 for hours, and every connection on it
+      # was closed instantly -- while the Mac's autossh had to keep retrying a
+      # bind that could never succeed. NixOS keeps ClientAliveInterval 0
+      # ("never probe"), so 90 s of silence now ends the session and frees the
+      # port for the client's next attempt. Same pitfall documented for the
+      # Windows tunnels (2280-2282).
+      ClientAliveInterval 30
+      ClientAliveCountMax 3
     '';
   };
 

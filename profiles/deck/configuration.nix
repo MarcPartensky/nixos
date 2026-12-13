@@ -37,8 +37,9 @@
     # services/headscale and services/tailscale).
     ../../services/tailscale
     # Trust in the tailnet's internal CA: without it, the short names of the
-    # tower proxy (`https://mesh`, `https://jellyfin`) fail with
-    # "unable to get local issuer certificate".
+    # tower proxy (`https://vault`, `https://mesh`) fail with
+    # "unable to get local issuer certificate". The certificate comes from sops
+    # (secrets/intra-ca-certs.yml) and is installed at activation.
     ../../modules/nixos/intra-ca-trust.nix
     # Windmill worker: takes jobs from tower's windmill database via the
     # tailnet (Postgres 100.64.0.3:5432, windmill role in scram). No port
@@ -84,6 +85,11 @@
     neovim
     htop
     neovim
+    # Windows VM: qemu + UEFI firmware, and exFAT tools for the microSD that
+    # carries the guest image (the NVMe has no room for it).
+    qemu_kvm
+    OVMF
+    exfatprogs
     (makeDesktopItem {
       name = "return-to-gaming-mode";
       desktopName = "Return to Gaming Mode";
@@ -325,6 +331,46 @@
   # Ollama has no authentication: this port is open on the LAN and the tailnet
   # only, which is how the other deck services are exposed.
   networking.firewall.allowedTCPPorts = [ 11434 ];
+
+  # ========================================================================
+  # WINDOWS GUEST (btsh node): Bluetooth passthrough for qemu
+  # ========================================================================
+  # The guest runs on the Deck only to own the radio: the Deck's Bluetooth chip
+  # is a USB device (AzureWave 13d3:3553), so qemu hands it to the guest with
+  # usb-host and the guest does the BLE work itself, next to the hub.
+  # The image does NOT live here: the 1 TB microSD that was meant to hold it is
+  # dead (writes fail with EIO inside the first MiB, read-back mismatched,
+  # "lost async page write" in the kernel log), and the NVMe has 8 GB free
+  # against a 32 GB image. The disk reaches the guest over NBD from the laptop,
+  # which costs bandwidth but no local storage.
+  systemd.services."bt-passthrough" = {
+    description = "Give hermes write access to the Bluetooth USB radio for qemu";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "bluetooth.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = pkgs.writeShellScript "bt-passthrough" ''
+        set -eu
+        for d in /sys/bus/usb/devices/*; do
+          [ -r "$d/idVendor" ] || continue
+          [ "$(cat "$d/idVendor")" = 13d3 ] || continue
+          [ "$(cat "$d/idProduct")" = 3553 ] || continue
+          bus=$(cat "$d/busnum")
+          num=$(cat "$d/devnum")
+          ${pkgs.coreutils}/bin/chmod 0666 \
+            "/dev/bus/usb/$(printf '%03d' "$bus")/$(printf '%03d' "$num")" || true
+        done
+      '';
+    };
+  };
+
+  # Same rule for the device probed after boot (USB re-enumeration, resume):
+  # mode 0666 on the radio so qemu's usb-host can open it.
+  services.udev.extraRules = ''
+    SUBSYSTEM=="usb", ATTR{idVendor}=="13d3", ATTR{idProduct}=="3553", MODE="0666"
+  '';
+
 
   networking.hostName = "deck";
   system.stateVersion = "26.05";

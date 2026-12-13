@@ -37,6 +37,90 @@
     # closes Plasma with the X server.
     ${pkgs.systemd}/bin/systemctl --user -M ${config.services.kasmvnc.user}@.host stop kasmvnc.service
   '';
+
+  # Screen of Hugues's Windows PC inside the Kasm desktop.
+  #
+  # His PC (HUGUES, Windows 11) runs TightVNC in APPLICATION mode inside its
+  # interactive session 1, which is the only mode that mirrors the CONSOLE:
+  # service mode captures session 0 and hands out a black framebuffer, and RDP
+  # would disconnect him (single-session client Windows) on top of needing his
+  # password. Its RFB server listens on 127.0.0.1:5900 only; tower reaches it
+  # through the ssh tunnel `hugues-vnc-tunnel` (services/hermes), which exposes
+  # it as 127.0.0.1:15900 here.
+  #
+  # The viewer is started by KasmVNC's xstartup prelude (same reason as
+  # chrome-cdp: an XDG autostart entry never runs when the desktop is started
+  # by the Sablier door). Plasma starts first, the viewer opens after 10 s as a
+  # normal 1200x700 WINDOW: fullscreen sat on top of Plasma and ate every click,
+  # which made the desktop unusable. F8 -> Full screen when the big picture is
+  # wanted, F8 -> Exit viewer to drop the mirror.
+  # READ-ONLY on purpose: looking at his screen must never move his mouse.
+  # VNC mirrors shown inside the Kasm desktop: one window per device, each fed
+  # by its own loopback ssh forward (services/hermes/default.nix) so a device
+  # never exposes its RFB server. Adding a device = one more startMirror line.
+  #
+  # Layout on the fixed 1920x1080 desktop (desktop.allow_resize is false, so the
+  # geometry never moves under the windows): Hugues on the left, laptop on the
+  # right. NO -FullScreen anywhere: a fullscreen viewer sits on top of Plasma and
+  # eats every click, marc's desktop becomes unusable (measured the hard way).
+  huguesViewerPrelude = ''
+    # $1 tag for the log, $2 loopback port, $3 window geometry, $4.. vncviewer
+    # arguments of that device (password file, security type, ViewOnly).
+    startMirror() {
+      tag="$1"; port="$2"; geom="$3"; shift 3
+      log="$HOME/.cache/hermes-vnc-$tag.log"
+      # A window the USER closed stays closed: relaunch only while the tunnel
+      # itself is down, which is exactly the case where the window was useless
+      # (measured 06/12/2026: Hugues's PC slept, the viewer exited and the
+      # mirror never came back until the desktop was restarted).
+      while :; do
+        ${pkgs.tigervnc}/bin/vncviewer "$@" -Shared -geometry "$geom" "127.0.0.1::$port" >> "$log" 2>&1
+        echo "$(date -Is) viewer exited rc=$?" >> "$log"
+        # Stay closed only when the source is still reachable (tunnel listening
+        # AND the RFB server answers through it): that is a window marc closed on
+        # purpose. If the forward or the server behind it is gone, the window was
+        # dead anyway, so relaunch until the device comes back.
+        if ${pkgs.iproute2}/bin/ss -ltn 2>/dev/null | grep -q "127.0.0.1:$port" \
+          && timeout 3 ${pkgs.bash}/bin/bash -c ": > /dev/tcp/127.0.0.1/$port" 2>/dev/null; then
+          echo "$(date -Is) source reachable, leaving the window closed" >> "$log"
+          break
+        fi
+        sleep 15
+      done
+    }
+    # Hugues's Windows PC: TightVNC in application mode, -ViewOnly on purpose
+    # (looking at his screen must never move his mouse). Password file obfuscated
+    # by vncpasswd, the plain secret never reaches a command line.
+    (
+      sleep 10
+      pass="''${XDG_RUNTIME_DIR:-/tmp}/hugues-vnc.passwd"
+      if [ -r /run/secrets/hugues-vnc ]; then
+        ( umask 077; ${pkgs.tigervnc}/bin/vncpasswd -f < /run/secrets/hugues-vnc > "$pass" )
+        startMirror hugues 15900 1120x630+20+20 \
+          -passwd "$pass" -SecurityTypes VncAuth -ViewOnly
+      else
+        echo "$(date -Is) secret /run/secrets/hugues-vnc unreadable" \
+          >> "$HOME/.cache/hermes-vnc-hugues.log"
+      fi
+    ) &
+    # The laptop: wayvnc on its niri session, no auth (loopback forward only).
+    # Interactive on purpose, it is marc's own machine and llama-swap lives there.
+    (
+      sleep 12
+      startMirror laptop 15901 740x420+1160+20 -SecurityTypes None
+    ) &
+    # Diagnostic hook: if /tmp/hermes-kasm-proof exists when the session starts,
+    # a full screenshot of the X display lands in /tmp/kasm-hugues-proof.png
+    # (spectacle ships with this desktop, nothing to add).
+    (
+      if [ -e /tmp/hermes-kasm-proof ]; then
+        sleep 25
+        ${pkgs.kdePackages.spectacle}/bin/spectacle -b -n -f -o /tmp/kasm-hugues-proof.png
+        sleep 2
+        chmod 644 /tmp/kasm-hugues-proof.png 2>/dev/null
+      fi
+    ) &
+  '';
 in {
 
   # tower routes the phone's traffic to the internet (exit node) and announces the LAN
@@ -68,6 +152,17 @@ in {
   # ignored it when the home is group-writable (laptop in 2770 -> Permission
   # denied silently, observed on 2026-11-25).
   nix.distributedBuilds = true;
+
+  # Same policy as the deck and the VPS: a weekly GC that keeps two weeks of
+  # rollbacks. Without it the store reached 825 system generations and 460G of
+  # the pool, the root filesystem crossed kubelet's 10% free and k3s evicted
+  # every pod (DiskPressure), which is how the whole grid went dark at once.
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 14d";
+  };
+  nix.optimise.automatic = true;
   nix.buildMachines = [
     {
       hostName = "laptop";
@@ -109,6 +204,10 @@ in {
     # (bridge to /run/hermes-niri/niri.sock, see the module: no chmod of
     # /run/user/1000, which would expose the whole session).
     ../../modules/nixos/niri-ipc-bridge
+    # hermes deploys marc's home-manager profile (niri) itself, without asking
+    # him to run a command: sudo -u marc on the home-manager binary only, no
+    # root, no graphical session needed (see the module for the rationale).
+    ../../modules/nixos/hermes-marc-home
     # Single MCP server: one process for all the home servers, on
     # a loopback URL. Measurement: 8 real servers, 90 tools, 85 MB of RSS,
     # versus 133 processes and 1.7 GB with one process per session. Hermes
@@ -145,17 +244,29 @@ in {
     ../../services/system-health-guard
     # Hermes voice bridge (8999) + Pangolin resource voice.marcpartensky.com.
     ../../services/hermes-voice
+    # Aster (openally.ai): Android device control for Hermes through MCP.
+    # The Node bridge stays on the tailnet (unauthenticated upstream API);
+    # the phone connects to ws://<tailnet-ip>:5987.
+    ../../services/aster
     ../../services/jupyterhub
     ../../services/monero-miner
     # Local Nix binary cache (atticd, disk storage): avoids recompiling
     # the home packages after a GC or a flake update, and feeds the cache
     # via the nix daemon's post-build-hook.
     ../../services/attic
+    # Asynchronous prebuild of this host's configuration (eval + build ahead of
+    # the switch), so `just nixos` only activates a system that is already
+    # built. Pure eval, builds on the laptop/deck builder, never compiles here.
+    ../../services/nixos-prebuild
     # Glances web (htop web, 61208) exposed at proc.marcpartensky.com.
     ../../services/glances
     # Immich (immich.marcpartensky.com, 2283): photos/videos interface of
     # the /home/marc/media/photos tree as a read-only external library.
     ../../services/immich
+    # Single-page account UI of the instance (account.marcpartensky.com, 9182):
+    # every OIDC client points its loginV2 there, so this one form + its
+    # `zaccount_session` cookie answers for every app afterwards.
+    ../../services/zitadel-account-ui
     # single-node k3s, WITHOUT Rancher (2026-11-20): the Rancher chart, its
     # themed nginx front and its Pangolin resource were removed from
     # services/k3s/default.nix. Measurement before removal: 1.5 core continuously
@@ -163,6 +274,10 @@ in {
     # a kine datastore that failed to compact every 5 min. k3s stays
     # in place for the pods API; the datastore was recreated from scratch.
     ../../services/k3s
+    ../../services/k3s-apps
+    # Kubernetes UIs on the tailnet (Headlamp 4466, Radar 9280): phone clients
+    # plus kubenav. Tailnet-only, kubeconfig-mounted, no in-cluster install.
+    ../../services/k8s-ui
     # Internal tailnet TLS proxy: *.intra.marcpartensky.com on 9443,
     # Let's Encrypt wildcard certificate via DNS-01 (see the module).
     ../../services/traefik-intra
@@ -215,6 +330,17 @@ in {
     # swept into one list, all filters (date, time of day, radius around home
     # or office, source, price, headcount, theme, city) applied in the browser.
     ../../services/city-events
+    # Deck <-> kanban bridge (deckbridge.marcpartensky.com, Pangolin SSO): a k3s
+    # pod that keeps Nextcloud Deck board 2 in step with the Hermes kanban board
+    # `todolist`. Imported from the app repo; nothing of it is in the closure.
+    ../../services/deckbridge
+    # Pangolin access board (role.marcpartensky.com, Admin only): people as
+    # cards, roles as stacks, drag and drop; same data over MCP.
+    ../../services/pangolin-access
+    # Matrix client (chat.marcpartensky.com): Cinny, the upstream release bundle
+    # served by nginx on loopback, pointed at the local Synapse. Public, no SSO:
+    # the Matrix login is the auth and it is the only page a capi tile can frame.
+    ../../services/cinny
     # Per-process CPU telemetry (atop 10 s + atop-peaks): tower only,
     # this is where builds and Hermes sessions compete for the CPU.
     ../../services/atop
@@ -247,6 +373,20 @@ in {
     # own repo (/home/marc/git/mnemo); k3s pod + dedicated database come from
     # the module.
     inputs.mnemo.nixosModules.default
+    # Capi (capi.marcpartensky.com): the shell, launcher of the web apps.
+    # Own repo /home/marc/git/capi, imported by the `capi` input of
+    # the flake. It is the single login door (Pangolin SSO on the shell), so
+    # the sub-app frames never show a login form of their own.
+    inputs.capi.nixosModules.default
+    # Kube (kube.marcpartensky.com): the k3s deployment panel, the app that used
+    # to be capi's native K3s panel. Own repo /home/marc/git/kube, imported by
+    # the `kube` input of the flake; systemd unit on tower, loopback 9153.
+    inputs.kube.nixosModules.default
+    inputs.mcpdoc.nixosModules.default
+    # Vault Share (vault-share.marcpartensky.com): the Vaultwarden sharing page
+    # for the Hermes account. Own repo /home/marc/git/vault-share, imported by
+    # the `vault-share` input of the flake; systemd unit on tower, loopback 9162.
+    inputs.vault-share.nixosModules.default
   ];
 
   # hermes drives marc's desktop through niri
@@ -290,6 +430,29 @@ in {
     skipIfFresh = 4;
   };
 
+  # Kube (kube.marcpartensky.com): the cluster panel (Deployments, start / stop
+  # / restart a row, node pool). Extracted from capi, which no longer carries
+  # kubectl. Public door behind the Pangolin SSO; the tailnet twin is what the
+  # capi tile frames.
+  services.kube.enable = true;
+
+  # mcpdoc: the MCP servers of tower, documented (own repo /home/marc/git/mcpdoc)
+  services.mcpdoc.enable = true;
+
+  # Vault Share (vault-share.marcpartensky.com): every item of the Vaultwarden
+  # vault on one page, with one tap to move the selected cipher into an
+  # organization collection the Hermes account can read (no duplicate secret,
+  # revocable from the same page). Own repo /home/marc/git/vault-share.
+  # Unlocked with the vault master password: that password never leaves the
+  # process memory, never touches the disk, and Vaultwarden stays host-only.
+  services.vault-share = {
+    enable = true;
+    # Compiled from source again: the laptop's store has room since it was
+    # garbage-collected (129 GiB free on 11/12/2026) and it is the configured
+    # remote builder, so `just nixos` builds the crate there and copies it back.
+    # `prebuilt = true` stays in the module for the days no builder answers.
+  };
+
   # Interactive 3D atlas of the infra (cluster, network, agent, MCP, tasks, auth,
   # backups): atlas.marcpartensky.com behind the Pangolin SSO, loopback port.
   services.infraAtlas.enable = true;
@@ -318,10 +481,48 @@ in {
     sopsFile = ../../secrets/usage-dashboard.yml;
     deepseekSopsFile = ../../secrets/deepseek.yml;
     geminiSopsFile = ../../secrets/hermes-gemini.yml;
+    # Alertes Claude (Gotify, donc aussi la salle Matrix via le pont) : le role
+    # claude-plan sonde les quotas toutes les 60 s et ne notifie que sur
+    # transition (fenetre epuisee / fenetre de retour). Le jeton est celui
+    # provisionne par gotify-pont-provision ci-dessus, pas un secret sops.
+    gotifyUrl = "https://gotify.marcpartensky.com";
+    gotifyTokenFile = "/var/lib/gotify-pont/usage_token";
   };
+
+  # Capi (capi.marcpartensky.com): the shell, launcher of the web apps and of
+  # the Android app (application id com.marcpartensky.capi). Own repo
+  # /home/marc/git/capi; the module ships the unit and the Pangolin
+  # resource. SSO on the shell: one login for the whole superapp, the sub-app
+  # frames mint their own resource session silently behind it.
+  services.capi.enable = true;
+
+  # Dev on prod, the way marc works: capi.marcpartensky.com serves the working
+  # tree itself. A systemd unit (as marc) runs vite with HMR plus cargo watch on
+  # the shell, so a saved file is live in about a second, back and front, with
+  # no nix build, no image, no commit and no rollout. The tailnet name
+  # (`https://capi`) points at the same vite port through modules/intra-hosts.nix.
+  services.capi.dev.enable = true;
+
+  # The offline screen follows the runner by itself: every ten minutes the
+  # keeper asks the capybara pod (loopback 8917) whether its assets moved and,
+  # when they did, rebuilds and reinstalls `/maintenance.html` -- the copy the
+  # phone downloads while it can, and plays when it cannot. So a runner deployed
+  # between two APK builds still reaches the outage screen: no APK rebuild, no
+  # `just maintenance-assets` by hand.
+  services.capi.screenkeeper.enable = true;
+
 
   # marc's presence (Rust): devices, location, forecast, CPU reservation.
   services.presence.enable = true;
+  # Office networks (245 Park Ave). A MAC per access point: the one below was
+  # observed on the office wifi on 24/11 (323 min of office hours, not the home
+  # gateway) and is kept as the first declaration. The Mac's gateway MAC is
+  # enough to say "at work" from the first tick.
+  services.presence.officeGatewayMac = ["24:2d:6c:df:87:92"];
+  # Public egress address of the office network, filled in when known (the
+  # Mac on an office gateway teaches it automatically to office_ips.json):
+  # it is what lets the phone ALONE say "at work" while the Mac stays home.
+  services.presence.officeEgressIp = [];
 
   # Hard limits: outside these hours no Hermes automation may run.
   # Hours are LOCAL time on tower = America/New_York (NYC), never UTC.
@@ -361,6 +562,31 @@ in {
   # filters for date window, time of day, radius around home/office, source,
   # price, headcount, theme and city, all applied on the browser side.
   services.cityEvents.enable = true;
+  # Deck <-> kanban bridge: route to the pod on 127.0.0.1:9156, plus its
+  # Postgres role and database (services/deckbridge -> repo /home/marc/git/deckbridge).
+  services.deckbridge.enable = true;
+  # Capybara Runner: route + Postgres role for the k3s pod (services/capybara).
+  services.capybara.enable = true;
+  # Personal Vault (aivault.marcpartensky.com): zero-knowledge context store for
+  # the agents. Pod on loopback 9165, Postgres role/db ensured by the module,
+  # OIDC client "aivault" of the Zitadel project "AI Vault" (403178248449556780).
+  # The env file holds the session secret, the OIDC client secret and the
+  # bootstrap token; it is the only secret this service needs.
+  services.personal-vault = {
+    enable = true;
+    secret.envFile = config.sops.secrets."personal-vault/env".path;
+  };
+  sops.secrets."personal-vault/env" = {
+    sopsFile = ../../secrets/personal-vault.yml;
+    key = "env";
+  };
+  services.pangolinAccess.enable = true;
+  # Matrix client (chat.marcpartensky.com): Cinny pointed at the local Synapse,
+  # the tile of the superapp. Static bundle from the upstream release, no build.
+  services.cinny.enable = true;
+  # Login UI of ZITADEL: enabled last so the Pangolin resource (newt
+  # blueprint) and the token-file path are in place at the same activation.
+  services.zitadelAccountUi.enable = true;
 
   # Paperclip (paperclip.marcpartensky.com): self-hosted orchestration of AI
   # agents, the app from NetworkChuck's video. Official ghcr image pulled by
@@ -535,7 +761,10 @@ in {
       2022
       8083 # Pangolin / Apps
       8050
-      5432 # PostgreSQL
+      # 5432 is NOT here: postgres still listens on `*` (windmill sets it),
+      # but only services/windmill opens 5432, and on tailscale0 alone. It was
+      # open on the LAN until 06/12/2026 for nothing: no pg_hba line accepts
+      # 192.168.1.0/24, so the only answer was "no pg_hba.conf entry".
       6080 # noVNC (client VNC web de la session niri)
       8089 # rustguac
       8443 # KasmVNC
@@ -550,6 +779,20 @@ in {
     # eux, tower ne recoit aucune connexion entrante : le tel doit passer par
     # une adresse que tower initie lui-meme.
     allowedUDPPorts = [ 22000 21027 ];
+  };
+
+  # Server keepalive. Without it, a client that disappears (closed laptop, killed
+  # Desktop window, tunnel dropped) leaves a half-open session on tower forever:
+  # sshd default ClientAliveInterval is 0, i.e. it never probes. Measured
+  # 07/12/2026: an abandoned `hermes serve` (430 MB) was still attached to a
+  # session whose peer had been gone for 3 h, because logind kept the session
+  # `active` and the backend dies only with its session. 30 s x 3 makes sshd drop
+  # a dead peer in <= 90 s, which closes the session and the backend with it; it
+  # also keeps NAT/tunnel state alive on idle links.
+  services.openssh.settings = {
+    ClientAliveInterval = 30;
+    ClientAliveCountMax = 3;
+    TCPKeepAlive = true;
   };
 
   users.users.hermes.openssh.authorizedKeys.keys = lib.mkAfter [
@@ -581,6 +824,14 @@ in {
   ];
 
   networking.hostName = "tower";
+
+  # IPv6 to GitHub's container CDN resets every multi-MB transfer from this host
+  # (measured 09/12/2026: 20 MB from github.com over IPv4 in 2 s, the same blob
+  # over IPv6 dies with "read: connection reset by peer" while small requests
+  # pass, and the MTU probe is clean up to 1450). That left the octo image
+  # un-pullable by both kubelet and podman. Pinning the CDN's A record sends
+  # :443 over IPv4. DROP THIS BLOCK once IPv6 reaches that CDN cleanly again.
+  networking.hosts."185.199.110.154" = [ "pkg-containers.githubusercontent.com" ];
   sops.defaultSopsFile = lib.mkForce ../../secrets/tower.yml;
 
   # Gotify moved to anywhere (2026-11-20): all of tower's consumers
@@ -592,6 +843,22 @@ in {
   # No more Gotify postgres cluster here: the bcrypt alignment of the admin
   # account is done on the VPS, not from tower (which only has an application token).
   services.gotifyMatrix.localDatabase = false;
+  # Application token of the "mesh-dashboard" Gotify application, provisioned by
+  # gotify-pont-provision and handed to the dashboard's system user: the tailnet
+  # transitions (node joining, offline, back, leaving) are pushed into Gotify,
+  # hence copied into the Matrix room by the relay.
+  services.gotifyMatrix.meshTokenOwner = "mesh-dash";
+  # Jeton de l'application "usage-dashboard" : le role claude-plan du dashboard
+  # le poste quand une fenetre Claude (session 5 h, semaine) est epuisee, et une
+  # seconde fois quand elle revient. Le fichier fait foi, il est reutilise tel
+  # quel a chaque activation.
+  services.gotifyMatrix.extraApplicationTokens = [
+    {
+      name = "usage-dashboard";
+      file = "usage_token";
+      owner = "hermes";
+    }
+  ];
 
   # Zitadel admin PAT (encrypted in secrets/zitadel.yml, tower recipient)
   # materialized readable by hermes: used for occasional admin operations
@@ -618,6 +885,14 @@ in {
   # (the old security.acme.email option is deprecated) + acceptTerms = true.
 
   services.hermes.enableMatrixToken = true;
+
+  # NanoGPT gateway (secrets/hermes-nanogpt.yml, tower's age key is the only
+  # recipient). Declares the `nanogpt` provider and its three models so both
+  # desktop clients connected to this backend (tower and the macOS app) list
+  # them in the picker. The key is still the placeholder: requests answer 401
+  # until marc tops the account up and the real NANOGPT_API_KEY is encrypted
+  # into secrets/hermes-nanogpt.yml.
+  services.hermes.enableNanogptToken = true;
 
   # Hardware reservation of the 2 physical cores 6 and 7 (cpu12 to cpu15) to
   # hermes.slice: tower is the only host where the gateway runs permanently,
@@ -710,6 +985,10 @@ in {
     # On-demand desktop: nothing starts it at boot (neither default.target nor
     # kasmvnc-kick). The Sablier door below is the only entry point.
     startAtBoot = false;
+    # The viewer of Hugues's PC screen (see huguesViewerPrelude above): tigervnc
+    # for the client, the prelude for the launch itself.
+    extraPackages = [ pkgs.tigervnc ];
+    sessionPrelude = [ huguesViewerPrelude ];
   };
 
   # ========================================================================
@@ -785,8 +1064,31 @@ in {
     # An open KasmVNC tab holds a websocket, so the session does not expire
     # while it is open. Closing the tab = 15 min later the desktop (and
     # everything running in it, unsaved included) is stopped.
+    # Kept at the 15m default on purpose: the intra route (`https://kasm`)
+    # reaches KasmVNC directly and therefore never touches the Sablier front,
+    # so the idle window is NOT refreshed by real use. A short duration would
+    # stop the desktop in the middle of a session. A prelude change is picked
+    # up by restarting kasmvnc.service, not by waiting for the door to expire.
     sessionDuration = "15m";
   };
+
+  # Capi, the shell. Currently in the "dev on prod" mode: the door
+  # forwards to the vite dev loop (services.capi.dev) on 5173, the working tree
+  # itself, with no Sablier middleware and no waiting page. The k3s path
+  # (target http://127.0.0.1:30913, wake = true) needs a published image in
+  # /var/lib/capi and stays the mode to switch back to for a frozen launcher.
+  services.sablier.kubernetesFrontedServices.capi = {
+    displayName = "Capi";
+    publicHost = "capi.marcpartensky.com";
+    target = "http://127.0.0.1:5173";
+    wake = false;
+    # a launcher visit is short; 10 min of silence and the workload goes away again
+    sessionDuration = "10m";
+  };
+
+  # Termix (SSH/server panel, termix.marcpartensky.com): k3s pod scaled to zero
+  # by Sablier, replacing the rootless quadlet that held ~385 MB while closed.
+  services.termix.enable = true;
 
   # ========================================================================
   # KASMVNC CHROME CDP - Chrome/Chromium with remote debugging for Playwright MCP
@@ -916,7 +1218,6 @@ in {
     host = "192.168.1.44";
     clientAddress = "192.168.1.48";
     endpoints = {
-      nextcloud = 8710;
       anki = 3141;
       arrmcp = 6060;
     };
@@ -973,6 +1274,7 @@ in {
     protocol = "http";
     full-domain = "kasm.marcpartensky.com";
     auth.sso-enabled = true;
+    auth.auto-login-idp = 1; # idp 1 = Zitadel
     targets = [
       {
         hostname = "127.0.0.1";
@@ -1027,6 +1329,15 @@ in {
     kasmvnc-password = {
       sopsFile = ../../secrets/kasmvnc.yml;
       owner = "root";
+      mode = "0400";
+    };
+    # VNC password of the TightVNC server mirroring Hugues's PC console. Read by
+    # marc's KasmVNC session (the TigerVNC viewer is started by the xstartup
+    # prelude, as marc) and by nothing else: hence owner marc.
+    hugues-vnc = {
+      sopsFile = ../../secrets/hugues.yml;
+      key = "vnc_password";
+      owner = "marc";
       mode = "0400";
     };
     # "pangolin/api_key": deliberately absent, the key does not exist in
@@ -1240,6 +1551,34 @@ in {
     command = "/var/lib/hermes/.hermes/mcp/partiful/run.sh";
   };
 
+  # Outlook MCP: the MSA mailbox (outlook_74C91A641C218FFB@outlook.com) read
+  # through the OWA SPA refresh token harvested from the Mac's Chrome
+  # (~/.hermes/secrets/msal-rt.json, rotated on every refresh, 24 h access
+  # tokens). No app registration, no password. READ-ONLY in practice: the token
+  # carries no Mail.Send (SendMail -> 403) and consumer REST v2.0 exposes no
+  # InboxRules, so filtering stays client-side ($search / IsRead). Declared
+  # here rather than only in config.yaml so the single MCP host owns it
+  # (stdioServers below); the code lives in ~/.hermes/ms-mcp, same as partiful.
+  services.hermes-agent.mcpServers.outlook = {
+    command = "${pkgs.python3}/bin/python3";
+    args = [ "/var/lib/hermes/.hermes/ms-mcp/mcp_server.py" ];
+    timeout = 60;
+  };
+
+  # The token run.sh cats was never installed: `partiful_refresh_token` already
+  # lives in secrets/hermes-local.yml, but nothing rendered it, so the child
+  # died on a missing file and the daemon masked it ("child exited", 0 tool
+  # served, measured 11/12/2026). Installed AT the path the wrapper reads, the
+  # same pattern as the other hermes-local secrets above.
+  sops.secrets."partiful/refresh-token" = {
+    key = "partiful_refresh_token";
+    sopsFile = ../../secrets/hermes-local.yml;
+    path = "/var/lib/hermes/.hermes/partiful-refresh-token";
+    owner = "hermes";
+    group = "hermes";
+    mode = "0400";
+  };
+
   # Every MCP server that is not needed at turn one starts on its first tool
   # call instead of at session start (`lazy: true`, cf. the option's comment in
   # services/hermes/default.nix for the measured connect costs). This is the
@@ -1257,6 +1596,12 @@ in {
     "btsh"
     "fin"
     "hermes-tools"
+    # outlook: read-only Outlook REST client, 4 tools, one network call per
+    # tool; nothing needs it at turn one.
+    "outlook"
+    # instacart: remote Streamable HTTP, 2 tools, no credential needed for
+    # `tools/list`; lazy keeps it out of the session-start connect path.
+    "instacart"
     "nextcloud"
     "tts"
   ];
@@ -1270,18 +1615,50 @@ in {
   # cache before adding it to lazyMcpServers.
   services.hermes-agent.mcpServers.chrome-mac.enabled = false;
 
+  # Instacart Developer Platform MCP (remote, Streamable HTTP), the OFFICIAL
+  # server: two tools only, `create-recipe` and `create-shopping-list`. It does
+  # NOT search products, read prices or fill a cart: it returns a page on
+  # Instacart Marketplace where a human picks the store and checks out.
+  #
+  # Reachability measured 07/12/2026: `initialize` and `tools/list` answer 200
+  # with NO credential, a tool call answers 401 `Unauthorized`, so the entry
+  # below works as declared. The API key is the blocker: Instacart gates it
+  # behind the IDP application, and its developers page said the same day
+  # "We are currently not accepting new applications. There is no waitlist
+  # available at this time" (company.instacart.com/business/developers).
+  # Nothing to buy or configure until that reopens.
+  #
+  # When a key exists (`keys.<hex>`, shown ONCE in the developer dashboard,
+  # Development or Production), three things to add:
+  #   1. secrets/instacart.yml (dotenv value `INSTACART_API_KEY=keys...`),
+  #      sops.secrets."hermes_instacart_env" pointing at it with owner hermes,
+  #      and its path appended to services.hermes-agent.environmentFiles
+  #      (that list is concatenated into $HERMES_HOME/.env, which is where the
+  #      Hermes process reads the variable).
+  #   2. headers.Authorization = "Bearer \${INSTACART_API_KEY}"; in the entry
+  #      below. The placeholder must reach config.yaml LITERALLY: Hermes
+  #      interpolates it at connect time and FAILS CLOSED (naming the
+  #      variable) when it is unset, so do not add the header before the
+  #      secret exists.
+  #   3. url: a Development key talks to https://mcp.dev.instacart.tools/mcp,
+  #      a Production key to the URL below.
+  services.hermes-agent.mcpServers.instacart = {
+    url = "https://mcp.instacart.com/mcp";
+    timeout = 120;
+  };
+
   services.mcp-host = {
-    enable = true;
-    # Hermes takeover ACTIVE: the sessions read the single URL instead of
-    # launching a process per server. The stdio entries of the seven
-    # affected servers were removed from the modules; share-mcp (aws wrapper) and tts
-    # (remote HTTP server) stay in stdio / dedicated URL.
-    hermesGateway = true;
-    # Support for stdio servers: the daemon proxies them all (26
-    # measured on 2026-11-21), Hermes keeps only ONE connection. Verified before
-    # activation: 26/26 mounted, 516 tools served, 0/26 incomplete server
-    # (tool-by-tool comparison with each server taken alone).
-    hostHermesStdio = true;
+    # PYTHON RUNTIME DISABLED (06/12/2026): the Rust host declared right below
+    # (`services.mcp-host-rs`) serves the same list over streamable HTTP and
+    # holds ~24 MB at rest instead of ~225 MB. This block remains the single
+    # source of truth for WHAT is hosted (stdioServers, servers, env, cache
+    # knobs): the Rust module reads those options even when this daemon is off,
+    # and switching enable/hermesGateway/hostHermesStdio back is the rollback.
+    enable = false;
+    # Hermes takeover moved to the Rust host below.
+    hermesGateway = false;
+    # Support for stdio servers: the Rust host proxies them all.
+    hostHermesStdio = false;
     # The 15 stdio servers actually declared in the conf (measurement of
     # 2026-11-21). The manifest is generated from their Hermes entries,
     # so command, args and env are not duplicated here: only the name is.
@@ -1310,6 +1687,8 @@ in {
       "codeberg"
       "apis-io"
       "partiful"
+      # Outlook (MSA mailbox), declared just above; read-only REST v2.0 client.
+      "outlook"
     ];
     # Ghost entries measured on 2026-11-21: declared nowhere in the
     # conf (modules commented out in services/default.nix), but still in
@@ -1318,7 +1697,8 @@ in {
     # back on. They must be removed from here if one becomes useful again.
     staleStdioServers = [
       "app-publish"
-      "enable-banking"
+      # "enable-banking" was here until 12/12/2026: the module is imported again
+      # (services/default.nix) and the app is registered, so the server is live.
       "firefox"
       "firefox-mac"
       "gocardless"
@@ -1384,6 +1764,67 @@ in {
     };
   };
 
+  # -- Single MCP host, RUST runtime (06/12/2026) -------------------------
+  # Same idea as the Python daemon above (one owner per stdio server, children
+  # spawned on the first call and reaped after `idleTimeoutSeconds`), with a
+  # runtime that costs ~24 MB at rest instead of ~225 MB. Measured 06/12/2026
+  # before switching: the vendored binary mounted 30/31 servers and 382 tools
+  # (the 31st is codeberg, broken at the source, same as under the Python host),
+  # and `hermes mcp test` listed them over streamable HTTP - which the old
+  # comment in services/hermes claimed impossible; that was true of an older
+  # Hermes build, not of the current one.
+  #
+  # The 8 hand-written `.py` servers and the 5 hot modules run as stdio children
+  # through mcp/stdio_runner.py: the Rust host has no in-process mounting. A hot
+  # module edit is picked up at the next respawn (the reap makes that free).
+  services.mcp-host-rs = {
+    enable = true;
+    takeover = true;
+    hotModules = [
+      "adguard"
+      "costco_sameday"
+      # paperclip: the REST API of the Paperclip app (loopback board, no token).
+      # Its own official MCP (/mcp/paperclip) exposes 11 task-level tools and
+      # its OAuth endpoints sit behind the Pangolin SSO door, so this module is
+      # the only way to reach agents, runs, logs, approvals and routines.
+      "paperclip"
+      "sycophancy"
+      "transport"
+      "ucpa"
+    ];
+    # nextcloud-mcp-server speaks MCP over stdin when started with
+    # `run --transport stdio` (verified 06/12/2026: initialize OK, serverInfo
+    # Nextcloud MCP 0.211.1). As a child of the host it only exists while it is
+    # used: the container is created by `podman run` and removed by `--rm` when
+    # the child is reaped or killed (verified: SIGKILL on the podman client
+    # closes the container's stdin, the server exits, `--rm` cleans up).
+    # 200 MB at rest instead of an always-on quadlet.
+    extraServers.nextcloud = {
+      command = "${pkgs.podman}/bin/podman";
+      args = [
+        "run"
+        "-i"
+        "--rm"
+        "--name"
+        "nextcloud-mcp-stdio"
+        "--network"
+        "host"
+        "--env-file"
+        "/run/secrets/nextcloud_mcp_env"
+        "-e"
+        "NEXTCLOUD_HOST=http://127.0.0.1:8083"
+        "-e"
+        "MCP_DEPLOYMENT_MODE=single_user_basic"
+        "--entrypoint"
+        "/opt/venv/bin/nextcloud-mcp-server"
+        "ghcr.io/cbcoutinho/nextcloud-mcp-server:latest"
+        "run"
+        "--transport"
+        "stdio"
+      ];
+    };
+  };
+
   # -- Container migration guard -------------------------------
   # The four containers below were MOVED OUT of the host conf (blocks
   # virtualisation.oci-containers removed, cf. services/quadlets/containers.nix). A
@@ -1405,7 +1846,7 @@ in {
   # done at the time the oci-containers block was removed. Assumed limitation: it
   # proves the replacement is DECLARED in the repo, not that it is rendered on
   # the machine. The real verification is after the switch:
-  #   systemctl --user is-active aonsoku arr-mcp nextcloud-mcp shlink-web-client
+  #   systemctl --user is-active aonsoku arr-mcp shlink-web-client
   # (rootless hermes quadlets, podman generator + linger). Failing that, render them:
   #   services/quadlets/render.sh <name>   then  systemctl --user start <name>
   assertions = let
@@ -1420,7 +1861,7 @@ in {
         Write the quadlet (services/quadlets/render.sh ${name}) and set migrated to true
         in services/quadlets/containers.nix BEFORE this switch.
       '';
-    }) ["aonsoku" "arr-mcp" "nextcloud-mcp" "shlink-web-client"];
+    }) [ "aonsoku" "arr-mcp" "shlink-web-client" ];
 
   # -- External disks (NTFS) ---------------------------------------------
   # Verified on 2026-11-15: udiskie did try to mount the external NTFS
@@ -1442,7 +1883,20 @@ in {
   fileSystems."/mnt/disque1" = {
     device = "/dev/disk/by-uuid/748EFC2E8EFBE690";
     fsType = "ntfs-3g";
-    options = ["rw" "nofail" "x-systemd.device-timeout=10"];
+    options = [ "rw" "nofail" "x-systemd.device-timeout=10" ];
+  };
+
+  # Tvshows moved to that disk on 2026-12-09 to get 109 G back on the pool
+  # (tower was at 95 % CAP). A BIND mount, not a new library path: Jellyfin,
+  # Sonarr and every other consumer keep reading /srv/media/tvshows, and the
+  # k3s hostPath of /srv/media carries the submount into the pod. Temporary
+  # ("en attendant"): removing this block and rsyncing the tree back is enough.
+  # nofail: the disk is a USB enclosure, its absence must not block boot; the
+  # path is then simply an empty folder.
+  fileSystems."/srv/media/tvshows" = {
+    device = "/mnt/disque1/tvshows";
+    fsType = "none";
+    options = [ "bind" "nofail" "x-systemd.requires-mounts-for=/mnt/disque1" ];
   };
 
   # ========================================================================

@@ -5,6 +5,19 @@
     # Mandatory Chromium policies of the agent browser (marc's Zen prefs
     # ported): Chromium only reads them from the system.
     ../../modules/nixos/chromium-hermes.nix
+    # niri IPC bridge: same socket-activated proxy as tower, so the Hermes
+    # account can drive this machine's compositor (focus/move/fullscreen
+    # windows) instead of only pushing pages through CDP.
+    ../../modules/nixos/niri-ipc-bridge
+    # Element Desktop: moved off tower. Same themed build as tower's (Element
+    # Web patched with hermes-desktop.css), same niri session, so marc keeps his
+    # Matrix client while tower stops rendering an Electron window (57 % of a
+    # core at idle). The E2EE store (~/.config/Element) has to be carried over
+    # explicitly: a fresh login asks for the recovery phrase.
+    ../../modules/nixos/element-desktop
+    # hermes may run `home-manager switch --flake ...#marc@laptop` as marc: the
+    # desktop profile (niri, Hermes Desktop) is deployed by the agent itself.
+    ../../modules/nixos/hermes-marc-home
     ../../hosts/laptop/hardware-configuration.nix
     # Voice synthesis MCP server (Phonon, Kokoro, OmniVoice, Ming,
     # Chatterbox, Breeze): the engines, the weights and the RTX 3060 are on the
@@ -48,7 +61,47 @@
     # route, none of which exist here. The admin account is created from a
     # sops password by a oneshot, not by a human in the web wizard.
     ../../services/jellyfin-laptop
+
+    # Windows 11 test VM (preinstalled qcow2, no NixOS guest): the machine is
+    # described here, `winvm` in the system profile launches it in the session
+    # with a native window, and the Bluetooth radio listed below is handed to
+    # the guest so BLE tests run inside Windows.
+    ../../modules/nixos/winvm
   ];
+
+  services.winvm = {
+    enable = true;
+    memory = 5120;
+    cpus = 4;
+    usbDevices = [{vendorId = "8087"; productId = "0aaa";}];
+
+    # What lives INSIDE the guest is declared too (modules/nixos/winvm/guest.nix):
+    # `winvm-provision` pushes it over ssh and the timer re-applies it, so
+    # autologin, sshd and its keys survive a manual poke in Windows. The list
+    # below is the exact content of the guest's authorized_keys:
+    #   hermes@tower   the agent's own key (tower -> laptop -> guest);
+    #   hermes@laptop  this host, so the timer can push without a jump host;
+    #   marc@Air-de-Marc  marc's Mac, for the Alacritty/zellij window that shows
+    #                  the Windows shell.
+    guest = {
+      enable = true;
+      authorizedKeys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower hermes@tower winvm"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMTNk2eJYoD87QP/Ajg6iCX/EwYCjVVvoTfTAFqh2qnW hermes@laptop"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
+      ];
+
+      # `ssh winvm` from the Mac lands on this account, not on the admin one:
+      # EnableLUA=0 makes every administrator token unfiltered inside the guest,
+      # so an admin shell would be a root shell. This one is a member of Users
+      # and nothing else, password-less (key-only).
+      shellUser = "marc";
+      shellUserKeys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower hermes@tower winvm"
+      ];
+    };
+  };
 
   my.chromiumHermesPolicies.enable = true;
 
@@ -180,6 +233,11 @@
   # before the udev rules and the services.
   services.hermes.enableDeepseekToken = false;
 
+  # Same for the NanoGPT key (secrets/hermes-nanogpt.yml, tower's age key
+  # only). Default is false already, kept explicit so a future default flip
+  # cannot break activation.
+  services.hermes.enableNanogptToken = false;
+
   # The Matrix token is single-host for a material reason: two gateways
   # connected with the same token fight over the connection and the
   # E2EE sessions diverge. The fallback speaks via the webapp and the API, not via Element.
@@ -191,6 +249,20 @@
   # nixpkgs 26.05 removed services.ollama.acceleration: it is the PACKAGE that
   # chooses the backend (ollama-cpu instead of ollama-cuda).
   services.ollama.package = lib.mkForce pkgs.ollama-cpu;
+
+  # Automatic store GC: this host had NONE, while it is the fleet's main
+  # builder, so its store grew until the pool sat at 97% (13 GiB free of 448)
+  # and every dataset answered AVAIL 0B. Same policy as tower, the deck and the
+  # VPS: a weekly GC that keeps two weeks of rollbacks. Expect the freed space
+  # to show up late rather than at the first run: while an auto snapshot still
+  # references a deleted store path, GC hands nothing back to the pool (see the
+  # USB SSD note below, and the tiers in modules/nixos/zfs).
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 14d";
+  };
+  nix.optimise.automatic = true;
 
   # ========================================================================
   # USB SSD (Crucial X9 4 TB, exfat, /dev/sdb1): the LLM models live there.
@@ -262,6 +334,12 @@
       done
     '';
   };
+
+  # Agent control of this machine's compositor. The socket is the security
+  # boundary: niri actions can spawn processes as marc, so only the hermes
+  # group gets 0660 on /run/hermes-niri/niri.sock (see the module header).
+  # Usage from tower: NIRI_SOCKET=/run/hermes-niri/niri.sock niri msg -j windows
+  my.niriIpcBridge.enable = true;
 
   system.activationScripts.hermesBtTrigger.text = ''
     ${pkgs.udev}/bin/udevadm control --reload-rules 2>/dev/null || true
