@@ -56,7 +56,10 @@
   # environment file readable by everyone.
   wrapper = pkgs.writeShellScript "vaultwarden-mcp-hermes" ''
     set -euo pipefail
-    export VAULTWARDEN_SERVER="https://vault.marcpartensky.com"
+    # Intra twin on purpose: this Rust client carries its own trust store, so
+    # the internal CA that signs the short name `vault` is not guaranteed to be
+    # accepted. vault.intra.marcpartensky.com has the public LE wildcard.
+    export VAULTWARDEN_SERVER="https://vault.intra.marcpartensky.com"
     export VAULTWARDEN_PASSWORD="$(cat ${config.sops.secrets."vaultwarden/agent_password".path})"
     export RUST_LOG=info
     exec ${vaultwarden-mcp-bin}/bin/vaultwarden-mcp serve --transport stdio

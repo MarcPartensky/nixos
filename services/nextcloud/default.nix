@@ -68,6 +68,10 @@
     autoUpdateApps.enable = false;
     appstoreEnable = false;
     configureRedis = true;
+    # PHP would garbage-collect the session files after 24 min (gc_maxlifetime
+    # 1440s) whatever config.php asks for: align the pool with session_lifetime,
+    # otherwise the "no login page anymore" fix dies at the php level.
+    phpOptions."session.gc_maxlifetime" = "31536000";
 
     settings = {
       loglevel = 0;
@@ -87,6 +91,12 @@
       "overwrite.cli.url" = "https://cloud.marcpartensky.com";
       overwritecondaddr = "^127\\.0\\.0\\.1$"; # the overwrite only applies to requests coming from the reverse proxy
       trusted_proxies = ["127.0.0.1" "::1"];
+      # The PHP session is what keeps the user logged in; user_oidc sets no
+      # remember-me cookie, so the 24 h default sent the Nextcloud login form
+      # back every morning. One year, refreshed by activity. The OIDC refresh
+      # token (offline_access, patched on the provider row) renews the Zitadel
+      # side without any prompt.
+      "session_lifetime" = 31536000;
     };
 
     config = {
@@ -199,6 +209,9 @@
       # (nix_read_secret('dbpass')): without it, no more database.
       LoadCredential = ["dbpass:${config.sops.secrets."nextcloud/password".path}"];
     };
+    # offline_access in --scope: user_oidc keeps a refresh token, so the session
+    # renews itself. Comments stay out of the script: inside the `\` continuation
+    # they cut the command and `--scope` would run as a program.
     script = ''
       ${config.services.nextcloud.occ}/bin/nextcloud-occ user_oidc:provider Zitadel \
         --clientid 400636686217838892 \
@@ -206,7 +219,7 @@
         --discoveryuri https://auth.marcpartensky.com/.well-known/openid-configuration \
         --endsessionendpointuri https://auth.marcpartensky.com/oidc/v1/end_session \
         --postlogouturi https://cloud.marcpartensky.com/ \
-        --scope "openid email profile"
+        --scope "openid email profile offline_access"
     '';
   };
 

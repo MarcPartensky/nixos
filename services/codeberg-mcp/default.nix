@@ -45,9 +45,14 @@
     exec ${python.interpreter} ${srcRepo}/server.py "$@"
   '';
 in {
+  # The JSON value MUST be single-quoted: the wrapper sources this file with
+  # bash (`set -a; . file`), and an unquoted `{"default": "tok_..."}` is read
+  # as a command (`line 1: <hash>}: command not found`), so CODEBERG_ACCOUNTS
+  # never reaches server.py and the MCP host masks the server ("child exited",
+  # 0 tool served). Measured 11/12/2026.
   sops.templates."codeberg-mcp.env" = {
     content = ''
-      CODEBERG_ACCOUNTS={"default": "${config.sops.placeholder."codeberg-mcp/token"}"}
+      CODEBERG_ACCOUNTS='{"default": "${config.sops.placeholder."codeberg-mcp/token"}"}'
       MCP_TRANSPORT=stdio
     '';
     owner = "hermes";

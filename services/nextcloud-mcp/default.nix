@@ -13,9 +13,7 @@
 # Debug:
 #   journalctl -u podman-nextcloud-mcp.service -f   (or docker- depending on the backend)
 #   curl http://127.0.0.1:8710/health/ready
-{config, ...}: let
-  port = 8710;
-in {
+{config, ...}: {
   # Container moved out of the host config: services/quadlets/containers.nix (entry
   # `nextcloud-mcp`, migrated = true), podman quadlet
   # `nextcloud-mcp.service`. network=host and the --host 127.0.0.1 cmd are
@@ -32,18 +30,13 @@ in {
   # container starts without an environment and the unit loops (observed: the file
   # was unreadable by hermes while it worked in rootful). No other
   # root consumer reads it since the oci-containers block is gone.
+  # Hermes no longer connects over HTTP: the container is a stdio child of the
+  # single MCP host (services.mcp-host-rs.extraServers in the tower profile), so
+  # its tools arrive as mcp__hermes_tools__nextcloud_* with everything else.
+  # A secret rotation restarts the host, which respawns the child.
   sops.secrets."nextcloud_mcp_env" = {
     owner = "hermes";
     mode = "0400";
-    restartUnits = ["nextcloud-mcp.service"];
+    restartUnits = ["mcp-host-rs.service"];
   };
-
-  # Hermes: HTTP transport to the loopback container.
-  # The tools appear prefixed mcp_nextcloud_* when hermes starts.
-  # LAN URL (module services/mcp-lan-access): reachable from tower (traffic
-  # local via lo) and clickable from Hermes Desktop on marc's Mac.
-  services.hermes-agent.mcpServers.nextcloud.url =
-    if config.services.mcp-lan-access.enable
-    then "http://${config.services.mcp-lan-access.host}:${toString port}/mcp"
-    else "http://127.0.0.1:${toString port}/mcp";
 }
