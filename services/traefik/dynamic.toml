@@ -1,12 +1,12 @@
 # --- SERVICES ---
-# [http.services.vaultwarden.loadBalancer]  REMOVED on 14/11/2026.
-# vault.vps.marcpartensky.com was the historic static route to the
-# VPS's LOCAL vaultwarden (127.0.0.1:8222), without Pangolin SSO, and it remained
-# served after the deletion of the same-named Pangolin resource: two names for
-# the same vault. The only valid name is vault.marcpartensky.com (Pangolin
-# resource 9, middlewares badger + rules /api /identity /notifications /events
-# /icons /attachments). The service below only served this route.
-
+# Vaultwarden is NOT served here any more (10/12/2026). The two public names,
+# `vault.marcpartensky.com` (Pangolin resource 9, deleted on 10/12) and
+# `vault.vps.marcpartensky.com` (removed on 14/11), are DECOMMISSIONED for
+# good: no router, no certificate, no Cloudflare record. The vault is served
+# by tower's internal proxy as the short name `vault` (modules/intra-hosts.nix)
+# and reached over the mesh at 100.64.0.1:8222. Historic note kept because the
+# old routers kept answering for hours after their resource was deleted: check
+# this file, not only the Pangolin database.
 [http.services.nextcloud.loadBalancer]
   [[http.services.nextcloud.loadBalancer.servers]]
     url = "http://127.0.0.1:8081"
@@ -56,9 +56,10 @@
   service = "api@internal"
   tls = { certResolver = "letsencrypt" }
 
-# [http.routers.vaultwarden]  REMOVED on 14/11/2026 (see the SERVICES header).
-# The domain vault.vps.marcpartensky.com no longer exists: non-SSO duplicate of
-# vault.marcpartensky.com for the same vault.
+# [http.routers.vaultwarden]  DECOMMISSIONED (10/12/2026): `vault` is served by
+# tower's internal proxy (modules/intra-hosts.nix, internal CA), the public name
+# `vault.marcpartensky.com` no longer has a router or a certificate. Do not
+# resurrect it: a public name for the vault is exactly what was removed.
 
 [http.routers.nextcloud]
   rule = "Host(`cloud.vps.marcpartensky.com`)"

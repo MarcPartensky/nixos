@@ -32,6 +32,10 @@
     # Local test surface of the cog (loopback, NOT opened in the firewall):
     # POST /hermes/ask {"message": "..."} -> {"answer": "..."}.
     HERMES_BRIDGE_ASK_PORT = "8052";
+    # Voice: the self-hosted voice app (k3s hermes-voice, hostNetwork on the
+    # loopback) transcribes, asks Hermes and synthesizes. Same listener, so the
+    # Discord bot never needs an audio device or a routable address.
+    HERMES_VOICE_URL = "http://127.0.0.1:8999/turn";
   };
 
   sops.secrets."discord_bot_env" = {};

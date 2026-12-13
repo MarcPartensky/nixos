@@ -62,6 +62,13 @@ in {
         HTTP_PORT = 3001;
         DISABLE_SSH = true;
       };
+      # A Gitea session cookie lasts 24 h by default: past that, the login page
+      # of Gitea itself comes back even though Zitadel would answer silently.
+      # One year, so the form belongs to the past; revocation stays in Zitadel
+      # (delete the grant / the app) and in Gitea's own session table.
+      session = {
+        SESSION_LIFE_TIME = 31536000;
+      };
       service = {
         DISABLE_REGISTRATION = false;
         ALLOW_ONLY_EXTERNAL_REGISTRATION = true;
@@ -146,7 +153,9 @@ in {
   # client_id, hence a broken login, until the restart). This trigger forces the
   # restart at the activation that changes the value; the value being stable
   # afterwards, subsequent switches do not restart Gitea.
-  systemd.services.gitea.restartTriggers = [oidcClientId];
+  # The granted scopes are read at startup too (a new scope only reaches the
+  # OAuth2 source through a restart), so the trigger follows them as well.
+  systemd.services.gitea.restartTriggers = [oidcClientId "openid email profile offline_access"];
 
   systemd.services.gitea-oidc-init = {
     description = "Registers the OAuth2 OIDC Zitadel source in Gitea (idempotent)";
@@ -181,7 +190,7 @@ in {
           --key "${oidcClientId}" \
           --secret "$SECRET" \
           --auto-discover-url "$DISCOVERY" \
-          --scopes openid --scopes email --scopes profile
+          --scopes openid --scopes email --scopes profile --scopes offline_access
       else
         ${config.services.gitea.package}/bin/gitea admin auth add-oauth \
           --name zitadel \
@@ -189,7 +198,7 @@ in {
           --key "${oidcClientId}" \
           --secret "$SECRET" \
           --auto-discover-url "$DISCOVERY" \
-          --scopes openid --scopes email --scopes profile
+          --scopes openid --scopes email --scopes profile --scopes offline_access
       fi
     '';
   };

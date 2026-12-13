@@ -30,6 +30,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }: let
@@ -89,6 +90,12 @@
       pass: 'wikijs_cmp'
       db: 'wikijs_cmp'
       schema: public
+      # Cleartext, and it is the only loopback client still allowed to be:
+      # Wiki.js 3 answers "Failed query: SELECT 1 + 1" as soon as ssl is on,
+      # with NODE_EXTRA_CA_CERTS, with NODE_TLS_REJECT_UNAUTHORIZED=0, and with
+      # both (measured 07/12/2026: the same DSN over TLS works from psql, so the
+      # failure is inside the image). pg_hba keeps a named exception for this
+      # role until the image can do TLS.
       ssl: false
     logLevel: info
     logFormat: default
@@ -126,22 +133,170 @@ in {
           }
         ];
 
-        virtualisation.oci-containers.backend = lib.mkDefault "podman";
-        virtualisation.oci-containers.containers.wikijs-cmp = {
-          image = "ghcr.io/requarks/wiki:3";
-          autoStart = true;
-          # --network=host: the app binds itself to 127.0.0.1:8916 (bindIP of the
-          # config.yml) and reaches Postgres on 127.0.0.1:5432 without a dedicated network.
-          extraOptions = ["--network=host" "--pull=newer"];
-          # Explicit TZ: the Wiki.js logs come out in UTC, this aligns them on
-          # tower's clock. Also changes the unit, so a switch restarts it.
-          environment = {
-            TZ = "America/New_York";
-          };
-          volumes = [
-            "${wikiConfig}:/wiki/config.yml:ro"
-            "/var/lib/wikijs:/wiki/data"
+        # Wiki.js 3 in k3s, scaled to zero by Sablier (services/sablier,
+        # provider `kubernetes`): ~290 MB of RSS for a page opened a few times
+        # a week. The door wakes it on the first request.
+        #
+        # Shape: upstream image (ghcr.io/requarks/wiki:3, no rebuild),
+        # hostNetwork so the app keeps binding 127.0.0.1:8916 from config.yml
+        # and still reaches Postgres on 127.0.0.1:5432 with the cleartext
+        # exception pg_hba already carries for this role. State: /var/lib/wikijs
+        # (uid 1000, the image's `node`) and /wiki/config.yml from the store.
+        services.k3s.manifests.wikijs-cmp = lib.mkIf (options.services ? k3s) {
+          target = "wikijs-cmp.yaml";
+          content = [
+            {
+              apiVersion = "v1";
+              kind = "Namespace";
+              metadata.name = "wiki";
+            }
+            {
+              apiVersion = "apps/v1";
+              kind = "Deployment";
+              metadata = {
+                name = "wikijs";
+                namespace = "wiki";
+                labels = {
+                  app = "wikijs";
+                  # Always on, deliberately NOT a Sablier workload (09/12/2026).
+                  # The `sablierapp.dev/*` labels made the daemon fight whoever
+                  # woke the wiki: `auto-stop-externally-started` scaled it to 0
+                  # while a monitor probing the domain scaled it back up, 1390
+                  # "externally started instance detected, stopping" between
+                  # 08:00 and 09:26, i.e. a wiki that was booting or dead all
+                  # morning. The wiki is a doc site marc opens at any time, a
+                  # 15 min sleep serves nothing, and the couple hundred MB it
+                  # holds are noise on a 62 GB host.
+                };
+              };
+              spec = {
+                replicas = 1;
+                # hostNetwork: two pods cannot hold the same host port, a
+                # RollingUpdate would deadlock in CrashLoop.
+                strategy.type = "Recreate";
+                selector.matchLabels.app = "wikijs";
+                template = {
+                  metadata.labels.app = "wikijs";
+                  spec = {
+                    hostNetwork = true;
+                    dnsPolicy = "ClusterFirstWithHostNet";
+                    # Wiki.js runs as `node` (uid 1000) in the image: without
+                    # this it cannot mkdir /wiki/data/cache at boot.
+                    securityContext = {
+                      runAsUser = 1000;
+                      runAsGroup = 1000;
+                      fsGroup = 1000;
+                    };
+                    containers = [
+                      {
+                        name = "wikijs";
+                        # Docker Hub, pinned to the exact version the podman
+                        # container ran (3.8.1): the GHCR blob CDN is unusable
+                        # from tower (its IPv6 address resets every connection,
+                        # the kubelet pull looped on ErrImagePull). Same upstream
+                        # image, same tag, Docker Hub serves it over IPv4.
+                        image = "docker.io/requarks/wiki:3.8.1";
+                        imagePullPolicy = "IfNotPresent";
+                        # `node --no-node-snapshot`: the image's embedded V8
+                        # startup snapshot is unusable under runc on this host
+                        # ("Failed to load the startup snapshot because it was
+                        # built with architecture x64 and the architecture is
+                        # x64" then SIGSEGV 139), while the same image starts
+                        # fine under podman/crun. Boot without the snapshot costs
+                        # a second of startup and fixes the crashloop.
+                        args = [
+                          "node"
+                          "--no-node-snapshot"
+                          "--no-experimental-webstorage"
+                          "backend"
+                        ];
+                        env = [
+                          {
+                            name = "TZ";
+                            value = "America/New_York";
+                          }
+                        ];
+                        ports = [
+                          {
+                            name = "http";
+                            containerPort = 8916;
+                            hostPort = 8916;
+                          }
+                        ];
+                        volumeMounts = [
+                          {
+                            name = "config";
+                            mountPath = "/wiki/config.yml";
+                            readOnly = true;
+                          }
+                          {
+                            name = "data";
+                            mountPath = "/wiki/data";
+                          }
+                        ];
+                        # Sablier reports the workload ready from this probe:
+                        # the first request of a wake must land on a serving
+                        # wiki, not on a booting one.
+                        readinessProbe = {
+                          httpGet = {
+                            path = "/";
+                            port = 8916;
+                            scheme = "HTTP";
+                            # config.yml binds the wiki to 127.0.0.1, not to
+                            # 0.0.0.0: a probe without an explicit host dials the
+                            # pod IP (192.168.1.44:8916) and gets ECONNREFUSED
+                            # forever, so the Deployment never reaches
+                            # readyReplicas and the Sablier door never opens.
+                            host = "127.0.0.1";
+                          };
+                          initialDelaySeconds = 5;
+                          periodSeconds = 10;
+                          timeoutSeconds = 3;
+                          failureThreshold = 18;
+                        };
+                        resources = {
+                          requests = {
+                            cpu = "50m";
+                            memory = "128Mi";
+                          };
+                          limits.memory = "1Gi";
+                        };
+                      }
+                    ];
+                    volumes = [
+                      {
+                        name = "config";
+                        hostPath = {
+                          path = "${wikiConfig}";
+                          type = "File";
+                        };
+                      }
+                      {
+                        name = "data";
+                        hostPath = {
+                          path = "/var/lib/wikijs";
+                          type = "Directory";
+                        };
+                      }
+                    ];
+                  };
+                };
+              };
+            }
           ];
+        };
+
+        services.sablier.kubernetesFrontedServices.wiki = {
+          displayName = "Wiki";
+          publicHost = "wiki.marcpartensky.com";
+          intraName = "wiki";
+          target = "http://127.0.0.1:8916";
+          # The deployment is always on (no sablierapp.dev labels any more), so
+          # there is nothing to wake: keep the loopback router that serves the
+          # public host, drop the middleware and the waiting page with it.
+          wake = false;
+          # A wiki visit is a reading session: a quarter of an hour of silence.
+          sessionDuration = "15m";
         };
       }
     ]

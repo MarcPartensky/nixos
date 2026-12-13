@@ -71,6 +71,7 @@
     protocol = "http";
     full-domain = "radarr.marcpartensky.com";
     auth.sso-enabled = true;
+    auth.auto-login-idp = 1; # idp 1 = Zitadel
     targets = [
       {
         hostname = "127.0.0.1";

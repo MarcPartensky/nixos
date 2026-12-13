@@ -142,16 +142,16 @@ in {
   # `hermes-dashboard` in services/hermes-dashboard (verified on 11/11/2026:
   # resourceId 28, niceId hermes-terminal, skipToIdpId null).
   #
-  # NB: `auth.sso-enabled` gates the resource, but the blueprint has no
-  # field to go directly to the IdP: `resources.skipToIdpId = 1` is set
-  # in the Pangolin DB for the other resources (navidrome, aonsoku...), otherwise
-  # the proxy's internal login page shows before Zitadel. To re-set if the
-  # resource is recreated (uuid changes).
+  # NB: `auth.auto-login-idp` (blueprint field of Pangolin 1.21, idp 1 =
+  # Zitadel) keeps the proxy's own login page out of the path: the gate goes
+  # straight to account.marcpartensky.com. Without it, Pangolin shows its
+  # email/password form before Zitadel.
   services.newt.blueprint.proxy-resources.hermes-terminal = {
     name = "terminal";
     protocol = "http";
     full-domain = "terminal.marcpartensky.com";
     auth.sso-enabled = true;
+    auth.auto-login-idp = 1; # idp 1 = Zitadel
     targets = [
       {
         hostname = "127.0.0.1";

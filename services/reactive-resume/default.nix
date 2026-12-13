@@ -84,7 +84,7 @@ in {
     # vaultwarden, gitea...) instead of replacing them. Same mkOverride 10 as
     # vaultwarden, pattern verified working (cf skill marc-nixos-config).
     authentication = lib.mkOverride 10 ''
-      host    reactive-resume  reactive-resume  127.0.0.1/32   md5
+      host    reactive-resume  reactive-resume  127.0.0.1/32   scram-sha-256
     '';
   };
 

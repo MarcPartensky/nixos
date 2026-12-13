@@ -85,19 +85,26 @@ in
       http = {
         routers =
           # Short name: internal CA certificate, selected by SNI.
-          (lib.mapAttrs' (name: _: lib.nameValuePair "${name}-local" {
+          (lib.mapAttrs' (name: _: lib.nameValuePair "${name}-local" ({
             rule = "Host(`${name}`)";
             entryPoints = [ "websecure" ];
             service = name;
             tls = { };
-          }) local)
+          } // lib.optionalAttrs (name == "voice") {
+            # The voice gateway has no login of its own once the mesh is the
+            # gate: the proxy marks the request and the gateway trusts it
+            # (pairing a device token per browser was the alternative).
+            middlewares = [ "voice-trust" ];
+          })) local)
           //
-          (lib.mapAttrs' (name: _: lib.nameValuePair "${name}-intra" {
+          (lib.mapAttrs' (name: _: lib.nameValuePair "${name}-intra" ({
             rule = "Host(`${name}.${domain}`)";
             entryPoints = [ "websecure" ];
             service = name;
             tls = tlsDomain;
-          }) local)
+          } // lib.optionalAttrs (name == "voice") {
+            middlewares = [ "voice-trust" ];
+          })) local)
           //
           (lib.mapAttrs' (host: name: lib.nameValuePair "${name}-public" {
             rule = "Host(`${host}`)";
@@ -125,11 +132,51 @@ in
               service = "api@internal";
               tls = tlsDomain;
             };
+          }
+          //
+          # Pangolin's HTTP surface is split in 1.21.1: the dashboard Web UI
+          # listens on 3002, the dashboard API (and the newt endpoints:
+          # /api/v1/auth/newt, /api/v1/versions, /api/v1/ws) on 3007. The public
+          # edge learns that split from Pangolin itself (Traefik HTTP provider on
+          # :3008), but this proxy only knows the `pangolin` backend (3002): a
+          # request to /api/v1/* on the mesh twin fell into the Next.js 404 page.
+          # That is what broke the WHOLE public edge on 12/12: newt runs on tower,
+          # resolves pangolin.vps.marcpartensky.com to this proxy, failed to get
+          # its token (404) and retried forever -> site offline, every Pangolin
+          # resource down. Mirror the split here. The rule is longer than the
+          # generated Host-only router, so Traefik gives this one priority.
+          {
+            pangolin-vps-api = {
+              rule = "Host(`pangolin.vps.marcpartensky.com`) && PathPrefix(`/api`)";
+              entryPoints = [ "websecure" ];
+              service = "pangolin-api";
+              tls = {
+                certResolver = "le-dns";
+                domains = [ { main = "pangolin.vps.marcpartensky.com"; } ];
+              };
+            };
           };
 
         services = lib.mapAttrs (name: url: {
           loadBalancer.servers = [ { url = url; } ];
-        }) local;
+        }) local
+        // {
+          # Dashboard API of the VPS dashboard (see the router above). The VPS
+          # listens on the mesh address, so the current flows through the tailnet.
+          pangolin-api.loadBalancer.servers = [ { url = "http://100.64.0.1:3007"; } ];
+        };
+
+        middlewares = {
+          # Marks a request that came through this proxy (tailnet only) so the
+          # voice gateway can skip its device-token pairing. customRequestHeaders
+          # OVERWRITES any client-supplied value, so the marker cannot be forged
+          # from outside the proxy.
+          voice-trust = {
+            headers.customRequestHeaders = {
+              "X-Gateway-Trust" = "intra";
+            };
+          };
+        };
       };
 
       # Certificates are declared at the ROOT of the dynamic file, not under

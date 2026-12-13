@@ -26,19 +26,29 @@
     ./backup-pqbox
     # ./vaultwarden  # NO: the vault no longer lives on tower or on the laptop.
     # Single source of truth = the anywhere VPS instance (anywhere profile
-    # imports ../../services/vaultwarden), served by vault.marcpartensky.com
-    # since 14/11/2026 (Pangolin target = site "rack", 127.0.0.1:8222).
+    # imports ../../services/vaultwarden), served as the short name `vault` by
+    # tower's internal proxy (modules/intra-hosts.nix -> 100.64.0.1:8222).
+    # The public names vault[.vps].marcpartensky.com are decommissioned.
     # This module being shared, it ran one instance per host and a
     # laptop rebuild recreated a third empty DB. tower keeps the
     # secret of the agent's technical account (services/hermes) for vault-get.sh.
     # The local tower DBs are kept read-only: vw_old_* on the
     # VPS and tower's old DB (to be deleted after verification).
     ./newt
+    # Remote coupe-circuit of Hugues's PC: relay served on
+    # switch.marcpartensky.com (Pangolin, no SSO) that drives the token API
+    # running on his Windows PC through a reverse ssh tunnel. The phone app
+    # (workspace/hugues-switch-app) logs in with a password and can only ask
+    # for Status|On|Off.
+    ./hugues-switch
     # thClaws: agent harness in Rust (webapp + CLI), package of the project flake
     # /home/marc/git/thclaws, exposed on thclaws.marcpartensky.com via the
     # newt blueprint above (Pangolin SSO). State on disk, no DB.
     ./thclaws
-    ./readarr
+    # Bookshelf (services/bookshelf): the maintained revival of Readarr, k3s
+    # pod on demand (Sablier group `books`). 8088 is the port its own
+    # config.xml carries and the pod binds it on loopback (hostNetwork).
+    ./bookshelf
     ./radarr
     ./sonarr
     ./prowlarr
@@ -52,12 +62,17 @@
     # ./dnscrypt
     ./adguard
     ./matrix
+    ./matrix-doublepuppet
     ./matrix-whatsapp
     ./matrix-signal
     ./matrix-discord
     ./matrix-meta
     ./matrix-linkedin
     ./matrix-marc-agent
+    # Miam: Williamsburg in miniature, walked with friends (Rust + three.js,
+    # real OSM town). k3s pod behind a Sablier door, group `miam`, loopback
+    # 9181; the image is imported by hand into containerd (see the module).
+    ./miam
     # ./matrix-telegram # wait for api_id/api_hash from my.telegram.org
     ./navidrome
     ./aonsoku.nix
@@ -68,6 +83,10 @@
     # Documentation platform comparison (5 static generators +
     # Wiki.js 3 on wiki.marcpartensky.com, Zitadel OIDC).
     ./docs-compare
+    # Termix (SSH/server panel): k3s pod scaled to zero by Sablier, the old
+    # rootless quadlet is retired (services/termix).
+    ./termix
+    ./capybara
     ./audiobookshelf
     ./media
     ./arr-mcp
@@ -134,6 +153,13 @@
     # Paperclip (paperclip.marcpartensky.com): agent orchestration app, official
     # ghcr image, external Postgres, Sablier door. See the module header.
     ./paperclip
+    # Personal Vault (AI Vault): zero-knowledge context store for agents,
+    # aivault.marcpartensky.com. k3s pod on loopback 9165 + Pangolin route;
+    # the schema and the module live in the project repo
+    # (/var/lib/hermes/workspace/personal-vault), copied here because that repo
+    # has no flake input yet. The image is built off tower and imported at
+    # activation from /var/lib/hermes/personal-vault/personal-vault-oci.tar.
+    ./personal-vault
     # Sablier: start the rarely used web services on the first request and stop
     # them once idle (services/sablier). The daemon drives the rootful podman
     # containers; the intra proxy carries the waiting-page middleware.
@@ -187,6 +213,11 @@
     # ./winnie
     ./wise-mcp
     ./bank-mcp
+    # Enable Banking (PSD2 AIS, read-only: accounts, balances, transactions).
+    # Declares sops.secrets.enable_banking_app (app_id + RSA key of the
+    # production app) and the stdio MCP "enable-banking". Imported so the
+    # secret exists on disk: the API probe can sign JWTs only with it.
+    ./enable-banking-mcp
     # Account enumeration by username / email (sherlock + maigret +
     # socialscan) with negative control: hermes MCP "username-recon".
     ./sherlock-mcp

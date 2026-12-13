@@ -11,7 +11,7 @@ Run, on the VPS (the frontend listens on loopback on 9600):
         --password "$(cat /root/zabbix-admin-password)" \
         --agent-ip 100.64.0.1 \
         --hosts tower anywhere laptop deck \
-        --domains vault.marcpartensky.com mail.marcpartensky.com \
+        --domains vault mail.marcpartensky.com \
         --template-file /nix/store/...-zabbix-.../share/zabbix/templates/...
 
 What is set up:

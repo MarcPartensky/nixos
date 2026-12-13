@@ -41,12 +41,29 @@
   # change is an rsync plus a restart, never a NixOS rebuild.
   stateDir = "/var/lib/hermes/ucpa-prod/state";
   appDir = "/var/lib/hermes/ucpa-prod/app";
+
+  # The room's data (members, candidates, rankings, approvals) lives in
+  # Postgres, not in the state directory: one role, one database, owned by the
+  # role so the binary can create its own tables at startup (sql/schema.sql is
+  # `create table if not exists` everywhere). The state directory keeps only the
+  # catalog cache, which is a copy of UCPA's public API.
+  dbName = "ucpa";
 in {
   options.services.ucpaApp = {
     enable = lib.mkEnableOption "UCPA stays search interface";
   };
 
   config = lib.mkIf cfg.enable {
+    # Declarative database + role: the switch creates them, the binary only
+    # creates tables inside (idempotent schema, applied on every start).
+    services.postgresql.ensureDatabases = [dbName];
+    services.postgresql.ensureUsers = [
+      {
+        name = dbName;
+        ensureDBOwnership = true;
+      }
+    ];
+
     systemd.services.ucpa-app = {
       description = "UCPA stays browser + group week vote (ski/snowboard)";
       wantedBy = ["multi-user.target"];

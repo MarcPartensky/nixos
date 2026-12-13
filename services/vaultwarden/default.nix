@@ -35,7 +35,7 @@
     ];
     authentication = lib.mkOverride 10 ''
       # TYPE  DATABASE     USER         ADDRESS        METHOD
-      host    vaultwarden  vaultwarden  127.0.0.1/32   md5
+      host    vaultwarden  vaultwarden  127.0.0.1/32   scram-sha-256
       local   all          all                         peer
     '';
   };
@@ -63,7 +63,14 @@
     dbBackend = "postgresql";
     environmentFile = config.sops.templates."vaultwarden.env".path;
     config = {
-      DOMAIN = "https://vault.marcpartensky.com";
+      # Single-label short name served by tower's internal proxy
+      # (modules/intra-hosts.nix -> services/traefik-intra). The public names
+      # `vault.marcpartensky.com` and `vault.vps.marcpartensky.com` are
+      # decommissioned since 10/12/2026: no router, no certificate, no record.
+      # DOMAIN drives the links and the WebAuthn origin, NOT the URL clients
+      # type (that one is stored per client): a Bitwarden app that does not
+      # trust the internal CA uses https://vault.intra.marcpartensky.com.
+      DOMAIN = "https://vault";
       # Closed since 10/11/2026: registration was open to the Internet
       # (/api/config answered disableUserRegistration:false and /identity
       # is not behind Pangolin SSO). The agent's technical account
@@ -73,9 +80,17 @@
       SIGNUPS_ALLOWED = false;
 
       WEBSOCKET_ENABLED = true;
-      WEBSOCKET_ADDRESS = "0.0.0.0";
+      # Loopback only, like Rocket below: since 10/12/2026 the vault is served
+      # by Traefik with a tailnet-only ipAllowList (services/traefik/dynamic.toml),
+      # so nothing but the local proxy has a reason to reach these ports.
+      WEBSOCKET_ADDRESS = "127.0.0.1";
       WEBSOCKET_PORT = 3012;
 
+      # 0.0.0.0, NOT 127.0.0.1 (10/12/2026): the vault is served by tower's
+      # internal proxy, so the mesh has to reach this port. The public edge
+      # cannot: 8222 is absent from profiles/anywhere/cloud.nix's
+      # allowedTCPPorts, and only `tailscale0` (a trusted interface) gets
+      # through the firewall.
       ROCKET_ADDRESS = "0.0.0.0";
       # 8222 = vaultwarden default. Do NOT go back to 8083: that is the
       # nginx Nextcloud port (services/nextcloud/default.nix), and both on the same
@@ -87,9 +102,9 @@
   };
 
   # The vaultwarden postgres role was created without a password by ensureUsers,
-  # while the effective pg_hba requires md5 for that role (services/postgresql.
+  # while the effective pg_hba requires a password for that role (services/postgresql.
   # authentication is a types.lines: ALL modules concatenate, and the
-  # vaultwarden md5 rule comes before the generic "host all all 127.0.0.1/32 trust"
+  # vaultwarden scram-sha-256 rule comes before the generic "host all all 127.0.0.1/32 trust"
   # rule). Result verified in the journal on 24/09/2026:
   #   FATAL: password authentication failed for user "vaultwarden"
   # -> vaultwarden looped (retry ~30 s then exit 0, Restart=always).

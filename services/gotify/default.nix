@@ -114,9 +114,9 @@ in {
 
   # SAME BUG AS VAULTWARDEN (verified 25/09/2026 by replaying the binary by
   # hand): ensureUsers creates the postgres role `gotify` WITHOUT a password,
-  # while the effective pg_hba requires md5/scram for this role (services.postgresql.
+  # while the effective pg_hba requires a password for this role (services.postgresql.
   # authentication is a types.lines: all modules concatenate and the
-  # rule `host gotify gotify 127.0.0.1/32 md5` comes BEFORE the generic
+  # rule `host gotify gotify 127.0.0.1/32 scram-sha-256` comes BEFORE the generic
   # `host all all 127.0.0.1/32 trust`). Symptom: gotify-server exits
   # in 64 ms with status=2 and
   #   failed SASL auth: FATAL: password authentication failed for user "gotify"
@@ -159,7 +159,7 @@ in {
     # the option, disabled on the VPS.
     authentication = lib.mkIf config.services.gotify.managePostgresAuth (lib.mkOverride 10 ''
       # TYPE  DATABASE  USER     ADDRESS    METHOD
-      host    gotify    gotify   127.0.0.1/32  md5
+      host    gotify    gotify   127.0.0.1/32  scram-sha-256
       local   all       all                 peer
     '');
   };

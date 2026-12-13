@@ -96,7 +96,9 @@
           # FILEBROWSER_OIDC_CLIENT_SECRET (sops template).
           clientId: "402146426731168044"
           issuerUrl: "https://auth.marcpartensky.com"
-          scopes: "openid email profile"
+          # offline_access: the app gets a refresh token, so its session
+          # renews without bouncing the user through the login page.
+          scopes: "openid email profile offline_access"
           # Zitadel's preferred_username is the e-mail here: key the local user
           # on a stable, human-readable identifier.
           userIdentifier: "email"
@@ -141,7 +143,7 @@ in {
   systemd.services."filebrowser-quantum-config" = {
     description = "Install the FileBrowser Quantum config.yaml (nix store -> state dir)";
     wantedBy = ["multi-user.target"];
-    before = ["filebrowser-quantum.service"];
+    before = ["k3s-app-filebrowser-quantum.service"];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -149,9 +151,54 @@ in {
     };
   };
 
-  # Public exposure: file.marcpartensky.com -> 127.0.0.1:8091, password login
-  # in the app (SSO off, cf. header). The healthcheck hits /health, the only
-  # unauthenticated route of the app (used by Pangolin to flag the target).
+  # k3s pod (was the system quadlet of services/quadlets/containers.nix).
+  # hostNetwork = false + hostPort 8091 -> 8080: podman published exactly that,
+  # and the app keeps binding 8080 as uid 1000 (a non-root process cannot bind
+  # a privileged port anyway).
+  services.k3sApps.filebrowser-quantum = {
+    image = "docker.io/gtstef/filebrowser:stable";
+    pull = "newer";
+    hostNetwork = false;
+    ports = [
+      {
+        containerPort = 8080;
+        hostPort = port;
+        hostIP = "127.0.0.1";
+      }
+    ];
+    volumes = [
+      "/home/marc:/srv/home"
+      "${stateDir}:/home/filebrowser/data"
+    ];
+    envFiles = ["/run/secrets/rendered/filebrowser.env"];
+    # marc reads /home/marc, and the state dir is already 1000:100.
+    podSecurityContext = {
+      runAsUser = 1000;
+      runAsGroup = 100;
+    };
+    containerSecurityContext.allowPrivilegeEscalation = false;
+    # config.yaml lives in the state dir: a changed config must restart the pod,
+    # and the store path in the manifest is what does it.
+    annotations."config-hash" = builtins.hashString "sha256" (toString configFile);
+    limits.memory = "512Mi";
+    # ON DEMAND (services/sablier, kubernetes provider): a file manager is
+    # opened in bursts, so the pod is scaled to 0 between sessions instead of
+    # holding ~120 MB forever. The labels are what the daemon watches;
+    # `auto-stop-on-startup` puts it back to 0 after a boot or a daemon
+    # restart, so this module does NOT need replicas = 0 (which the k3s addon
+    # controller would re-apply over a live session).
+    labels = {
+      "sablierapp.dev/enable" = "true";
+      "sablierapp.dev/group" = "filebrowser";
+    };
+  };
+
+  # Public exposure: file.marcpartensky.com -> the Sablier FRONT (9080), not
+  # the pod port: the pod sleeps between sessions and only a request through
+  # the front wakes it (see kubernetesFrontedServices below). The healthcheck
+  # moves with the target (/ping on the front, answered by Traefik before any
+  # router); a probe left on /health of the app would wake the pod every 30 s,
+  # forever, which is exactly what the scale-to-zero removes.
   services.newt.blueprint.proxy-resources.filebrowser = {
     name = "filebrowser";
     protocol = "http";
@@ -160,13 +207,13 @@ in {
     targets = [
       {
         hostname = "127.0.0.1";
-        port = port;
+        port = config.services.sablier.front.port;
         method = "http";
         healthcheck = {
           enabled = true;
           hostname = "127.0.0.1";
-          port = port;
-          path = "/health";
+          port = config.services.sablier.front.port;
+          path = "/ping";
           scheme = "http";
           mode = "http";
           method = "GET";
@@ -178,5 +225,22 @@ in {
         };
       }
     ];
+  };
+
+  # The Sablier door (services/sablier, kubernetes provider): the group is the
+  # label above, the target is the loopback port the portmap CNI publishes
+  # while the pod runs. 15 min of silence and the pod is back to 0, like
+  # termix/cage; a session that gets dropped while browsing costs one wake
+  # (~10 s, the image is local).
+  #
+  # Both names wake it: https://file (tailnet, internal CA) and
+  # https://file.intra.marcpartensky.com, because the middleware is merged into
+  # the two routers modules/intra-hosts.nix already declares.
+  services.sablier.kubernetesFrontedServices.filebrowser = {
+    displayName = "Files";
+    publicHost = "file.marcpartensky.com";
+    intraName = "file";
+    target = "http://127.0.0.1:${toString port}";
+    sessionDuration = "15m";
   };
 }

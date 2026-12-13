@@ -66,16 +66,15 @@
 
   # Public exposure: music.marcpartensky.com -> 127.0.0.1:8099, with the
   # Pangolin SSO (Zitadel) like the other UIs.
-  # NB: `auth.sso-enabled` gates the resource, but the blueprint does not carry a
-  # field to go directly to the IdP: `resources.skipToIdpId = 1` is set
-  # in the Pangolin database (as for navidrome), otherwise the proxy's internal login page
-  # shows before Zitadel. To set again if the resource is recreated (uuid
-  # that changes).
+  # NB: `auth.auto-login-idp` (blueprint field of Pangolin 1.21, idp 1 =
+  # Zitadel) keeps the proxy's own login page out of the path: the gate goes
+  # straight to account.marcpartensky.com.
   services.newt.blueprint.proxy-resources.aonsoku = {
     name = "aonsoku";
     protocol = "http";
     full-domain = "music.marcpartensky.com";
     auth.sso-enabled = true;
+    auth.auto-login-idp = 1; # idp 1 = Zitadel
     targets = [
       {
         hostname = "127.0.0.1";

@@ -25,10 +25,21 @@
 # TOKENS: Gotify exports nothing via sops and the API does not accept the
 # admin password for /message or /stream. We therefore PROVISION both tokens at
 # activation (root unit, idempotent) with the admin password (sops
-# secret `gotify/admin_password`, already declared by services/gotify) via the
+# secret `gotify-matrix/admin_password`, already declared by services/gotify) via the
 # local API: an APPLICATION (push) and a CLIENT (read messages). Nothing
 # secret goes into the repo, and a Gotify database rebuilt from scratch
 # reprovisions itself at the next switch.
+#
+# The unit runs on the host that carries the Matrix gateway (tower), even though
+# Gotify itself moved to anywhere on 20/11/2026: `gotifyUrl` points at the public
+# URL. Provisioning there authenticates over the same URL with the sops password
+# (the VPS does the bcrypt alignment when needed, localDatabase = false here).
+#
+# Third token, opt-in via `meshTokenOwner`: the "mesh-dashboard" application,
+# written to <stateDir>/mesh_token owned by that system user. services/mesh-dashboard
+# pushes the tailnet transitions (node joining / offline / back / leaving) with
+# it and this relay copies them into the room - that is how marc is notified on
+# Matrix about his mesh.
 #
 # Troubleshooting:
 #   journalctl -u gotify-pont-provision -n 30     # tokens created/reused
@@ -164,7 +175,7 @@
     # for a CLIENT token; an APPLICATION token can only post, so we
     # take it on faith to avoid injecting a notification at each switch).
     get_or_create() {
-      res=$1; name=$2; out=$3; validate=$4
+      res=$1; name=$2; out=$3; validate=$4; owner=''${5:-hermes}
       if [ -s "$out" ]; then
         if [ "$validate" = message ]; then
           if curl -fsS -o /dev/null -H "X-Gotify-Key: $(cat "$out")" "$API/message?limit=1"; then
@@ -194,7 +205,11 @@
         exit 0
       fi
       printf '%s' "$token" > "$out"
-      chown hermes:hermes "$out"
+      if ! chown "$owner:$owner" "$out" 2>/dev/null; then
+        echo "gotify-pont: WARNING cannot chown $out to $owner (user missing?), token left for root" >&2
+        chmod 0400 "$out"
+        return 0
+      fi
       chmod 0400 "$out"
       echo "gotify-pont: token $res written ($(wc -c < "$out") bytes)"
     }
@@ -206,6 +221,22 @@
     # to log in as admin. The relay does not ignore it (only the bridge
     # application is filtered, to cut the echo).
     get_or_create application "${cfg.applicationName}-ping" "$DIR/ping_token" ""
+
+    # "mesh-dashboard" Application (services/mesh-dashboard): the tailnet
+    # transitions (a node joining, going offline, coming back, leaving) are
+    # pushed with this token and the relay copies them into the room. Created
+    # here because provisioning is the only place holding the admin credential.
+    # Opt-in: a host without the dashboard declares meshTokenOwner = "".
+    if [ -n "${cfg.meshTokenOwner}" ]; then
+      get_or_create application "${cfg.meshApplicationName}" "$DIR/mesh_token" "" "${cfg.meshTokenOwner}"
+    fi
+
+    # Extra applications (services.gotifyMatrix.extraApplicationTokens): each
+    # consumer that pushes its own notifications gets its own token file, so a
+    # token can be rotated for one app without touching the others.
+${lib.concatMapStringsSep "\n" (token: ''
+      get_or_create application "${token.name}" "$DIR/${token.file}" "" "${token.owner}"
+'') cfg.extraApplicationTokens}
 
     # appid -> name table, so that the relay names the notification source
     curl -s -u "$AUTH_USER:$PW" "$API/application" \
@@ -527,9 +558,61 @@ in {
       default = 3.0;
       description = "Grouping window for a burst of notifications (a single Matrix send).";
     };
+
+    meshTokenOwner = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = ''
+        When non-empty, provisioning also creates the "mesh-dashboard"
+        application token and hands it to this system user (0400), so that
+        services/mesh-dashboard can push the tailnet transitions into Gotify.
+      '';
+    };
+
+    meshApplicationName = lib.mkOption {
+      type = lib.types.str;
+      default = "mesh-dashboard";
+      description = "Name of the Gotify application used by services/mesh-dashboard.";
+    };
+
+    extraApplicationTokens = lib.mkOption {
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          name = lib.mkOption {
+            type = lib.types.str;
+            description = "Gotify application name.";
+          };
+          file = lib.mkOption {
+            type = lib.types.str;
+            description = "Token file name (relative to `stateDir`), written 0400.";
+          };
+          owner = lib.mkOption {
+            type = lib.types.str;
+            default = "hermes";
+            description = "System user allowed to read the token.";
+          };
+        };
+      });
+      default = [];
+      example = lib.literalExpression ''
+        [{name = "usage-dashboard"; file = "usage_token"; owner = "hermes";}]
+      '';
+      description = ''
+        Further Gotify applications provisioned by gotify-pont-provision, for a
+        consumer on this host that pushes its own notifications (the usage
+        dashboard's Claude plan alerts). Same contract as the mesh token: the
+        FILE is authoritative, an existing token is reused as-is.
+      '';
+    };
   };
 
-  config = lib.mkIf (cfg.enable && config.services.gotify.enable) {
+  # The bridge runs wherever the Matrix gateway lives (tower), whether or not
+  # Gotify itself is on this host: since 20/11/2026 the server is on anywhere
+  # and tower only consumes it through `gotifyUrl`. Gating on
+  # `services.gotify.enable` silently removed the relay from tower's
+  # generation on the very day of the move (Gotify -> Matrix notifications dead
+  # for 3 weeks, mesh dashboard included).
+  config = lib.mkIf cfg.enable {
     # LOCAL password of the Gotify admin account (dedicated sops file, encrypted
     # to tower only). It is only used for automation: marc logs in
     # via OIDC (Zitadel). The gotify-pont-provision unit (root) uses it to

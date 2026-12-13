@@ -236,9 +236,29 @@
             class = "individual";
             name = "marc";
             secret = "%{file:/run/credentials/stalwart.service/mail-pw}%";
+            # Aliases, one per ZITADEL account (preferred login name). Mail sent to
+            # any of them lands in marc's mailbox: they are addresses, not
+            # mailboxes. Promote one to a real principal (own sops password) when
+            # that person needs to read their own mail.
             email = [
               "marc@marcpartensky.com"
               "meetup@marcpartensky.com"
+              "alexandre@marcpartensky.com"
+              "alexbgt@marcpartensky.com"
+              "anatole@marcpartensky.com"
+              "anna@marcpartensky.com"
+              "arnaud@marcpartensky.com"
+              "beatrice@marcpartensky.com"
+              "christian@marcpartensky.com"
+              "duangdao@marcpartensky.com"
+              "ion@marcpartensky.com"
+              "marcia@marcpartensky.com"
+              "maxime@marcpartensky.com"
+              "monique@marcpartensky.com"
+              "olivier@marcpartensky.com"
+              "pierre@marcpartensky.com"
+              "samy@marcpartensky.com"
+              "valentin@marcpartensky.com"
             ];
           }
           {

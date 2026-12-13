@@ -1,13 +1,12 @@
 # rentscout service: web UI + scheduled scrape.
 #
-# The code currently lives in /var/lib/hermes/workspace/rentscout (hermes is
-# not allowed to write in /home/marc/git). As soon as the folder
-# /home/marc/git/rentscout exists with its ACL, this module must import the
-# project module (builtins.getFlake -> nixosModules.default) instead of
-# declaring the units here, like services/winnie.
+# The code lives in /home/marc/git/rentscout (private repo, hermes has rwX via
+# ACL). It is still built here rather than imported through
+# builtins.getFlake -> nixosModules.default, like services/winnie: that
+# migration stays a separate task.
 { config, pkgs, lib, ... }:
 let
-  projectDir = /var/lib/hermes/workspace/rentscout;
+  projectDir = /home/marc/git/rentscout;
   rentscout = pkgs.stdenvNoCC.mkDerivation {
     pname = "rentscout";
     version = "0.1.0";
@@ -23,10 +22,16 @@ let
   };
   schema = "${rentscout}/share/rentscout/schema.sql";
   env = {
-    RENTSCOUT_DATABASE_URL = "postgresql://rentscout@127.0.0.1:5432/rentscout";
-    # Kasm desktop chromium (CDP): without it, only the SpareRoom listings
-    # come down (they go over plain HTTP).
-    RENTSCOUT_CDP_URL = "http://127.0.0.1:9224";
+    # sslmode=require: libpq (psycopg) encrypts the loopback session. No
+    # password, no verification: the role is passwordless and reached only from
+    # 127.0.0.1, the point is to keep postgres' `hostssl`-only policy honest
+    # (a client that cannot do TLS is refused instead of downgrading).
+    RENTSCOUT_DATABASE_URL = "postgresql://rentscout@127.0.0.1:5432/rentscout?sslmode=require";
+    # Real Chrome on marc's Mac (systemd unit renthop-cdp-tunnel in
+    # services/hermes): tower's Chromium is refused by Cloudflare, the Mac's
+    # Chrome on its residential line passes. Without it, only the SpareRoom
+    # listings come down (they go over plain HTTP).
+    RENTSCOUT_CDP_URL = "http://127.0.0.1:9225";
   };
 in {
   # System user + group (the same-named Postgres role is declared below:

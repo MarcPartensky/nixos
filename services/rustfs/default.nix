@@ -131,7 +131,7 @@ in {
       RUSTFS_IDENTITY_OPENID_ENABLE = "on";
       RUSTFS_IDENTITY_OPENID_CONFIG_URL = "https://auth.marcpartensky.com/.well-known/openid-configuration";
       RUSTFS_IDENTITY_OPENID_CLIENT_ID = "396704864681394476";
-      RUSTFS_IDENTITY_OPENID_SCOPES = "openid,profile,email";
+      RUSTFS_IDENTITY_OPENID_SCOPES = "openid,profile,email,offline_access";
       RUSTFS_IDENTITY_OPENID_REDIRECT_URI = "https://rustfs.marcpartensky.com/rustfs/admin/v3/oidc/callback/default";
       RUSTFS_IDENTITY_OPENID_REDIRECT_URI_DYNAMIC = "off";
       RUSTFS_IDENTITY_OPENID_DISPLAY_NAME = "Zitadel";

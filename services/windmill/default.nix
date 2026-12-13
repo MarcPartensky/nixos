@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, options, ... }:
 # Windmill: task orchestrator (server + workers) for the fleet.
 #
 # Windmill architecture: the server serves the UI/API and writes to Postgres; the
@@ -20,8 +20,13 @@ let
   # The server hits Postgres locally: the local authentication of
   # services/postgres is `trust` on 127.0.0.1, so no password.
   # The remote workers go through the tailnet, in scram, with the secret.
+  # sslmode=require: the only remote path into Postgres is the tailnet, over
+  # `hostssl` (see services/postgres), so make TLS an explicit client
+  # requirement. `require` encrypts without pinning the self-signed cert; the
+  # server only speaks TLSv1.2+ with a hardened cipher list, so there is no
+  # downgrade path left even if hba ever loosens back to `host`.
   dbUrl = host: pass:
-    "postgresql://windmill" + (if pass == "" then "" else ":${pass}") + "@${host}:5432/windmill";
+    "postgresql://windmill" + (if pass == "" then "" else ":${pass}") + "@${host}:5432/windmill?sslmode=require";
 in
 {
   options.services.windmillFleet = {
@@ -109,7 +114,29 @@ in
 
     systemd.tmpfiles.rules = [ "d ${stateDir} 0755 root root -" ];
 
-    virtualisation.oci-containers.containers."windmill-${cfg.role}" = {
+    # ── Containers ────────────────────────────────────────────────────────
+    # tower (role = server) runs in k3s: the cluster already exists there, and
+    # the rootful podman layer is being folded into it. The other hosts
+    # (deck/anywhere/laptop, role = worker) keep podman: they have no cluster.
+    services.k3sApps.windmill-server = lib.mkIf (cfg.role == "server" && options ? services.k3sApps) {
+      inherit image;
+      envFiles = [config.sops.templates."windmill.env".path];
+      volumes = ["${stateDir}:/tmp/windmill"];
+      env =
+        {
+          MODE = "server";
+          BASE_URL = cfg.baseUrl;
+          PORT = toString cfg.port;
+        }
+        // lib.optionalAttrs cfg.noAuth {NO_AUTH = "true";};
+      ports = [{containerPort = cfg.port;}];
+      # Postgres on the host loopback, like the podman container: the pod is
+      # host-networked. Ordering only, the server retries its migrations.
+      after = ["windmillFleet-db.service"];
+      limits.memory = "3Gi";
+    };
+
+    virtualisation.oci-containers.containers."windmill-${cfg.role}" = lib.mkIf (cfg.role == "worker") {
       inherit image;
       environmentFiles = [ config.sops.templates."windmill.env".path ];
       volumes =
@@ -230,11 +257,8 @@ in
     };
 
     # The server applies its migrations at startup: the roles must
-    # exist before, otherwise it loops (start-limit-hit).
-    systemd.services.podman-windmill-server = lib.mkIf (cfg.role == "server") {
-      after = [ "windmillFleet-db.service" ];
-      wants = [ "windmillFleet-db.service" ];
-    };
+    # exist before, otherwise it loops (start-limit-hit). The k3s app carries
+    # that ordering in its `after` list above.
 
     services.postgresql.ensureDatabases = lib.mkIf (cfg.role == "server") [ "windmill" ];
     services.postgresql.ensureUsers = lib.mkIf (cfg.role == "server") [
@@ -263,6 +287,7 @@ in
       protocol = "http";
       full-domain = "windmill.marcpartensky.com";
       auth.sso-enabled = true;
+      auth.auto-login-idp = 1; # idp 1 = Zitadel
       targets = [
         {
           hostname = "127.0.0.1";
