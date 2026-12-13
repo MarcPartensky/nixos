@@ -94,9 +94,12 @@
   my.chromiumHermes.enable = hostName != "tower";
 
   # Hermes Desktop (Electron shell) and thClaws (WebKitGTK window on its served
-  # instance) as applications of tower's niri session. Both render the shared
+  # instance) as applications of the desktop session. Both render the shared
   # agent rather than a second copy of it: cf. the module headers.
-  my.hermesDesktop.enable = hostName == "tower";
+  # The Electron window is the heaviest idle consumer of tower's cores (57 % of
+  # one core for a chat UI), so it is enabled on the laptop too: tower keeps the
+  # app installed for now, the laptop is where it is meant to run.
+  my.hermesDesktop.enable = builtins.elem hostName ["tower" "laptop"];
   my.thclawsDesktop.enable = hostName == "tower";
 
   nixpkgs.config.electron.commandLineArgs =
@@ -136,50 +139,9 @@
     QT_QPA_PLATFORM = "wayland";
   };
 
-  # Hermes Desktop window (tower only): its connection registry.
-  # The app reads and rewrites $HERMES_HOME/gateway-connections.json, and for
-  # the window HERMES_HOME is /home/marc/.hermes (profiles/tower/
-  # configuration.nix), NOT the shared service home. Seeded once, only when
-  # missing: the app owns the file afterwards, so this never fights the
-  # connections marc adds in the UI (same model as his Mac, whose registry
-  # holds the SSH connections he created there).
-  #
-  # The seeded primary connection is the tower agent, reached over SSH as
-  # `hermes` (kind "ssh"): the window starts `hermes serve --isolated` in the
-  # shared home /var/lib/hermes/.hermes and tunnels to it, exactly like the
-  # Mac's "towerlocal" entries. That is the only path that works as marc: the
-  # local path bootstraps from the shared home, whose sealed install state is
-  # hermes-only (.install.lock 0600, "install state is not writable by this
-  # user"), and the registry in there is 0600 hermes too. marc@tower's key is
-  # authorized for the hermes account in profiles/tower/configuration.nix.
-  home.activation.hermesDesktopConnection = lib.mkIf (hostName == "tower") (lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    conn="$HOME/.hermes/gateway-connections.json"
-    if [ ! -e "$conn" ]; then
-      run mkdir -p "$(dirname "$conn")"
-      run cat > "$conn" <<'JSON'
-{
-  "version": 2,
-  "primary": "tower",
-  "launchMode": "primary",
-  "lastUsed": "tower",
-  "connections": [
-    { "id": "local", "kind": "local", "label": "This device" },
-    {
-      "id": "tower",
-      "kind": "ssh",
-      "label": "tower (hermes)",
-      "host": "127.0.0.1",
-      "user": "hermes",
-      "keyPath": "~/.ssh/id_ed25519",
-      "remoteHermesPath": "/run/current-system/sw/bin/hermes"
-    }
-  ],
-  "revision": 1
-}
-JSON
-      run chmod 600 "$conn"
-    fi
-  '');
+  # Hermes Desktop window (tower only): its connection registry is edited by
+  # modules/home/hermes-desktop (option `my.hermesDesktop.gatewayUrl`), which
+  # keeps the one gateway above as the registry's primary connection.
 
   xdg.enable = true;
   xdg.mimeApps = {
