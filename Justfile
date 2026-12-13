@@ -34,6 +34,13 @@ pure-check:
     fail=0
     say() { printf '%s\n' "$*"; }
     bad() { printf 'IMPUR  %s\n' "$*"; fail=1; }
+
+    # Modules known to be impure but NOT imported by any host: the pure eval of
+    # a host never reads them. The guard at the bottom cancels the exemption as
+    # soon as one of them is imported again, so this list cannot silently rot
+    # into a blind spot.
+    dormant=(services/winnie/default.nix)
+
     # Lines whose content is not a comment, this recipe itself excluded.
     scan() {
       local re="$1"
@@ -44,16 +51,42 @@ pure-check:
         print $0
       }'
     }
+    # Drops the lines that come from a dormant module.
+    live() {
+      local l d keep
+      while IFS= read -r l; do
+        keep=1
+        for d in "${dormant[@]}"; do
+          case "$l" in "./$d:"*) keep=0 ;; esac
+        done
+        if [ "$keep" -eq 1 ]; then printf '%s\n' "$l"; fi
+      done
+    }
+    # A getFlake reference pinned to a full 40-character rev is LOCKED, and pure
+    # eval accepts it (verified: `nix eval --expr 'builtins.getFlake
+    # "github:rustfs/rustfs/<rev>"'` returns in 0.07 s without --impure). Only
+    # an unlocked reference is an impurity.
     while IFS= read -r l; do [ -n "$l" ] && bad "getFlake: $l"; done \
-      < <(scan 'builtins\.getFlake' --include='*.nix' .)
+      < <(scan 'builtins\.getFlake' --include='*.nix' . | live \
+          | grep -vE 'builtins\.getFlake[[:space:]]+"(github|gitlab|sourcehut):[^"]+/[0-9a-f]{40}"' || true)
     while IFS= read -r l; do
       case "$l" in *'/nix/store/'*) continue ;; esac
       [ -n "$l" ] && bad "absolute path evaluated: $l"
-    done < <(scan '(callPackage|import|scopedImport|builtins\.path|builtins\.readFile|builtins\.readDir)[[:space:]]+(/[A-Za-z]|\([[:space:]]*toString[[:space:]]+/)' --include='*.nix' .)
+    done < <(scan '(callPackage|import|scopedImport|builtins\.path|builtins\.readFile|builtins\.readDir)[[:space:]]+(/[A-Za-z]|\([[:space:]]*toString[[:space:]]+/)' --include='*.nix' . | live)
     while IFS= read -r l; do [ -n "$l" ] && bad "--impure : $l"; done \
-      < <(scan '(nixos-rebuild|nix)[^#]*--impur[e]' --include='Justfile' --include='*.sh' .)
+      < <(scan '(nixos-rebuild|nix)[^#]*--impur[e]' --include='Justfile' --include='*.sh' . | live)
     while IFS= read -r l; do [ -n "$l" ] && bad "implicit NIX_PATH: $l"; done \
-      < <(scan '(import[[:space:]]+<|/etc/nixos)' --include='*.nix' .)
+      < <(scan '(import[[:space:]]+<|/etc/nixos)' --include='*.nix' . | live)
+    # Exemption guard: an uncommented import line naming a dormant module means
+    # the host now evaluates it, so its impurity is live again.
+    for d in "${dormant[@]}"; do
+      dir="${d%/default.nix}"
+      hits="$(grep -rn --include='*.nix' -E "^[[:space:]]*[^#]*${dir}[[:space:]]*$" . 2>/dev/null | grep -v "^\./$d:" || true)"
+      if [ -n "$hits" ]; then
+        bad "dormant module imported again: $d"
+        say "$hits"
+      fi
+    done
     if [ "$fail" -eq 0 ]; then say "OK: no impurity detected"; else say "--- fix these, then eval the toplevel drvPath without --impure"; fi
     exit "$fail"
 
@@ -89,8 +122,17 @@ home:
 	home-manager switch --flake .#{{env('HM')}}
 
 nixos:
-    # Never --impure: tower's conf evaluates in PURE mode since
-    # infra-atlas is a locked input (pure-eval policy).
+    #!/usr/bin/env bash
+    # Single entry point of a tower deployment. NEVER --impure: the conf
+    # evaluates in PURE mode (marc's policy, 13/11/2026).
+    #
+    # Fast path (09/12/2026): when services/nixos-prebuild already evaluated and
+    # built THIS exact tree, activating it needs neither eval nor build:
+    # `nixos-rebuild switch --store-path <system>` runs the activation alone
+    # (measured: seconds instead of the 90-238 s eval). The tree is compared by
+    # fingerprint (HEAD + tracked diff), the same one the service stores, so a
+    # stale prebuild can never be activated.
+    #
     # nixos-rebuild-gated (module modules/nixos/nixos-rebuild-gated) refuses
     # --impure AND serializes the rebuilds: it takes flock on
     # /var/lib/hermes/.hermes/state/nixos-rebuild.lock itself.
@@ -98,7 +140,25 @@ nixos:
     # wrapper would wait for a lock the parent shell already holds and the switch
     # would never start (observed on 14/11/2026, two switches blocked
     # 8 minutes at `flock -w 3600 9`).
-    sudo nixos-rebuild-gated switch --flake .#{{env('HOST')}}
+    set -uo pipefail
+    cd "{{justfile_directory()}}"
+    host="{{env('HOST', 'tower')}}"
+    state=/var/lib/nixos-prebuild
+    if [ "$host" = tower ] && command -v nixos-tree-fp >/dev/null 2>&1; then
+      fp="$(nixos-tree-fp || true)"
+      if [ -n "$fp" ] && [ "$fp" = "$(cat "$state/fp" 2>/dev/null || true)" ]; then
+        system="$(cat "$state/system" 2>/dev/null || true)"
+        # A derivation is not a built system (see the ^* comment in
+        # services/nixos-prebuild): never hand one to --store-path.
+        case "$system" in *.drv) system="" ;; esac
+        if [ -n "$system" ] && [ -e "$system" ]; then
+          printf 'nixos: %s is prebuilt for this tree, activating it without eval\n' "$system" >&2
+          exec sudo nixos-rebuild-gated switch --store-path "$system"
+        fi
+      fi
+      printf 'nixos: no prebuild for this tree, full eval then activation\n' >&2
+    fi
+    exec sudo nixos-rebuild-gated switch --flake .#"$host"
 
 # Deploys a container taken out of the host conf (services/quadlets/containers.nix): renders the
 # podman quadlet into /etc/containers/systemd and restarts the unit.

@@ -31,6 +31,14 @@
 
     niri.url = "github:sodiboo/niri-flake";
     niri.inputs.nixpkgs.follows = "nixpkgs";
+    # niri 26.04 -- both the release and the one in nixos-26.05/unstable -- predates
+    # the virtual keyboard/pointer rework of niri-wm/niri#4548 (merged 2026-10-13),
+    # which is what makes the compositor process its own binds for keys coming from
+    # a virtual keyboard (wayvnc/RFB, wtype, lan-mouse): upstream issue #403. No
+    # release carries it yet (latest tag is v26.04), so niri-unstable is pinned to a
+    # main commit that does (2026-12-12, includes the Smithay follow-up of 11-05).
+    # Drop the pin (and go back to pkgs.niri) once a release >= 26.11 is out.
+    niri.inputs.niri-unstable.url = "github:YaLTeR/niri/87b894424e1e190517690de099542679a0eddb97";
 
     disko.url = "github:nix-community/disko";
     disko.inputs.nixpkgs.follows = "nixpkgs";
@@ -169,6 +177,51 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # capi: the shell of Marc's web apps (capi.marcpartensky.com), own repo at
+    # /home/marc/git/capi. Rust backend + Svelte launcher, packaged by its
+    # own module; the Android APK loads the deployed launcher first, so a
+    # launcher change is a redeploy here and not a reinstall on the phone.
+    # follows nixpkgs: built once on the laptop builder, never on tower.
+    # Bump the deployed build with: nix flake update capi
+    capi = {
+      url = "path:/home/marc/git/capi";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # kube: the k3s deployment panel of tower, now an app of its own
+    # (kube.marcpartensky.com) instead of a panel inside capi. Own repo at
+    # /home/marc/git/kube: Rust server + Svelte front, published by its module
+    # (systemd unit on tower, loopback 9153, Pangolin resource in the module).
+    # follows nixpkgs: built once on the laptop builder, never on tower.
+    # Bump the deployed build with: nix flake update kube
+    kube = {
+      url = "path:/home/marc/git/kube";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # mcpdoc: every MCP server of tower, documented like a swagger, as an app of
+    # its own (mcpdoc.marcpartensky.com) instead of a page inside capi. Own repo
+    # at /home/marc/git/mcpdoc: Rust server + Vite front, published by its module
+    # (systemd unit on tower, loopback 9154, Pangolin resource with SSO).
+    # follows nixpkgs: built once on the laptop builder, never on tower.
+    # Bump the deployed build with: nix flake update mcpdoc
+    mcpdoc = {
+      url = "path:/home/marc/git/mcpdoc";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    # vault-share: the page that hands one Vaultwarden item to the Hermes
+    # account by moving it into an organization collection (no copy, revocable).
+    # Own repo at /home/marc/git/vault-share: Rust server + static front,
+    # published by its module (systemd unit on tower, loopback 9162, Pangolin
+    # resource with SSO in the module).
+    # follows nixpkgs: built once on a builder, never on tower.
+    # Bump the deployed build with: nix flake update vault-share
+    vault-share = {
+      url = "path:/home/marc/git/vault-share";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # YouTube Music TUI clients (see modules/home/{ytm-player,yututui,yt-collate,youtube-music-cli})
     ytm-player = {
       url = "github:peternaame-boop/ytm-player";
@@ -210,7 +263,7 @@
     # so nothing to follow. Consequences to know: a modification of the
     # atlas project only enters the conf after `nix flake update infra-atlas`
     # (the module evaluated remains the one from the lock, not the working tree).
-    infra-atlas.url = "path:/var/lib/hermes/workspace/infra-atlas";
+    infra-atlas.url = "path:/home/marc/git/infra-atlas";
   };
   outputs = {
     self,
@@ -311,6 +364,9 @@
         # `nix run .#hcpu`, `just build hcpu`. Same derivation as the one in
         # profiles/common/packages.nix.
         hcpu = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/cpu-by-task {};
+        # Single-page account UI for ZITADEL (Rust): `nix build .#zitadel-account-ui`
+        # without evaluating the NixOS conf.
+        zitadel-account-ui = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/zitadel-account-ui/package.nix {};
         # Presence service (Rust): `nix build .#presence` without evaluating the NixOS conf.
         presence = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/presence/package.nix {};
         # Sablier (Go, on-demand start / idle stop): `nix build .#sablier`.
@@ -361,6 +417,11 @@
         extraSpecialArgs = {inherit inputs;};
         pkgs = import inputs.nixpkgs-darwin {
           system = "aarch64-darwin";
+          # Same two settings as darwinConfigurations."macos"
+          # (profiles/macos/configuration.nix): the browser add-ons come from
+          # NUR and wappalyzer is unfree.
+          config.allowUnfree = true;
+          overlays = [inputs.nur.overlays.default];
         };
         modules = [./users/mac/home.nix];
       };
@@ -377,7 +438,17 @@
     darwinConfigurations."macos" = inputs.nix-darwin.lib.darwinSystem {
       system = "aarch64-darwin";
       specialArgs = {inherit inputs self;};
-      pkgs = import inputs.nixpkgs-darwin {system = "aarch64-darwin";};
+      # `overlays` must be given here, not through `nixpkgs.overlays` in
+      # profiles/macos/configuration.nix: passing `pkgs` to darwinSystem sets
+      # `nixpkgs.pkgs`, and the nixpkgs module options are then inert. The NUR
+      # overlay is what exposes `pkgs.nur.repos.rycee.firefox-addons`, used by
+      # modules/home-mac/{librewolf,zen-browser}; `allowUnfree` is required for
+      # wappalyzer.
+      pkgs = import inputs.nixpkgs-darwin {
+        system = "aarch64-darwin";
+        config.allowUnfree = true;
+        overlays = [inputs.nur.overlays.default];
+      };
       modules = [
         ./profiles/macos/configuration.nix
         {nixpkgs.config.allowUnfree = true;}

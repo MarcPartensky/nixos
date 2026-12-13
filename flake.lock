@@ -82,6 +82,23 @@
         "type": "github"
       }
     },
+    "capi": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796917535,
+        "narHash": "sha256-wu57Lv6Rk5ZEQ1c0MGtid/d/epIEZ8LbdqK1Jly7uq8=",
+        "path": "/home/marc/git/capi",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/capi",
+        "type": "path"
+      }
+    },
     "catppuccin": {
       "inputs": {
         "nixpkgs": "nixpkgs_3"
@@ -597,13 +614,13 @@
     },
     "infra-atlas": {
       "locked": {
-        "lastModified": 1794685635,
-        "narHash": "sha256-FdoIXh7x5bsCFRjbGXvJeSpHanI7CjzOEfCAJciekHk=",
-        "path": "/var/lib/hermes/workspace/infra-atlas",
+        "lastModified": 1796837267,
+        "narHash": "sha256-A7OIgK54JxPF7i9tFmUFezCubGldCxDFun9W4RHANvo=",
+        "path": "/home/marc/git/infra-atlas",
         "type": "path"
       },
       "original": {
-        "path": "/var/lib/hermes/workspace/infra-atlas",
+        "path": "/home/marc/git/infra-atlas",
         "type": "path"
       }
     },
@@ -624,6 +641,40 @@
         "owner": "Jovian-Experiments",
         "repo": "Jovian-NixOS",
         "type": "github"
+      }
+    },
+    "kube": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796837267,
+        "narHash": "sha256-nNcNfIdugfjiw2Qj2vfjgVWtrtkYcnnEc+ZPdZIdMH4=",
+        "path": "/home/marc/git/kube",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/kube",
+        "type": "path"
+      }
+    },
+    "mcpdoc": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796989269,
+        "narHash": "sha256-UQk35r+yLeMIb9L6wOH9OiYDEh+1jMgj96An0jWpmwk=",
+        "path": "/home/marc/git/mcpdoc",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/mcpdoc",
+        "type": "path"
       }
     },
     "microvm": {
@@ -707,16 +758,17 @@
     "niri-unstable": {
       "flake": false,
       "locked": {
-        "lastModified": 1785701241,
-        "narHash": "sha256-ircVOzPWRircI39ac/tqJajr5OoJxEVrDlBb05TULEk=",
+        "lastModified": 1797062839,
+        "narHash": "sha256-HBdZ+IRbdb74XDYTrJYAf0iVL8wj6y48eXt6D/otzes=",
         "owner": "YaLTeR",
         "repo": "niri",
-        "rev": "feb3e43f1475e0865bb89cbd1e898b34d1d2ccf6",
+        "rev": "87b894424e1e190517690de099542679a0eddb97",
         "type": "github"
       },
       "original": {
         "owner": "YaLTeR",
         "repo": "niri",
+        "rev": "87b894424e1e190517690de099542679a0eddb97",
         "type": "github"
       }
     },
@@ -1557,6 +1609,7 @@
         "anki-mcp": "anki-mcp",
         "ankimcp": "ankimcp",
         "backtest": "backtest",
+        "capi": "capi",
         "catppuccin": "catppuccin",
         "catppuccin-thunderbird": "catppuccin-thunderbird",
         "claude-code": "claude-code",
@@ -1569,6 +1622,8 @@
         "home-manager": "home-manager_4",
         "infra-atlas": "infra-atlas",
         "jovian": "jovian",
+        "kube": "kube",
+        "mcpdoc": "mcpdoc",
         "microvm": "microvm",
         "mnemo": "mnemo",
         "niri": "niri",
@@ -1591,6 +1646,7 @@
         "unstable": "unstable",
         "usage": "usage",
         "uv2nix": "uv2nix_8",
+        "vault-share": "vault-share",
         "ytm-player": "ytm-player",
         "yututui": "yututui",
         "zen-browser": "zen-browser"
@@ -1959,8 +2015,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1796193006,
-        "narHash": "sha256-XsbhbD8HqlHY+KWyMlsDicSfAMg2k0gyCOgiEGywNU4=",
+        "lastModified": 1797100402,
+        "narHash": "sha256-OFMQTrI1Wn0mWCXw+aUi8+ZxKxFnIPeoOPXKuyG1KAg=",
         "path": "/home/marc/git/usage",
         "type": "path"
       },
@@ -2160,6 +2216,23 @@
         "owner": "pyproject-nix",
         "repo": "uv2nix",
         "type": "github"
+      }
+    },
+    "vault-share": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797023434,
+        "narHash": "sha256-Jdy0ojiXClBwa8kCiBldp6ucr4Q8dmTW3EeKFXuREZU=",
+        "path": "/home/marc/git/vault-share",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/vault-share",
+        "type": "path"
       }
     },
     "xwayland-satellite-stable": {
