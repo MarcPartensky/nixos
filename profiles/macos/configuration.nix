@@ -41,9 +41,39 @@
       platforms = pkgs.lib.platforms.darwin;
     };
   };
+  # OmniWM (niri-like tiling WM, macOS 26+ on Apple Silicon): the nixpkgs
+  # package is not in the pinned 26.05 branch yet, so here is the same
+  # derivation as pkgs/by-name/om/omniwm/package.nix (unstable). Update: bump
+  # version + hash (`nix store prefetch-file --json <zip url>`).
+  # bsdtar, not unzip: unzip breaks the .app code signature.
+  omniwm = pkgs.stdenvNoCC.mkDerivation {
+    pname = "omniwm";
+    version = "0.9.0";
+    src = pkgs.fetchurl {
+      url = "https://github.com/OmniNull/OmniWM/releases/download/v0.9.0/OmniWM-v0.9.0.zip";
+      hash = "sha256-yASw8mAXBvRs58Ue3xcy1Kjh4R0INDnNnsOZqyqCkVc=";
+    };
+    sourceRoot = "OmniWM.app";
+    unpackCmd = "bsdtar -xf \"$curSrc\"";
+    nativeBuildInputs = [pkgs.libarchive];
+    installPhase = ''
+      mkdir -p $out/Applications/OmniWM.app $out/bin
+      cp -R . $out/Applications/OmniWM.app
+      ln -s $out/Applications/OmniWM.app/Contents/MacOS/OmniWM $out/bin/OmniWM
+      ln -s $out/Applications/OmniWM.app/Contents/MacOS/omniwmctl $out/bin/omniwmctl
+    '';
+    meta = {
+      description = "Niri and Hyprland inspired tiling window manager for macOS";
+      homepage = "https://github.com/OmniNull/OmniWM";
+      platforms = ["aarch64-darwin"];
+    };
+  };
 in {
   imports = [
     inputs.home-manager.darwinModules.home-manager
+
+    # Dock declaratif (epingles + reglages) : profiles/macos/dock.nix.
+    ./dock.nix
 
     # ygg-mesh private network on macOS (yggdrasil daemon + tor client):
     # see services/ygg-mesh/darwin.nix; /etc/yggdrasil.conf to create once.
@@ -159,7 +189,33 @@ in {
   # Reachability: direct LAN (tower and the Mac are on 192.168.1.0/24);
   # outside LAN via the reverse autossh tunnel (modules/home-mac/autossh) that
   # tower reaches via `ssh -J rack -p 2223 marc@localhost`.
-  services.openssh.enable = true;
+  services.openssh = {
+    enable = true;
+    # Reachability is expected to LAST, so sshd must not be able to wedge
+    # itself. Measured on 13/12/2026: the Mac was awake (`:5000` AirPlay
+    # answering 403, `:5900` RFB banner served) but every path -- tailnet,
+    # home LAN, reverse tunnel -- got the TCP accepted and then an RST before
+    # any SSH banner, from two different clients, i.e. sshd was holding dead
+    # sessions. The upstream defaults are the culprits:
+    #   - ClientAlive* = 0 on NixOS/darwin means "never probe", so a session
+    #     whose client vanished (lid closed, Wi-Fi change, killed ssh) holds a
+    #     slot forever: 90 s of silence now kills it;
+    #   - LoginGraceTime 120 s x MaxStartups 10 lets ten half-open handshakes
+    #     block the daemon for two minutes: 20 s and a 3-field MaxStartups
+    #     make it throttle (30 random drops at 30 starts, hard cap 200) instead
+    #     of refusing everything;
+    #   - MaxSessions/MaxAuthTries bound what one peer can hold.
+    # Server side keepalive also lets tower's ControlMaster detect a dead Mac
+    # instead of hanging on a half-dead socket.
+    extraConfig = ''
+      ClientAliveInterval 30
+      ClientAliveCountMax 3
+      LoginGraceTime 20
+      MaxStartups 30:30:200
+      MaxSessions 30
+      MaxAuthTries 4
+    '';
+  };
 
   # --- Tailscale (headscale mesh, controller on the anywhere VPS) ---------
   # Do not configure anything DNS-side: headscale pushes to all tailnet nodes
@@ -238,6 +294,55 @@ in {
     cp -R ${pangolin-client}/Applications/Pangolin.app /Applications/
   '';
 
+  # --- SwiftBar: host of the menu bar item (modules/home-mac/statusbar) -----
+  # macOS resolves the bundle (Info.plist + LSUIElement + code signature) from
+  # the executable path, and SwiftBar's Sparkle updater refuses to start from a
+  # read-only store path, so the .app is copied. The stamp keeps the copy
+  # idempotent: the app is only replaced (and restarted) when nixpkgs bumps the
+  # version, never on a config-only switch.
+  #
+  # nix-darwin only runs a FIXED set of activation scripts (preActivation,
+  # extraActivation, ..., postActivation: see modules/system/activation-scripts.nix
+  # in nix-darwin); an arbitrary `system.activationScripts.<name>` evaluates but
+  # is never emitted into `activate`. `extraActivation` runs before the launchd
+  # steps, so the bundle exists before the agent tries to start it.
+  system.activationScripts.extraActivation.text = ''
+    stamp=/Applications/.swiftbar-nix-version
+    want="${pkgs.swiftbar.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x SwiftBar 2>/dev/null || true
+      /bin/rm -rf /Applications/SwiftBar.app
+      /bin/cp -R ${pkgs.swiftbar}/Applications/SwiftBar.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- OmniWM (tiling WM, replaces Paneru: modules/home-mac/omniwm) --------
+    # Same reason as SwiftBar: Accessibility and Input Monitoring are granted
+    # per bundle path, so the .app has to live in /Applications. The agent that
+    # runs it is declared in modules/home-mac/omniwm (launchd.agents.omniwm).
+    stamp=/Applications/.omniwm-nix-version
+    want="${omniwm.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x OmniWM 2>/dev/null || true
+      /bin/rm -rf /Applications/OmniWM.app
+      /bin/cp -R ${omniwm}/Applications/OmniWM.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # Paneru (Homebrew, replaced by OmniWM on 07/12/2026) and the leftovers of
+    # the old yabai/skhd setup only hijack hotkeys now: remove them so a single
+    # WM owns the keyboard. They are not part of the nix config anymore.
+    /bin/launchctl bootout "gui/$(/usr/bin/id -u marc)/com.github.karinushka.paneru" 2>/dev/null || true
+    /bin/rm -f "/Users/marc/Library/LaunchAgents/com.github.karinushka.paneru.plist"
+    /bin/launchctl bootout "gui/$(/usr/bin/id -u marc)/com.koekeishiya.skhd" 2>/dev/null || true
+    /bin/rm -f "/Users/marc/Library/LaunchAgents/com.koekeishiya.skhd.plist"
+    /bin/launchctl bootout "gui/$(/usr/bin/id -u marc)/com.koekeishiya.yabai" 2>/dev/null || true
+    /bin/rm -f "/Users/marc/Library/LaunchAgents/com.koekeishiya.yabai.plist"
+    /usr/bin/pkill -x paneru 2>/dev/null || true
+    /usr/bin/pkill -x skhd 2>/dev/null || true
+    /usr/bin/pkill -x yabai 2>/dev/null || true
+  '';
+
   # Mandatory Chromium policies of the agent browser (marc's Zen prefs
   # ported, cf modules/home/chromium-hermes/policies.nix). macOS reads them
   # from the managed preferences, i.e. a root-owned plist: like on Linux,
@@ -282,21 +387,35 @@ in {
   # Internal tailnet CA (Smallstep, cf. modules/nixos/intra-ca on tower)
   # ---------------------------------------------------------------------------
   # The OpenSSL bundle (curl, git, Nix programs) and above all the SYSTEM
-  # KEYCHAIN, without which Safari and Chrome refuse `https://mesh`. nix-darwin
-  # only sets the bundle: the import into the keychain is a call to `security`,
-  # played at each activation (idempotent: we test for presence first).
-  security.pki.certificateFiles = [ ../../modules/nixos/intra-ca/certs/intra-ca-root.crt ];
+  # KEYCHAIN, without which Safari and Chrome refuse `https://mesh`.
+  #
+  # The root certificate lives in sops (secrets/intra-ca-certs.yml), not in the
+  # repo: nix-darwin's security.pki.certificateFiles is baked into a derivation
+  # at BUILD time and cannot read a rendered secret. The two paths below are the
+  # templates rendered by home-manager sops (users/mac/home.nix, explicit
+  # `path` values): the bundle for the OpenSSL env of nix tools, the single
+  # certificate for the keychain. Apple's own curl reads the keychain, so both
+  # halves are covered.
+  environment.variables = {
+    SSL_CERT_FILE = "/Users/marc/.config/sops-nix/secrets/rendered/intra-ca-bundle.crt";
+    NIX_SSL_CERT_FILE = pkgs.lib.mkForce "/Users/marc/.config/sops-nix/secrets/rendered/intra-ca-bundle.crt";
+  };
   # ADMIN domain (System.keychain): requires GUI authorization, so it fails
   # from an activation launched via ssh ("SecTrustSettingsSetTrustSettings:
   # The authorization was denied since no user interaction was possible").
   # Non-blocking: the USER domain is enough for marc's Safari and Chrome
   # and installs without a password, by running the same command without -d from
   # a graphical session (verified on 23/11/2026).
+  # The `-f` guard matters now that the file is rendered by home-manager: on the
+  # first switch the system activation runs BEFORE the user one, so the
+  # certificate may not exist yet (the existing chain trust is already in the
+  # keychain, so nothing is lost, and the next activation installs it).
   system.activationScripts.intraCaRoot.text = ''
-    if ! /usr/bin/security find-certificate -c "Marc Intra Root CA" \
+    CA=/Users/marc/.config/sops-nix/secrets/rendered/intra-ca-root.crt
+    if [ -f "$CA" ] && ! /usr/bin/security find-certificate -c "Marc Intra Root CA" \
          /Library/Keychains/System.keychain >/dev/null 2>&1; then
       /usr/bin/security add-trusted-cert -d -r trustRoot \
-        -k /Library/Keychains/System.keychain ${../../modules/nixos/intra-ca/certs/intra-ca-root.crt} \
+        -k /Library/Keychains/System.keychain "$CA" \
       || echo "intra-ca: admin trust not set (a GUI authorization is required)"
     fi
   '';

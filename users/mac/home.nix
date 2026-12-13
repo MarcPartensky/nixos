@@ -24,10 +24,23 @@
     # ../../modules/home/librewolf
 
     ../../modules/home-mac/aerospace
-    ../../modules/home-mac/paneru
+    ../../modules/home-mac/omniwm
+    # Menu bar item: Claude 5 h window, DeepSeek and OpenRouter balances, read
+    # from tower's usage dashboard (services/usage-dashboard) so no API key
+    # lands on the Mac. App (SwiftBar) copied to /Applications by
+    # profiles/macos/configuration.nix.
+    ../../modules/home-mac/statusbar
+    # Supersonic: desktop client for Navidrome on tower (tailnet), Catppuccin.
+    ../../modules/home-mac/supersonic
     ../../modules/home-mac/hermes-desktop-plugins
     ../../modules/home-mac/hermes-skins
+    ../../modules/home-mac/hermes-connections
     ../../modules/home-mac/winnie
+    # Browsers: same configuration as tower (modules/home/librewolf,
+    # modules/home/zen-browser), adapted to macOS. Both keep the .app that comes
+    # from upstream and only manage the profile (prefs, add-ons, Shorts CSS).
+    ../../modules/home-mac/librewolf
+    ../../modules/home-mac/zen-browser
     # ../../modules/home-mac/autossh
 
     # Ungoogled-Chromium driven over CDP by Hermes, with marc's Zen prefs
@@ -38,6 +51,15 @@
   ];
 
   my.chromiumHermes.enable = true;
+
+  # Menu bar: Claude session window, DeepSeek and OpenRouter balances (plugin
+  # in modules/home-mac/statusbar, data from tower's usage dashboard).
+  my.statusBar.enable = true;
+
+  # LibreWolf: profile + add-ons + Shorts CSS (app from /Applications).
+  my.librewolf.enable = true;
+  # Zen: profile + add-ons + prefs (Zen.app from upstream, no darwin package).
+  my.zenBrowser.enable = true;
 
   home.username = "marc";
   home.homeDirectory = pkgs.lib.mkForce (
@@ -69,6 +91,9 @@
     nerd-fonts.meslo-lg # MesloLGS NF
     nmap
     just
+    # Terminal multiplexer for the Windows VM window: one zellij session whose
+    # pane is an ssh into the guest (see below).
+    zellij
     age
     speedtest-go
     gh
@@ -135,6 +160,34 @@
   # shares the same default as every other host.
   sops.defaultSopsFile = ../../secrets/common.yml;
 
+  # ---------------------------------------------------------------------------
+  # Internal tailnet CA: root certificate (sops, cf. profiles/macos)
+  # ---------------------------------------------------------------------------
+  # The root is PUBLIC material but marc does not want it in the repo: the
+  # certificate lives in secrets/intra-ca-certs.yml and is rendered at
+  # activation. nix-darwin's security.pki.certificateFiles would need it at
+  # BUILD time, so profiles/macos/configuration.nix points SSL_CERT_FILE and
+  # NIX_SSL_CERT_FILE at the bundle below, and the keychain install at the
+  # single-certificate template. The explicit `path` values are what that file
+  # references: do not move them without editing it.
+  sops.secrets.intra_ca_root_crt = {
+    sopsFile = ../../secrets/intra-ca-certs.yml;
+    key = "root_crt";
+  };
+  sops.templates."intra-ca-root.crt" = {
+    path = "${config.home.homeDirectory}/.config/sops-nix/secrets/rendered/intra-ca-root.crt";
+    mode = "0444";
+    content = config.sops.placeholder.intra_ca_root_crt;
+  };
+  sops.templates."intra-ca-bundle.crt" = {
+    path = "${config.home.homeDirectory}/.config/sops-nix/secrets/rendered/intra-ca-bundle.crt";
+    mode = "0444";
+    content = ''
+      ${builtins.readFile "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"}
+      ${config.sops.placeholder.intra_ca_root_crt}
+    '';
+  };
+
   services.gpg-agent = {
     enable = true;
     pinentry.package = pkgs.pinentry-curses;
@@ -159,6 +212,11 @@
 
   # Skins Hermes (pack Hermes Menagerie) -> ~/.hermes/skins/
   my.hermesSkins.enable = true;
+
+  # Desktop connections: drop the ids that survive a deletion in
+  # active-profile.json, otherwise the app keeps a `hermes serve` alive on tower
+  # for a connection that no longer exists (4 backends measured 07/12/2026).
+  my.hermesDesktopConnections.enable = true;
 
 
   # Desktop plugin "Claude Code Theme": flat surfaces, grey bubbles
@@ -240,6 +298,31 @@
   # winnie-macos, winnie-front, winnie-verify. The toolchain stays in the
   # devShell of the `winnie` flake, these commands only call it.
   my.winnie.enable = true;
+
+  # Windows test VM of the laptop (services.winvm on laptop, guest content
+  # declared in modules/nixos/winvm/guest.nix). The guest's sshd is forwarded on
+  # the laptop's loopback only, so the laptop is the jump host; the key is this
+  # Mac's own, listed in services.winvm.guest.authorizedKeys.
+  # `ssh winvm` gives the Windows shell (PowerShell, key auth only).
+  programs.ssh.settings.winvm = {
+    HostName = "127.0.0.1";
+    Port = 2222;
+    User = "hermes";
+    ProxyJump = "laptop";
+    ServerAliveInterval = 30;
+  };
+
+  # Window on that guest: Alacritty -> zellij session `win` -> ssh winvm. The pane
+  # loops, so a dropped link (Mac asleep, guest rebooted) reconnects instead of
+  # closing the pane. Launch it with:
+  #   alacritty -e zellij attach win || alacritty -e zellij -s win -l winvm
+  xdg.configFile."zellij/layouts/winvm.kdl".text = ''
+    layout {
+        pane command="sh" {
+            args "-c" "while :; do ssh winvm; echo '[winvm: link down, retry in 3s]'; sleep 3; done"
+        }
+    }
+  '';
 
   # Eternal Terminal connections to the NixOS hosts: `et tower` = recorded zellij.
   my.et = {

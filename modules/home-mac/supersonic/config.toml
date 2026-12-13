@@ -1,0 +1,52 @@
+# Supersonic config, seeded by Hermes (2026-12-07).
+# Server is reached over the tailnet (MagicDNS name "tower"), never through
+# the public Pangolin hostname: tailscale encrypts the traffic and the
+# Pangolin SSO gate does not apply on the Subsonic API.
+# The Navidrome password is NOT in this file: it lives in the macOS Keychain
+# (service "supersonic", account = the server UUID below).
+# This file is owned by the app once it exists: the nix module re-seeds it
+# only when missing.
+[Application]
+WindowWidth = 1280
+WindowHeight = 860
+StartupPage = "Albums"
+Language = "fr"
+EnablePasswordStorage = true
+EnableOSMediaPlayerAPIs = true
+EnableLrcLib = true
+ShowSidebar = true
+# No queue restore on launch: otherwise the app resumes playing by itself.
+SavePlayQueue = false
+SaveQueueToServer = false
+
+[[Servers]]
+ServerType = "Subsonic"
+Hostname = "http://tower:4533"
+Username = "aonsoku"
+ID = "12104c40-2c17-43e5-aa85-4f73f17c47c3"
+Nickname = "Tower (tailnet)"
+Default = true
+
+[Theme]
+ThemeFile = "hermes-desktop.toml"
+Appearance = "Dark"
+UseRoundedImageCorners = true
+
+[Scrobbling]
+Enabled = true
+ThresholdTimeSeconds = 240
+ThresholdPercent = 50
+
+[Transcoding]
+ForceRawFile = false
+RequestTranscode = false
+
+[LocalPlayback]
+AudioDeviceName = "auto"
+AudioExclusive = false
+InMemoryCacheSizeMB = 50
+Volume = 100
+
+[ReplayGain]
+Mode = "None"
+PreventClipping = true
