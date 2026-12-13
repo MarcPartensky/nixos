@@ -36,6 +36,12 @@ in {
         require = false;
         pickle_key = "$ENCRYPTION_PICKLE_KEY";
       };
+      # Double puppeting (cf. ../matrix-doublepuppet): a message sent from the
+      # Signal app on marc's phone lands in the portal as @marc, not as the
+      # ghost of his own account, so his clients stop notifying him about it.
+      double_puppet.secrets = {
+        "matrix.marcpartensky.com" = "as_token:$DOUBLE_PUPPET_AS_TOKEN";
+      };
     };
 
     # The bridge generates its registration in ITS preStart: it is synapse that
@@ -52,6 +58,13 @@ in {
       chmod 600 ${dataDir}/pickle_key.txt
     fi
     export ENCRYPTION_PICKLE_KEY=$(cat ${dataDir}/pickle_key.txt)
+
+    # written by matrix-doublepuppet-registration.service, which runs before us
+    if [ ! -s ${dataDir}/double_puppet_token.txt ]; then
+      echo "missing ${dataDir}/double_puppet_token.txt (matrix-doublepuppet)" >&2
+      exit 1
+    fi
+    export DOUBLE_PUPPET_AS_TOKEN=$(cat ${dataDir}/double_puppet_token.txt)
   '';
 
   # After deployment, Signal connection (to be done by marc):

@@ -1,8 +1,10 @@
 # modules/nixos/element-desktop/default.nix
 # Element Desktop on tower: the Matrix client of the tailnet, in the palette of
-# Hermes Desktop on the Mac (Catppuccin Mocha surfaces, mauve accent). See
-# ./catppuccin-mocha.css for the tokens, and why a CSS override rather than
-# `custom_themes` (a DEVICE-level setting Nix cannot preselect).
+# Hermes Desktop on tower, i.e. the `claude-code` Hermes skin this repo declares
+# (services/hermes/skins/claude-code.yaml): neutral greys, no purple, one
+# Catppuccin Lavender accent (#b4befe). See ./hermes-desktop.css for the tokens,
+# and why a CSS override rather than `custom_themes` (a DEVICE-level setting Nix
+# cannot preselect).
 #
 # The homeserver is the tailnet entry added to modules/intra-hosts.nix:
 # `https://matrix`, so the client talks to Synapse directly and never crosses
@@ -23,8 +25,8 @@ let
     };
     brand = "Element";
     branding = {
-      # Flat dark login screen with a mauve glow (stock is a mountain photo).
-      welcome_background_url = "catppuccin-welcome.svg";
+      # Flat dark login screen with a lavender glow (stock is a mountain photo).
+      welcome_background_url = "hermes-welcome.svg";
       # Stock header/logo assets, unchanged.
       auth_header_logo_url = "themes/element/img/logos/element-logo.svg";
       logo_url = "themes/element/img/logos/element-logo.svg";
@@ -42,7 +44,7 @@ let
   # real files, so the palette costs a few MB of store instead of a second copy
   # of the app.
   themedWebapp =
-    pkgs.runCommandLocal "element-web-${elementWeb.version}-catppuccin" { } ''
+    pkgs.runCommandLocal "element-web-${elementWeb.version}-hermes-desktop" { } ''
       mkdir -p $out
       cp -rs ${elementWeb}/. $out/
       # Directories copied from the store are read-only: make our own copy
@@ -52,7 +54,7 @@ let
       # Appended to every theme stylesheet (light, dark, high contrast, custom):
       # the override wins whatever theme the settings resolve to.
       for f in $out/bundles/*/theme-*.css; do
-        cat "$f" ${./catppuccin-mocha.css} > "$f.new"
+        cat "$f" ${./hermes-desktop.css} > "$f.new"
         mv "$f.new" "$f"
       done
 
@@ -60,16 +62,16 @@ let
       install -m 0644 ${configJson} $out/config.json
 
       # Login wallpaper (welcome_background_url points at it).
-      install -m 0644 ${./welcome-background.svg} $out/catppuccin-welcome.svg
+      install -m 0644 ${./welcome-background.svg} $out/hermes-welcome.svg
     '';
 in
 {
   # Element Desktop is a graphical app of tower's niri session, not a service.
   environment.systemPackages = [
-    (pkgs.runCommandLocal "element-desktop-${pkgs.element-desktop.version}-catppuccin"
+    (pkgs.runCommandLocal "element-desktop-${pkgs.element-desktop.version}-hermes-desktop"
       {
         meta = pkgs.element-desktop.meta // {
-          description = "Element Desktop, Catppuccin Mocha (Hermes Desktop palette)";
+          description = "Element Desktop, Hermes Desktop palette (neutral greys, lavender accent)";
         };
       }
       ''

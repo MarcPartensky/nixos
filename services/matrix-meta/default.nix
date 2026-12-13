@@ -17,6 +17,16 @@
     export ENCRYPTION_PICKLE_KEY=$(cat /var/lib/mautrix-meta-${instance}/pickle_key.txt)
   '';
 
+  # Double puppeting token, copied into the instance dir by
+  # matrix-doublepuppet-registration.service (cf. ../matrix-doublepuppet).
+  mkDoublePuppet = instance: ''
+    if [ ! -s /var/lib/mautrix-meta-${instance}/double_puppet_token.txt ]; then
+      echo "missing /var/lib/mautrix-meta-${instance}/double_puppet_token.txt (matrix-doublepuppet)" >&2
+      exit 1
+    fi
+    export DOUBLE_PUPPET_AS_TOKEN=$(cat /var/lib/mautrix-meta-${instance}/double_puppet_token.txt)
+  '';
+
   # A STABLE as_token/hs_token, SPECIFIC TO EACH instance, outside the nix
   # store, same pattern as pickle_key.txt. Without these files the registration
   # unit rewrites on each run a config.yaml WITHOUT tokens (the store template
@@ -78,6 +88,12 @@ in {
         # (marcmsg read returns SessionNotFound). The upstream already sets
         # 'cross-signed-tofu' here; we lower it just like send.
         encryption.verification_levels.share = "unverified";
+        # Double puppeting (cf. ../matrix-doublepuppet): a message sent from the
+        # Instagram app on marc's phone lands in the portal as @marc, not as the
+        # ghost of his own account, so his clients stop notifying him for it.
+        double_puppet.secrets = {
+          "matrix.marcpartensky.com" = "as_token:$DOUBLE_PUPPET_AS_TOKEN";
+        };
       };
     };
 
@@ -119,6 +135,10 @@ in {
         encryption.verification_levels.receive = "unverified";
         encryption.verification_levels.send = "unverified";
         encryption.verification_levels.share = "unverified";
+        # Cf. instagram above.
+        double_puppet.secrets = {
+          "matrix.marcpartensky.com" = "as_token:$DOUBLE_PUPPET_AS_TOKEN";
+        };
       };
     };
   };
@@ -128,18 +148,18 @@ in {
   # for matrix-discord.
   systemd.services = {
     mautrix-meta-instagram-registration.script = lib.mkBefore (
-      mkPickleKey "instagram" + mkTokens "instagram"
+      mkPickleKey "instagram" + mkTokens "instagram" + mkDoublePuppet "instagram"
     );
     mautrix-meta-messenger-registration.script = lib.mkBefore (
-      mkPickleKey "messenger" + mkTokens "messenger"
+      mkPickleKey "messenger" + mkTokens "messenger" + mkDoublePuppet "messenger"
     );
 
     # The bridge re-reads its config only at startup: without these triggers a
     # config change (e.g. verification_levels) is never active after a
     # switch, the unit staying active with the old file already read. The value
     # must change to cause the restart: increment the date.
-    mautrix-meta-instagram.restartTriggers = ["meta-config-2026-11-13-verification3"];
-    mautrix-meta-messenger.restartTriggers = ["meta-config-2026-11-13-verification3"];
+    mautrix-meta-instagram.restartTriggers = ["meta-config-2026-12-10-doublepuppet2"];
+    mautrix-meta-messenger.restartTriggers = ["meta-config-2026-12-10-doublepuppet2"];
 
     # nixpkgs BUG (verified 25/09/2026, still present on master): the registration
     # unit chgrp's the meta-registration.yaml to the group

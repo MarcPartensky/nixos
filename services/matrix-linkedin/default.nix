@@ -14,11 +14,11 @@
 
   mautrix-linkedin = pkgs.stdenvNoCC.mkDerivation {
     pname = "mautrix-linkedin";
-    version = "0.2609.0";
+    version = "0.2611.0";
 
     src = pkgs.fetchurl {
-      url = "https://github.com/mautrix/linkedin/releases/download/v0.2609.0/mautrix-linkedin-amd64";
-      hash = "sha256-6FrEDJRQWJm4Ib/WJtpmRPJVp9RYsxQ1X0YtaePQ1k0=";
+      url = "https://github.com/mautrix/linkedin/releases/download/v0.2611.0/mautrix-linkedin-amd64";
+      hash = "sha256-ImxFtiXIaj5UxNXcYeWSMrJosO9U5AaUr5xsDkbnCSo=";
     };
 
     dontUnpack = true;
@@ -74,6 +74,12 @@
       # so crypto DB unreadable after restart): stable value outside the store.
       pickle_key = "$ENCRYPTION_PICKLE_KEY";
     };
+    # Double puppeting (cf. ../matrix-doublepuppet): a message sent from the
+    # LinkedIn app lands in the portal as @marc instead of as the ghost of his
+    # own account, so his clients stop notifying him about his own message.
+    double_puppet.secrets = {
+      "matrix.marcpartensky.com" = "as_token:$DOUBLE_PUPPET_AS_TOKEN";
+    };
     bridge = {
       command_prefix = "!linkedin";
       permissions = {
@@ -115,6 +121,13 @@ in {
         chmod 600 ${dataDir}/pickle_key.txt
       fi
       export ENCRYPTION_PICKLE_KEY=$(cat ${dataDir}/pickle_key.txt)
+
+      # written by matrix-doublepuppet-registration.service, which runs before us
+      if [ ! -s ${dataDir}/double_puppet_token.txt ]; then
+        echo "missing ${dataDir}/double_puppet_token.txt (matrix-doublepuppet)" >&2
+        exit 1
+      fi
+      export DOUBLE_PUPPET_AS_TOKEN=$(cat ${dataDir}/double_puppet_token.txt)
 
       # substitution of the store's $VAR into the real config.yaml (umask 0177:
       # it contains the appservice tokens)

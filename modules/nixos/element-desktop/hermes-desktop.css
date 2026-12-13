@@ -1,0 +1,123 @@
+/* Hermes Desktop palette (the `claude-code` Hermes skin of this repo,
+ * services/hermes/skins/claude-code.yaml), translated to Element 1.12's
+ * Compound tokens.
+ *
+ * The look is: one flat neutral grey family, no purple tint anywhere, and a
+ * single Catppuccin Lavender accent (#b4befe) reserved for accent roles
+ * (selected states, focus ring, links, mention badges). Semantic colours keep
+ * their meaning: success is the skin's #8fbf7f, never the accent.
+ *
+ * WHY a CSS override and not `custom_themes` in config.json:
+ * a custom theme lives in a DEVICE-level setting (`use_system_theme` defaults to
+ * true and overrides `default_theme`), so a theme installed from Nix would stay
+ * unselected until marc clicks it. These rules are appended to every
+ * `bundles/<hash>/theme-*.css` of the packaged webapp, so the palette applies
+ * whatever theme the settings pick (light or dark, system or not).
+ *
+ * WHY no `@layer` wrapper: unlayered declarations beat every layered one, so the
+ * override wins over Element's own tokens (defined inside `@layer
+ * compound-tokens` / `cpd-semantic`, cf. bundles/<hash>/bundle.css) without
+ * depending on layer order or specificity. Appending also settles the tie for
+ * the raw palettes, which are unlayered in both files and there ordered by
+ * stylesheet order (bundle.css loads first).
+ *
+ * Tokens are the grey ramp (surfaces, borders, text), the green ramp
+ * (Element's accent family, repainted lavender), the blue ramp (links and the
+ * focus ring) and the canvas colour.
+ */
+:root,
+body {
+  /* Canvas: the desktop's chat background. */
+  --cpd-color-theme-bg: #151515;
+
+  /* Surfaces, from the deepest (100) to the lightest (1400).
+   * 100 = canvas, 200 = sidebar/room list, 300 = cards, 400 = subtle,
+   * 700/800 = borders, 900+ = text and icons. */
+  --cpd-color-gray-100: #151515;
+  --cpd-color-gray-200: #1a1a1a;
+  --cpd-color-gray-300: #1e1e1e;
+  --cpd-color-gray-400: #232323;
+  --cpd-color-gray-500: #262626;
+  --cpd-color-gray-600: #2b2b2b;
+  --cpd-color-gray-700: #2f2f2f;
+  --cpd-color-gray-800: #3d3d3d;
+  --cpd-color-gray-900: #9b9b9b;
+  --cpd-color-gray-1000: #a3a3a3;
+  --cpd-color-gray-1100: #b5b5b5;
+  --cpd-color-gray-1200: #cccccc;
+  --cpd-color-gray-1300: #dedede;
+  --cpd-color-gray-1400: #e7e7e7;
+
+  /* Same ramp, translucent: icons and hairlines. */
+  --cpd-color-alpha-gray-100: #15151510;
+  --cpd-color-alpha-gray-200: #1a1a1a14;
+  --cpd-color-alpha-gray-300: #1e1e1e1a;
+  --cpd-color-alpha-gray-400: #23232326;
+  --cpd-color-alpha-gray-500: #26262633;
+  --cpd-color-alpha-gray-600: #2b2b2b47;
+  --cpd-color-alpha-gray-700: #2f2f2f59;
+  --cpd-color-alpha-gray-800: #3d3d3db3;
+  --cpd-color-alpha-gray-900: #9b9b9b6b;
+  --cpd-color-alpha-gray-1000: #a3a3a37a;
+  --cpd-color-alpha-gray-1100: #b5b5b58a;
+  --cpd-color-alpha-gray-1200: #cccccca3;
+  --cpd-color-alpha-gray-1300: #dededeba;
+  --cpd-color-alpha-gray-1400: #e7e7e7cc;
+
+  /* Accent = Element's green ramp, repainted lavender.
+   * 100 to 800 are Lavender mixed into the #151515 canvas (tints for selected
+   * rows, badges, hovered accent), 900 is the accent itself, 1000/1100 are the
+   * hovered/pressed steps and 1200+ the pale steps of the light theme. */
+  --cpd-color-green-100: #1f1f23;
+  --cpd-color-green-200: #23242a;
+  --cpd-color-green-300: #2a2b33;
+  --cpd-color-green-400: #34353f;
+  --cpd-color-green-500: #3b3e4d;
+  --cpd-color-green-600: #484b60;
+  --cpd-color-green-700: #585c77;
+  --cpd-color-green-800: #6c7295;
+  --cpd-color-green-900: #b4befe;
+  --cpd-color-green-1000: #c3cbff;
+  --cpd-color-green-1100: #9da9e8;
+  --cpd-color-green-1200: #d5dbff;
+  --cpd-color-green-1300: #e4e8ff;
+  --cpd-color-green-1400: #f2f4ff;
+  --cpd-color-alpha-green-100: #b4befe0d;
+  --cpd-color-alpha-green-200: #b4befe12;
+  --cpd-color-alpha-green-300: #b4befe1f;
+  --cpd-color-alpha-green-400: #b4befe2b;
+  --cpd-color-alpha-green-500: #b4befe38;
+  --cpd-color-alpha-green-600: #b4befe47;
+  --cpd-color-alpha-green-700: #b4befe59;
+  --cpd-color-alpha-green-800: #b4befe8a;
+  --cpd-color-alpha-green-900: #b4befeb3;
+  --cpd-color-alpha-green-1000: #b4befec4;
+  --cpd-color-alpha-green-1100: #b4befed1;
+  --cpd-color-alpha-green-1200: #b4befee0;
+  --cpd-color-alpha-green-1300: #b4befef0;
+  --cpd-color-alpha-green-1400: #b4befef7;
+
+  /* Links and the focus ring: lavender, like the desktop's accent. */
+  --cpd-color-blue-900: #b4befe;
+  --cpd-color-blue-1000: #c3cbff;
+  --cpd-color-blue-1100: #b4befe;
+
+  /* Primary actions are NOT accent-coloured on the desktop: its send button is
+   * a near-white pill with dark text. Element's defaults already are exactly
+   * that (bg = gray-1400 #e7e7e7, text = theme-bg #151515), so they are left
+   * untouched on purpose; only the accent roles above were repainted. */
+}
+
+/* Semantic roles that must NOT follow the accent.
+ * They are defined in `@layer compound-tokens` (bundle.css) as
+ * `var(--cpd-color-green-900)`, so repainting the ramp above would turn every
+ * success state lavender: retarget them here, unlayered, to the skin's own
+ * semantic green. Critical is left on Element's red ramp, whose dark step
+ * (#ff968c) is already the skin's salmon family. */
+:root,
+body {
+  --cpd-color-icon-success-primary: #8fbf7f;
+  --cpd-color-text-success-primary: #8fbf7f;
+  --cpd-color-bg-success-subtle: #212620;
+  --cpd-color-border-success-subtle: #3a4835;
+}

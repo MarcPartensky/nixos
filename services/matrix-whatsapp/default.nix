@@ -33,6 +33,14 @@ in {
         };
         relay.enabled = false;
       };
+      # Double puppeting (cf. ../matrix-doublepuppet): the bridge logs in as
+      # @marc, so a message sent from the WhatsApp app on his phone is written
+      # into the portal as @marc instead of being relayed by the ghost of his
+      # own WhatsApp account, which made his Matrix clients notify him for his
+      # own message. $VAR substituted in the preStart below.
+      double_puppet.secrets = {
+        "matrix.marcpartensky.com" = "as_token:$DOUBLE_PUPPET_AS_TOKEN";
+      };
       encryption = {
         allow = true;
         default = true;
@@ -59,6 +67,13 @@ in {
       chmod 600 ${dataDir}/pickle_key.txt
     fi
     export MAUTRIX_WHATSAPP_PICKLE_KEY=$(cat ${dataDir}/pickle_key.txt)
+
+    # written by matrix-doublepuppet-registration.service, which runs before us
+    if [ ! -s ${dataDir}/double_puppet_token.txt ]; then
+      echo "missing ${dataDir}/double_puppet_token.txt (matrix-doublepuppet)" >&2
+      exit 1
+    fi
+    export DOUBLE_PUPPET_AS_TOKEN=$(cat ${dataDir}/double_puppet_token.txt)
   '';
 
   # The module registers the bridge with synapse on its own
