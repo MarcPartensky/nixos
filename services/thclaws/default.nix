@@ -22,8 +22,9 @@
 # StateDirectory /var/lib/thclaws is therefore the only persistence to back up.
 {
   config,
-  pkgs,
   lib,
+  options,
+  pkgs,
   ...
 }: let
   # PURE EVAL: the package must come from the repo, not from an absolute path outside the
@@ -67,7 +68,12 @@ in {
 
   systemd.services.thclaws = {
     description = "thClaws agent harness (webapp)";
-    wantedBy = ["multi-user.target"];
+    # NO LONGER A SYSTEMD UNIT: the pod below serves the app. The unit is
+    # masked rather than merely unwantted, because a unit that still exists is
+    # never stopped by nixos-rebuild (and its Restart=always would bring it
+    # back): `enable = false` removes the file, which stops it on the switch.
+    # Undo: set it true and `systemctl start thclaws` for a debug session.
+    enable = lib.mkForce false;
     after = ["network-online.target" "thclaws-env.service"];
     wants = ["network-online.target" "thclaws-env.service"];
 
@@ -153,9 +159,218 @@ in {
         alias = ./hermes-desktop.css;
         extraConfig = ''
           default_type text/css;
-          add_header Cache-Control "max-age=600";
+          # `expires` rather than `add_header`: a nested add_header would drop the
+          # parent's headers, and nginx's config check refuses that at build time.
+          expires 10m;
         '';
       };
     };
   };
+
+  # ---------------------------------------------------------------------------
+  # k3s workload, scaled to zero by Sablier
+  # ---------------------------------------------------------------------------
+  # 510 MB of harness for sessions that are minutes long, a few times a day.
+  # The webapp becomes a k3s Deployment on hostNetwork, behind nginx as before
+  # (the theme rewrite is a nginx concern, not an app one), and Sablier scales
+  # it to zero after 15 idle minutes.
+  #
+  # WHAT THE CONTAINER CANNOT DO, said plainly: thClaws tools (bash, read/write,
+  # edit) execute INSIDE the pod, against the store/binutils PATH exported
+  # below and the sandbox root /var/lib/thclaws. What it loses compared to the
+  # systemd unit: `sudo nixos-rebuild` and marc's other system commands, and git
+  # pushes that need his SSH agent. If a session needs those, it is a Hermes
+  # session, not a thClaws one.
+  #
+  # State stays on the host: /var/lib/thclaws holds the JSONL sessions, the
+  # settings and the KMS, so a pod recreated by Sablier resumes the same
+  # conversations. The provider keys come from the oneshot thclaws-env, which
+  # keeps writing /run/thclaws/env at boot (0640 hermes).
+  services.k3s.manifests.thclaws = lib.mkIf (options.services ? k3s) {
+    target = "thclaws.yaml";
+    content = [
+      {
+        apiVersion = "v1";
+        kind = "Namespace";
+        metadata.name = "thclaws";
+      }
+      {
+        apiVersion = "apps/v1";
+        kind = "Deployment";
+        metadata = {
+          name = "thclaws";
+          namespace = "thclaws";
+          labels = {
+            app = "thclaws";
+            "sablierapp.dev/enable" = "true";
+            "sablierapp.dev/group" = "thclaws";
+          };
+        };
+        spec = {
+          replicas = 1;
+          strategy.type = "Recreate";
+          selector.matchLabels.app = "thclaws";
+          template = {
+            metadata.labels.app = "thclaws";
+            spec = {
+              hostNetwork = true;
+              dnsPolicy = "ClusterFirstWithHostNet";
+              # hermes=988, hermes group=982: owner of /var/lib/thclaws and of
+              # the extracted key file.
+              securityContext = {
+                runAsUser = 988;
+                runAsGroup = 982;
+                fsGroup = 982;
+              };
+              containers = [
+                {
+                  name = "thclaws";
+                  # debian and not alpine: the binary spawns `bash -lc` for its
+                  # bash tool, and alpine only ships busybox ash.
+                  image = "debian:12-slim";
+                  imagePullPolicy = "IfNotPresent";
+                  command = [
+                    "/bin/bash"
+                    "-c"
+                    "set -a; . /run/thclaws/env; set +a; exec ${thclaws}/bin/thclaws --serve --port ${toString internalPort} --bind 127.0.0.1"
+                  ];
+                  workingDir = "/var/lib/thclaws";
+                  env = [
+                    {
+                      name = "HOME";
+                      value = "/var/lib/thclaws";
+                    }
+                    {
+                      name = "THCLAWS_SERVE_BEHIND_PROXY";
+                      value = "1";
+                    }
+                    {
+                      name = "THCLAWS_EXTERNAL_URL";
+                      value = "https://thclaws.marcpartensky.com";
+                    }
+                    # What the bash tool sees. Everything is a store path, so
+                    # it is the same git/ripgrep/jq as on the host; the
+                    # NixOS-wide /run/current-system/sw/bin is deliberately NOT
+                    # mounted (that is the host's whole toolset, not a sandbox).
+                    {
+                      name = "PATH";
+                      value = lib.concatMapStringsSep ":" (p: "${p}/bin") [
+                        pkgs.bash
+                        pkgs.coreutils
+                        pkgs.git
+                        pkgs.ripgrep
+                        pkgs.findutils
+                        pkgs.gnugrep
+                        pkgs.gnused
+                        pkgs.jq
+                        pkgs.curl
+                      ];
+                    }
+                  ];
+                  ports = [
+                    {
+                      name = "http";
+                      containerPort = internalPort;
+                      hostPort = internalPort;
+                    }
+                  ];
+                  volumeMounts = [
+                    {
+                      name = "store";
+                      mountPath = "/nix/store";
+                      readOnly = true;
+                    }
+                    {
+                      name = "state";
+                      mountPath = "/var/lib/thclaws";
+                    }
+                    {
+                      name = "env";
+                      mountPath = "/run/thclaws/env";
+                      readOnly = true;
+                    }
+                  ];
+                  readinessProbe = {
+                    exec.command = [
+                      "${pkgs.curl}/bin/curl"
+                      "-fsS"
+                      "-o"
+                      "/dev/null"
+                      "http://127.0.0.1:${toString internalPort}/"
+                    ];
+                    initialDelaySeconds = 3;
+                    periodSeconds = 10;
+                    timeoutSeconds = 3;
+                    failureThreshold = 12;
+                  };
+                  resources = {
+                    requests = {
+                      cpu = "50m";
+                      memory = "128Mi";
+                    };
+                    limits.memory = "1Gi";
+                  };
+                }
+              ];
+              volumes = [
+                {
+                  name = "store";
+                  hostPath = {
+                    path = "/nix/store";
+                    type = "Directory";
+                  };
+                }
+                {
+                  name = "state";
+                  hostPath = {
+                    path = "/var/lib/thclaws";
+                    type = "Directory";
+                  };
+                }
+                {
+                  name = "env";
+                  hostPath = {
+                    path = "/run/thclaws/env";
+                    type = "File";
+                  };
+                }
+              ];
+            };
+          };
+        };
+      }
+    ];
+  };
+
+  # The target is nginx (8453), not the app port: the desktop theme rewrite
+  # lives there and must run for the first byte after a wake.
+  services.sablier.kubernetesFrontedServices.thclaws = {
+    displayName = "thClaws";
+    publicHost = "thclaws.marcpartensky.com";
+    intraName = "thclaws";
+    target = "http://127.0.0.1:${toString port}";
+    sessionDuration = "15m";
+  };
+
+  services.newt.blueprint.proxy-resources.thclaws.targets = lib.mkForce [
+    {
+      hostname = "127.0.0.1";
+      port = config.services.sablier.front.port;
+      method = "http";
+      healthcheck = {
+        enabled = true;
+        hostname = "127.0.0.1";
+        port = config.services.sablier.front.port;
+        path = "/ping";
+        scheme = "http";
+        mode = "http";
+        method = "GET";
+        interval = 30;
+        unhealthy-interval = 30;
+        timeout = 5;
+        healthy-threshold = 1;
+        unhealthy-threshold = 3;
+      };
+    }
+  ];
 }

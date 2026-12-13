@@ -13,11 +13,21 @@
 #          -> 127.0.0.1:9124 (nginx)
 #          -> 127.0.0.1:9123 (gateway Webapp listener, default profile)
 #
-# Why nginx does NOT rewrite Host here (unlike hermes-dashboard):
-# `webapp.public_url` declares the public host as a trusted host of the listener
-# (`web_server_boundary._is_accepted_host`), so the anti-DNS-rebinding guard and
-# the WebSocket Origin validation (`/api/ws`) accept the real Host. Rewriting it
-# to 127.0.0.1:9123 would make the WS guard reject the Origin.
+# Host and Origin are rewritten to the declared public hostname here, and for a
+# reason (measured 09/12/2026): the listener accepts only the Host that
+# `webapp.public_url` declares (`web_server_boundary._is_accepted_host` = bound
+# host or that one public hostname) and validates the WebSocket `Origin` against
+# the same set. tower also serves this app on the mesh, as `https://hermes` and
+# `https://hermes.intra.marcpartensky.com` (modules/intra-hosts.nix), and those
+# doors answered
+#   {"detail":"Invalid Host header. Dashboard requests must use the bound hostname
+#    or the configured public hostname."}
+# so the capi tile, which prefers the mesh door, landed on a JSON error instead of
+# the app. Rewriting the Host to the public name - not to `127.0.0.1:9123`, which
+# would make the WS guard reject the Origin - accepts every door; the Origin is
+# rewritten ONLY from those two of our own mesh origins, any other origin passes
+# through unchanged and is still refused. This proxy listens on loopback only, so
+# nothing is trusted here that was not already trusted.
 #
 # Auth: `public_url` ENGAGES the dashboard login gate even on a loopback
 # bind (`listener_auth_required` + `public_hosts_engage_gate`). The provider
@@ -64,6 +74,20 @@ in {
     config.sops.secrets."hermes_webapp_gate_env".path
   ];
 
+  # The listener accepts exactly one hostname (its `webapp.public_url`) and
+  # checks the WebSocket Origin against the same set, so every door of this app -
+  # public domain, `hermes.intra.marcpartensky.com`, short `hermes` - is made to
+  # look like the public one here. The map rewrites an Origin only when it is one
+  # of our two mesh doors; anything else is passed through untouched and the WS
+  # guard refuses it as before.
+  services.nginx.appendHttpConfig = ''
+    map $http_origin $hermes_webapp_origin {
+      default                                  $http_origin;
+      "https://hermes"                         "https://hermes.marcpartensky.com";
+      "https://hermes.intra.marcpartensky.com" "https://hermes.marcpartensky.com";
+    }
+  '';
+
   services.nginx.virtualHosts."hermes-webapp-proxy" = {
     listen = [
       {
@@ -71,11 +95,30 @@ in {
         port = proxyPort;
       }
     ];
+    # An ALIAS door (`hermes`, `hermes.intra.marcpartensky.com`) must not START an
+    # OIDC sign-in: the PKCE cookie is host-scoped to the name the browser used,
+    # while the IDP always returns to the `webapp.public_url` callback, so the
+    # gateway answers 400 "Missing PKCE state cookie" (measured 12/12/2026 on the
+    # desktop's native flow: start on the intra door, callback on the public one).
+    # Upstream fixed this gateway-side (commit 1ff7b19489, "a sign-in started on
+    # another host completes on the configured public URL"), but the pinned
+    # hermes-agent rev predates it, so the proxy performs the same one-hop move
+    # for the two routes that plant that cookie. Everything else (API, WebSocket,
+    # assets) is served in place, so a desktop can keep the intra door as its
+    # gateway URL and the browser only leaves it for the sign-in round trip.
+    # Drop this block when the hermes-agent input reaches that commit.
+    extraConfig = ''
+      if ($host != hermes.marcpartensky.com) {
+        rewrite ^/auth/(login|native/authorize)$ https://hermes.marcpartensky.com$request_uri? redirect;
+      }
+    '';
     locations."/" = {
       proxyPass = "http://${webappHost}";
       proxyWebsockets = true;
       extraConfig = ''
-        proxy_set_header Host $host;
+        proxy_set_header Host ${lib.removePrefix "https://" publicUrl};
+        proxy_set_header Origin $hermes_webapp_origin;
+        proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 3600s;
@@ -193,6 +236,10 @@ in {
     group = "hermes-webapp";
     displayName = "Hermes";
     publicHost = "hermes.marcpartensky.com";
+    # Hermes Desktop and the phone attach to `hermes.intra...` as native clients:
+    # a waiting page there is a broken backend for them, not a page to reload.
+    # The public host keeps its door; the agent is up anyway (Matrix, cron).
+    wakeIntra = false;
   };
 
   # Safeguard: never a port at the firewall (the Webapp gives a full shell).

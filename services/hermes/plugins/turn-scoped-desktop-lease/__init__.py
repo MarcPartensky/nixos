@@ -42,6 +42,7 @@ import sys
 logger = logging.getLogger(__name__)
 
 _PATCHED = "_hermes_turn_scoped_desktop_lease"
+_HOOK: object = None  # the single closure, reused by every install() call
 _DESKTOP_SOURCES = frozenset({"desktop", "webui"})
 _ROOM_SESSIONS = frozenset({"bot_room"})
 _HOOK_NAME = "_release_hosted_room_turn_slot"
@@ -80,31 +81,44 @@ def install() -> None:
     except Exception:  # noqa: BLE001 - CLI/cron/subagent processes have no gateway
         return
 
-    if getattr(getattr(lifecycle, _HOOK_NAME, None), _PATCHED, False):
-        return
+    global _HOOK
+    hook = _HOOK
+    if hook is None:
+        def _turn_scoped_release(session: dict) -> None:
+            source = _source_of(session)
+            try:
+                if source in _DESKTOP_SOURCES:
+                    if _release_desktop_lease(session):
+                        logger.debug("turn-scoped desktop lease released for %s", session.get("_sid"))
+                elif source in _ROOM_SESSIONS:  # stock hosted-room behaviour
+                    lifecycle._release_active_session_slot(session)
+            except Exception:  # noqa: BLE001 - never fail a turn over lease bookkeeping
+                logger.debug("turn-scoped desktop lease: release failed", exc_info=True)
 
-    def _turn_scoped_release(session: dict) -> None:
-        source = _source_of(session)
-        try:
-            if source in _DESKTOP_SOURCES:
-                if _release_desktop_lease(session):
-                    logger.debug("turn-scoped desktop lease released for %s", session.get("_sid"))
-            elif source in _ROOM_SESSIONS:  # stock hosted-room behaviour
-                lifecycle._release_active_session_slot(session)
-        except Exception:  # noqa: BLE001 - never fail a turn over lease bookkeeping
-            logger.debug("turn-scoped desktop lease: release failed", exc_info=True)
+        setattr(_turn_scoped_release, _PATCHED, True)
+        setattr(_turn_scoped_release, "__name__", _HOOK_NAME)
+        setattr(_turn_scoped_release, "__doc__", "Release a turn's active-session slot (Desktop: turn-scoped).")
+        hook = _HOOK = _turn_scoped_release
 
-    setattr(_turn_scoped_release, _PATCHED, True)
-    setattr(_turn_scoped_release, "__name__", _HOOK_NAME)
-    setattr(_turn_scoped_release, "__doc__", "Release a turn's active-session slot (Desktop: turn-scoped).")
+    # The call site resolves the name in whichever namespace the turn body runs
+    # in, and that namespace is not always server.py's: a split module runs with
+    # its OWN globals when its function was not rebound (prompt_turn.py never
+    # imports this helper, so an unbound turn raised
+    # ``NameError: name '_release_hosted_room_turn_slot' is not defined`` at the
+    # end of every turn -- 3.5k times between 24/11 and 12/12/2026, and the
+    # NameError swallowed run_body's return value, i.e. the auto-continue
+    # followup). Patch every module that can hold the call site; the guard above
+    # only avoids rebuilding the closure, never these setattrs, or a plugin
+    # loaded BEFORE tui_gateway.server was imported would leave server unpatched.
+    patched = []
+    for name in ("tui_gateway.session_lifecycle", "tui_gateway.server", "tui_gateway.prompt_turn"):
+        module = sys.modules.get(name)
+        if module is None:
+            continue
+        setattr(module, _HOOK_NAME, hook)
+        patched.append(name.rsplit(".", 1)[-1])
+    logger.debug("turn-scoped desktop lease installed in %s", ", ".join(patched))
 
-    setattr(lifecycle, _HOOK_NAME, _turn_scoped_release)
-    # Turn bodies run rebound onto server.py's globals (method_ctx.bind_module), so the
-    # call site resolves the name there: patch both, or the hook never runs.
-    server = sys.modules.get("tui_gateway.server")
-    if server is not None:
-        setattr(server, _HOOK_NAME, _turn_scoped_release)
-    logger.info("turn-scoped desktop lease installed")
 
 
 def register(ctx=None) -> None:  # noqa: ANN001 - plugin entry point, context unused

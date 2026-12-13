@@ -74,6 +74,56 @@
           install -m 0644 ${./mcp-ttl-sitecustomize.py} "$site/sitecustomize.py"
         ''
     );
+
+  # --- Peers that are off half the time -------------------------------------
+  # The SSH forwards below (Hugues's PC, phone, laptop, Mac) die within a
+  # second with ssh's 255 whenever their peer is off or asleep. That is the
+  # peer's normal state, not a fault of this host -- but
+  # switch-to-configuration restarts every unit whose definition changed and
+  # counts a failed job, so the same config rebuilt green with the peer on and
+  # red with it off (exit 4, activation applied anyway: 05:08:43 on
+  # 09/12/2026, both tunnels to Hugues's PC, wintun unreachable).
+  #
+  # peerTunnels (below) drives two directives per tunnel:
+  #   ExecCondition = peerProbe <peer>: systemd SKIPS a unit whose condition
+  #     exits 1..254 instead of failing it (measured on tower 09/12/2026:
+  #     ActiveState=inactive, Result=success, `systemctl start` returns 0), so
+  #     the activation stays green while the peer is away. 255 is the code
+  #     systemd reports as a failure and it is exactly what ssh returns on
+  #     every transport error: hence the mapping in peerProbe.
+  #   startAt = "minutely": a skipped unit is NOT retried by Restart=, so the
+  #     timer is the retry loop. One probe per minute, and only while the peer
+  #     is away: starting an already-active unit is a no-op.
+  #
+  # The tunnel is thus down twice as visible as before (unit inactive, not
+  # "activating (auto-restart)") and the health page keeps probing its port:
+  # a skipped unit means "peer absent", never "silently broken".
+  peerTunnels = {
+    phone-mcp-tunnel = "phone";
+    hugues-vnc-tunnel = "wintun";
+    hugues-llm-tunnel = "wintun";
+    laptop-vnc-tunnel = "laptop";
+    laptop-cdp-tunnel = "laptop";
+    renthop-cdp-tunnel = "mac";
+    mac-cdp-tunnel = "mac";
+    mac-mcp-chrome-tunnel = "mac";
+  };
+
+  # Exit 0 = the peer accepts a session, exit 1 = it does not. Anything but
+  # ssh's own 255 counts as "peer answered": on Hugues's Windows box the
+  # remote `true` is cmd.exe's, which answers "not recognized" with a non-zero
+  # status -- the transport worked, the tunnel will open.
+  peerProbe = host:
+    pkgs.writeShellScript "hermes-tunnel-probe-${host}" ''
+      rc=0
+      ${pkgs.openssh}/bin/ssh -o BatchMode=yes -o ConnectTimeout=4 \
+        -o ControlMaster=no -o ControlPath=none ${host} true || rc=$?
+      if [ "$rc" -eq 255 ]; then
+        echo "peer ${host} absent (ssh 255): unit skipped, not failed"
+        exit 1
+      fi
+      exit 0
+    '';
 in {
   # Option: the Matrix token of the @hermes bot (hermes_matrix_env key of
   # secrets/hermes-matrix.yml). The recipients of this sops file do
@@ -109,6 +159,16 @@ in {
     type = lib.types.bool;
     default = true;
     description = "Declare the Gemini key (secrets/hermes-gemini.yml, tower only).";
+  };
+
+  # Option: the NanoGPT key (secrets/hermes-nanogpt.yml, tower only). NanoGPT
+  # is NOT built in: the custom provider block below is what makes it appear in
+  # the picker. 0 % on auto-routed models, 5 % when pinning one upstream.
+  # Default FALSE for the same reason (placeholder until the account exists).
+  options.services.hermes.enableNanogptToken = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = "Declare the NanoGPT key and provider (secrets/hermes-nanogpt.yml, tower only).";
   };
 
   # Option: the direct DeepSeek account key (secrets/deepseek.yml, recipients =
@@ -177,6 +237,19 @@ in {
       Leave empty on a host that does not declare those servers: the setting
       would create stub entries in its config.yaml.
     '';
+  };
+
+  # Transport of the single MCP URL entry (`hermes-tools`). The typed
+  # `mcpServers` option has no `transport` key, so it is carried through
+  # `settings`; its value depends on which host serves the entry:
+  #   sse  -> Python daemon modules/nixos/mcp-host (mount in /sse, /messages)
+  #   http -> Rust host modules/nixos/mcp-host-rs (streamable HTTP on /mcp)
+  # Hermes' client supports both (verified 06/12/2026 with `hermes mcp test`
+  # against the Rust host: 93 then 382 tools listed).
+  options.services.hermes.mcpHostTransport = lib.mkOption {
+    type = lib.types.enum [ "sse" "http" ];
+    default = "sse";
+    description = "Transport of the `hermes-tools` MCP entry.";
   };
 
   # hermes no longer has direct access to nixos-rebuild: only the wrapper
@@ -336,7 +409,21 @@ in {
         # tower as recipient, so any other host (fallback laptop)
         # must turn off this flag, otherwise setupSecrets aborts its activation.
         ++ lib.optional config.services.hermes.enableGeminiToken
-        config.sops.secrets."hermes_gemini_env".path;
+        config.sops.secrets."hermes_gemini_env".path
+        # GEMINI_API_KEY, the SECOND Gemini credential: AI Studio key of
+        # marc's YouTube Google account. Only the two canonical keys live in
+        # sops (this one and GOOGLE_API_KEY): they rebuild the machine without a
+        # human. The five extra free-tier accounts are runtime pool credentials
+        # (`hermes auth add gemini`, stored in auth.json) archived in the agent
+        # vault, so adding one costs no rebuild and no nix line.
+        ++ lib.optional config.services.hermes.enableGeminiToken
+        config.sops.secrets."hermes_gemini_ytb_env".path
+        # AI gateway key, same mechanism (dotenv content merged into
+        # $HERMES_HOME/.env by the module, then read by the agent process).
+        # NanoGPT = custom provider declared under `providers:` below.
+        # Prepaid: no key, no charge, hence the enable* flag.
+        ++ lib.optional config.services.hermes.enableNanogptToken
+        config.sops.secrets."hermes_nanogpt_env".path;
       addToSystemPackages = true;
 
       # sealed nix venv -> mem0 deps (mem0ai) installed at runtime in a durable target
@@ -474,7 +561,34 @@ in {
         # the spawn/connection happens on the FIRST tool call. See the option's
         # comment for the measurements.
         mcp_servers = lib.recursiveUpdate
-          { "hermes-tools".transport = "sse"; }
+          {
+            "hermes-tools".transport = config.services.hermes.mcpHostTransport;
+            # Capi's own MCP endpoint: `/mcp` on the shell (9130, the process
+            # the domain serves through vite). Streamable HTTP, stateless, so
+            # this endpoint is ours and needs no SSE shim. Tools: catalog and
+            # tile toggle, APK descriptor, door probe and per-app browser
+            # storage (the K3s tools left with the panel: cluster control is
+            # the `kube` app now). Reachable over the mesh at
+            # https://capi.intra.marcpartensky.com/mcp once vite has been
+            # restarted with the `/mcp` proxy line.
+            capi = {
+              enabled = true;
+              transport = "http";
+              url = "http://127.0.0.1:9130/mcp";
+              timeout = 120;
+              lazy = true;
+            };
+            # Access board for Pangolin roles (repo /home/marc/git/pangolin-access).
+            # Streamable HTTP on loopback: this endpoint is ours, so the SSE
+            # workaround used for hermes-tools does not apply.
+            pangolin-access = {
+              enabled = true;
+              transport = "http";
+              url = "http://127.0.0.1:9178/mcp";
+              timeout = 120;
+              lazy = true;
+            };
+          }
           (lib.genAttrs config.services.hermes.lazyMcpServers (_: { lazy = true; }));
 
         # --- Fast sessions: cap the context replayed on each turn ---
@@ -585,6 +699,20 @@ in {
               # 6,6x le Gemma 4 26B A4B et le premier modele du laptop
               # reellement utilisable en boucle d'agent.
               "lfm2.5-8b-a1b".context_length = 65536;
+              # LFM3-1.7B (Liquid AI, 02/12/2026): the first LFM3 text model, a
+              # tri-hybrid edge model (13 gated short convolutions, 5
+              # sliding-window attention at 256, 6 global attention, 24 layers
+              # total) post-trained for agent harnesses. Q8_0 1,85 Go on the
+              # laptop SSD, served by llama-swap with -ngl 99 (no offload).
+              # 262144 = the model's NATIVE window AND the served --ctx-size: the
+              # hybrid cache is cheap, only the 6 global layers grow with
+              # context, so the whole thing sits at 4 429 MiB of the 6 Go of
+              # VRAM. Measured 06/12/2026 through the llama-swap API: 59,8 tok/s
+              # of decode on 500 tokens, 642 tok/s of prefill on a 5 527 token
+              # prompt, tool calls OK (OpenAI tool_calls, arguments parsed).
+              # Needs llama.cpp >= b11960 (arch lfm3): the store build 9190 does
+              # not know the architecture, so the entry uses the b12755 binary.
+              "lfm3-1.7b".context_length = 262144;
               # NO qwen3-8b-abl-32k here, and not by mistake: Qwen3-8B has
               # n_ctx_train = 40960, so it can NEVER reach the minimum
               # of 64 000 tokens required by Hermes (verified on 15/11:
@@ -620,6 +748,97 @@ in {
             };
           };
 
+          # --- llama.cpp + llama-swap on Hugues's Windows PC (11/12/2026) ---
+          # The PC (RTX 4070 Ti SUPER 16 GB, Ryzen 7 7800X3D, 31 GB RAM) runs
+          # llama-swap as a hidden SYSTEM scheduled task (HermesSwap) bound to
+          # ITS loopback 127.0.0.1:8080, config C:\hermes-llm\llama-swap.yaml,
+          # binaries C:\hermes-llm\swap\llama-swap.exe + C:\hermes-llm\bin\
+          # llama-server.exe (CUDA, build 13034). SIX GGUF behind ONE
+          # OpenAI-compatible endpoint: llama-swap loads the requested model on
+          # first call, unloads it after 10 min idle, and never keeps two loaded
+          # (16 GB of VRAM cannot hold two). The weights never leave the PC.
+          # tower reaches it through the ssh forward hugues-llm-tunnel below
+          # (18090 here: 18080 already belongs to the phone MCP forward, a
+          # collision found the hard way at the first switch).
+          #
+          # discover_models = true: Hermes reads /v1/models LIVE, so a model
+          # added to the PC's llama-swap.yaml shows up in the picker without
+          # touching this file (llama-swap reloads its config on change).
+          # The `models` block stays only to pin the REAL --ctx-size of each
+          # entry: a model declared without context_length falls back to the
+          # catalog value and can end up under the 64k minimum.
+          #
+          # Measured 11/12/2026 through the tunnel, 120 tokens generated,
+          # load time until first token in parentheses:
+          #   gpt-oss-20b      120,0 tok/s (12 s)   65536 ctx
+          #   gemma4-26b-a4b    75,1 tok/s (29 s)   32768 ctx, vision
+          #   qwen3.6-35b-a3b   65,6 tok/s (23 s)   65536 ctx, vision
+          #   qwen3.6-27b       29,5 tok/s (14 s)   32768 ctx, 15 536 MiB VRAM
+          #   qwen4-35b-a3b     23,5 tok/s (~60 s)  65536 ctx, vision, 2 shards
+          #   qwen3.8-27b       17,5 tok/s (23 s)   32768 ctx, vision
+          hugues = {
+            api = "http://127.0.0.1:18090/v1";
+            name = "hugues";
+            transport = "chat_completions";
+            discover_models = true;
+            default_model = "qwen3.6-35b-a3b";
+            # Entry-level fallback: llama-swap publishes `context_length` in its
+            # /v1/models but Hermes' discovery only reads the ids, so a model
+            # absent from the map below would otherwise be resolved from the
+            # catalogue and land under the 64000-token minimum (a turn then dies
+            # with "conversation has grown too long"; reproduced on 11/12/2026
+            # with a throwaway 8k alias). This key backs EVERY model the entry
+            # serves, per-model values below still win, so a GGUF added to
+            # C:\hermes-llm\llama-swap.yaml is selectable without touching the
+            # repo. Update the map only when a model's real ctx is NOT 65536.
+            context_length = 65536;
+            models = {
+              "qwen4-35b-a3b".context_length = 65536;
+              "qwen3.6-35b-a3b".context_length = 65536;
+              "qwen3.6-27b".context_length = 32768;
+              "qwen3.8-27b".context_length = 32768;
+              "gemma4-26b-a4b".context_length = 32768;
+              "gpt-oss-20b".context_length = 65536;
+            };
+          };
+
+          # --- free-pool: the rotating free pool of tower (:8098) ---
+          # freepool/pool_server.py (user process, /var/lib/hermes/freepool)
+          # exposes ONE OpenAI-compatible model, `free-pool`, which rotates over
+          # every free upstream reachable without a paid account: the Gemini
+          # free tier keys, OpenRouter `:free` (the Nemotrons included) and the
+          # laptop's llama-swap. Verified 12/12/2026: it returns real
+          # `tool_calls` (nemotron-3-ultra-550b:free routed), so it can drive an
+          # agent loop. The server strips the requested model id and rotates
+          # anyway: per-model pinning is impossible here, this entry is the
+          # generalist free brain, not a per-model picker.
+          # POOL_TOKEN = the token in /var/lib/hermes/freepool/pool.token
+          # (format `POOL_TOKEN=v...`), which the server compares against the
+          # Bearer header it receives.
+          pool = {
+            api = "http://100.64.0.3:8098/v1";
+            name = "pool";
+            key_env = "POOL_TOKEN";
+            transport = "chat_completions";
+            default_model = "free-pool";
+            # discover_models: the pool publishes every candidate id on
+            # /v1/models (free-pool, the bare OpenRouter `:free` ids, the bare
+            # Gemini ids, the laptop's llama-swap ids), so a model added to
+            # freepool.py shows up in the picker without touching this file.
+            discover_models = true;
+            # Entry-level fallback for the same reason as `hugues`: discovery
+            # only reads ids, and a model resolved from the catalogue can land
+            # under the 64000-token minimum. 262144 = the floor among the
+            # pooled models (gemini 1M, nemotron/  gemma-4 262144).
+            context_length = 262144;
+            models = {
+              # Lowest context among the pooled free models (gemini 1M,
+              # nemotron-ultra 262k, gemma-4 262k): declare the floor so a turn
+              # is refused before the pool picks a model that cannot hold it.
+              "free-pool".context_length = 262144;
+            };
+          };
+
           # (DeepSeek direct: NO custom provider here, the INTEGRATED
           # `deepseek` provider covers the case. It carries the upstream ProviderProfile which
           # emits `extra_body.thinking` explicitly and maps the effort to
@@ -627,21 +846,60 @@ in {
           # and requires sending `reasoning_content` back on the next turn (HTTP 400
           # after the first tool call). A custom provider does not receive this
           # profile, it only served to declare the 1 M / vision metadata.)
+        }
+        # --- NanoGPT: custom provider (not built into Hermes) ---
+        # Gated by enableNanogptToken: with the flag off there is no provider
+        # AND no secret, so a host without the key never shows a 401 line in
+        # the picker. Base URL hosts the OpenAI-compatible API; the model ids
+        # below are the ones marc compared on 06/12/2026 (live /v1/models).
+        #   deepseek/deepseek-v4.1-flash  0.0387 / 0.40 $/M, cache 0.0089
+        #   openai/gpt-6.1-terra          1 / 5 $/M (list price)
+        #   meta/muse-ember               0.1 / 0.5 $/M (list price)
+        # Billing: 0 % on auto-routed models, +5 % if the request pins an
+        # upstream provider, so leave provider pinning off while comparing.
+        // lib.optionalAttrs config.services.hermes.enableNanogptToken {
+          nanogpt = {
+            api = "https://api.nano-gpt.com/api/v1";
+            name = "nanogpt";
+            key_env = "NANOGPT_API_KEY";
+            transport = "chat_completions";
+            default_model = "deepseek/deepseek-v4.1-flash";
+            models = {
+              "deepseek/deepseek-v4.1-flash" = {
+                context_length = 1048576;
+                supports_vision = true;
+              };
+              # ":thinking" is the reasoning variant of the same weights.
+              "deepseek/deepseek-v4.1-flash:thinking" = {
+                context_length = 1048576;
+                supports_vision = true;
+              };
+              "openai/gpt-6.1-terra" = {
+                context_length = 1050000;
+                supports_vision = true;
+              };
+              "meta/muse-ember" = {
+                context_length = 1048576;
+                supports_vision = true;
+              };
+            };
+          };
         };
 
-        # --- Default model: Muse Ember 1.0, served DIRECT via Meta ---
-        # marc's policy of 01/12/2026: muse-ember-1.0 is the default on every
-        # session, at max effort (xhigh on meta-ai, see reasoning_overrides
-        # below). Provider = the INTEGRATED `meta-ai` slug (Model API at
-        # https://api.meta.ai/v1). DeepSeek remains in the fallback chain
-        # below (OpenRouter route) so a Meta outage does not cut the agent.
+        # --- Default model: DeepSeek Flash, served DIRECT ---
+        # marc's policy of 06/12/2026: deepseek-flash is the default on every
+        # session, at high effort (see reasoning_overrides below). Provider =
+        # the INTEGRATED `deepseek` slug (https://api.deepseek.com/v1).
+        # Meta's muse-ember-1.0 (xhigh) and the OpenRouter DeepSeek route stay
+        # available (picker / fallback chain) so neither an outage nor a quota
+        # issue cuts the agent.
         # base_url declared EXPLICITLY (same silent-400 reason as before:
         # a stale base_url with a foreign model name hits the fallback chain
         # invisibly).
         model = {
-          provider = "meta-ai";
-          default = "muse-ember-1.0";
-          base_url = "https://api.meta.ai/v1";
+          provider = "deepseek";
+          default = "deepseek-flash";
+          base_url = "https://api.deepseek.com/v1";
           context_length = 1048576;
           supports_vision = true;
         };
@@ -758,7 +1016,9 @@ in {
           "file:///var/lib/hermes/.hermes/model-catalog-openrouter.json";
 
         agent = {
-          reasoning_effort = "max";
+          # marc 06/12/2026: high by default; the per-model map below still
+          # raises the biggest models (Opus / V4-Pro / Nemotron = max).
+          reasoning_effort = "high";
           # marc's policy of 25/09/2026: the level follows the model.
           # DeepSeek Flash -> high; Opus 5 -> max; Sonnet 5 -> high.
           # Two keys per family: full form (deepseek/... , default model)
@@ -770,7 +1030,13 @@ in {
             # minimal/low/medium/high/xhigh) : "max" est clampé à xhigh côté
             # provider, on pose donc xhigh explicitement.
             "muse-ember-1.0" = "xhigh";
+            # NanoGPT routes (provider `nanogpt`, 07/12/2026): same models,
+            # same policy. The ids carry the vendor prefix, hence the extra
+            # keys.
+            "meta/muse-ember" = "xhigh";
+            "openai/gpt-6.1-terra" = "medium";
             "deepseek/deepseek-v4.1-flash" = "high";
+            "deepseek/deepseek-v4.1-flash:thinking" = "high";
             "deepseek-v4.1-flash" = "high";
             # Same levels for the names served by the direct DeepSeek API
             # (INTEGRATED `deepseek` provider). V4-Pro is the big model:
@@ -848,7 +1114,7 @@ in {
             #                                                  the token
             # The roles themselves come from `idTokenRoleAssertion` (set on
             # the app): claim `urn:zitadel:iam:org:project:roles`.
-            scopes = "openid profile email urn:zitadel:iam:org:id:314403750724829190 urn:zitadel:iam:org:roles:id:314403750724829190 urn:zitadel:iam:user:resourceowner";
+            scopes = "openid profile email offline_access urn:zitadel:iam:org:id:314403750724829190 urn:zitadel:iam:org:roles:id:314403750724829190 urn:zitadel:iam:user:resourceowner";
           };
         };
 
@@ -953,14 +1219,14 @@ in {
         };
 
         auxiliary = {
-          # vision: stays on kimi explicitly (do not tap into the Claude Pro
-          # quota for image descriptions)
+          # vision: kimi-k3-global was the pinned model, but the Moonshot org
+          # (org-26d68a4a1418407cb9b925f370eec2d3) got suspended for insufficient
+          # balance on 2026-12-08. Vision now rides deepseek-flash (a real VLM),
+          # which does not tap the Claude Pro quota. Revert to kimi once the
+          # Moonshot account is recharged.
           vision = {
-            provider = "custom:kimi-k3-global";
-            model = "kimi-k3";
-            extra_body = {
-              reasoning_effort = "max";
-            };
+            provider = "deepseek";
+            model = "deepseek-flash";
           };
 
           # title_generation: pin on the cloud model, NEVER the local model.
@@ -972,10 +1238,10 @@ in {
           # 25/11/2026: pin put back on the direct route, like the default. A
           # session title is generated FROM the conversation, so it
           # must land on the same account as the default, not on the aggregator.
-          # 01/12/2026: suit le nouveau défaut meta-ai / muse-ember-1.0.
+          # 06/12/2026: follows the new deepseek-flash default (direct account).
           title_generation = {
-            provider = "meta-ai";
-            model = "muse-ember-1.0";
+            provider = "deepseek";
+            model = "deepseek-flash";
           };
         };
 
@@ -1155,6 +1421,7 @@ in {
         Restart = "always";
         RestartSec = 10;
         ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none "
           + "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
           + "-L 127.0.0.1:18080:127.0.0.1:8080 phone";
       };
@@ -1162,8 +1429,96 @@ in {
 
     services.hermes-agent.mcpServers.hinge = {
       command = "${pkgs.python3}/bin/python3";
-      args = [ "/var/lib/hermes/workspace/hinge-re/hinge_mcp.py" ];
+      args = [ "/home/marc/git/hinge-re/hinge_mcp.py" ];
       timeout = 300;
+    };
+
+    # --- Hugues's Windows PC: its console screen in the Kasm desktop ---------
+    # Hugues's PC (HUGUES, Windows 11) runs TightVNC in APPLICATION mode inside
+    # its interactive session 1, the only mode that mirrors the CONSOLE: the
+    # service mode captures session 0 and hands out a black framebuffer, and RDP
+    # would disconnect him (single-session client Windows) besides needing his
+    # password. Its RFB server listens on 127.0.0.1:5900 only; this forward
+    # re-exposes it as 127.0.0.1:15900 for the KasmVNC viewer started by the
+    # xstartup prelude in profiles/tower (huguesViewerPrelude).
+    # `wintun` is his Windows sshd through the VPS (rack:2280), so it works
+    # outside tower's LAN. Session 1 only lives while he is logged on: a failed
+    # tunnel is the normal state then, hence the infinite retry.
+    systemd.services.hugues-vnc-tunnel = {
+      description = "Loopback forward to Hugues's PC VNC console (ssh -L 15900)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        User = "hermes";
+        Group = "users";
+        Restart = "always";
+        RestartSec = 30;
+        # ControlMaster=no on purpose: hermes's ssh_config multiplexes by
+        # default, and a mux client that only asks for a forward exits
+        # immediately (measured 06/12/2026: the unit reported success after
+        # 467 ms and nothing listened on 15900). The forward must own its
+        # connection.
+        ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none "
+          + "-o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
+          + "-o BatchMode=yes -L 127.0.0.1:15900:127.0.0.1:5900 wintun";
+      };
+    };
+
+    # --- VNC of the laptop (wayvnc on its niri session) ----------------------
+    # Same shape as hugues-vnc-tunnel: wayvnc listens on the laptop's
+    # 127.0.0.1:5900 only, tower forwards it to 15901 for the second window of
+    # the Kasm desktop (huguesViewerPrelude in profiles/tower). wayvnc is
+    # started by hand inside marc's session (`-C /tmp/wayvnc-laptop.conf`, no
+    # auth, loopback + ssh only); it is NOT declared in the flake yet, so the
+    # forward is the only stable half. `laptop` is on the mesh (MagicDNS).
+    systemd.services.laptop-vnc-tunnel = {
+      description = "Loopback forward to the laptop VNC session (ssh -L 15901)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        User = "hermes";
+        Group = "users";
+        Restart = "always";
+        RestartSec = 30;
+        ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none "
+          + "-o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
+          + "-o BatchMode=yes -L 127.0.0.1:15901:127.0.0.1:5900 laptop";
+      };
+    };
+
+    # --- llama-swap on Hugues's PC (six GGUF, one endpoint) -------------------
+    # Same pattern as hugues-vnc-tunnel: llama-swap listens on the PC's own
+    # 127.0.0.1:8080 (it must never be reachable from his LAN), tower forwards it
+    # to 18090 and the Hermes provider `hugues` points there (18080 is the
+    # phone MCP forward, an earlier choice that collided with it). A service and
+    # not a session `ssh -N -L` so it survives disconnections and reboots.
+    systemd.services.hugues-llm-tunnel = {
+      description = "Loopback forward to llama-swap on Hugues's PC (ssh -L 18090)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        User = "hermes";
+        Group = "users";
+        Restart = "always";
+        RestartSec = 30;
+        # ControlMaster=no / ControlPath=none: /etc/ssh/ssh_config sets
+        # auto-mux, so without this the service reuses the ControlMaster socket
+        # of hermes' interactive ssh to the same host, its -N/-L request lands on
+        # that master and the service exits 0 in a restart loop
+        # (observed 06/12/2026, 3 restarts, 18090 never bound).
+        ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none "
+          + "-o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
+          + "-o BatchMode=yes -L 127.0.0.1:18090:127.0.0.1:8080 wintun";
+      };
     };
 
     # --- iprep MCP: aggregated IP reputation score ---------------------------
@@ -1175,7 +1530,7 @@ in {
     # provided in the environment (optional, without a key they are ignored).
     services.hermes-agent.mcpServers.iprep = {
       command = "${pkgs.python3}/bin/python3";
-      args = [ "/var/lib/hermes/workspace/iprep-mcp/server.py" ];
+      args = [ "/home/marc/git/iprep-mcp/server.py" ];
       # The MCP reads four sources in the real Chrome on the Mac: it needs
       # node to drive the CDP and the loopback tunnel below.
       env.IPREP_NODE = "${pkgs.nodejs}/bin/node";
@@ -1202,8 +1557,61 @@ in {
         Restart = "always";
         RestartSec = 15;
         ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none "
           + "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
           + "-o BatchMode=yes -L 127.0.0.1:19222:127.0.0.1:9222 mac";
+      };
+    };
+
+    # Loopback tunnel to the CDP of the AGENT browser on the laptop (9222 on the
+    # laptop, 9224 on tower, which is what `browser.cdp_url` names). tower is
+    # CPU-only and shares its cores with everything else marc runs: the agent
+    # browser (ungoogled-chromium of modules/nixos/chromium-hermes, same profile
+    # and extensions as the Mac) lives on the laptop, which carries the 3060 and
+    # the spare cores. Same pattern as mac-cdp-tunnel: a service, not a session
+    # `ssh -N -L`, so it survives a disconnection; port 19222 stays the Mac's
+    # (iprep MCP), only 9224 moves.
+    systemd.services.laptop-cdp-tunnel = {
+      description = "Loopback tunnel to the CDP of the laptop's agent browser";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        User = "hermes";
+        Group = "users";
+        Restart = "always";
+        RestartSec = 15;
+        ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none "
+          + "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
+          + "-o BatchMode=yes -L 127.0.0.1:9224:127.0.0.1:9222 laptop";
+      };
+    };
+
+    # CDP for rentscout's RentHop scrape: a REAL Chrome on marc's Mac (9222),
+    # not the agent browser. RentHop sits behind Cloudflare, which challenged
+    # every Chromium on tower ("Just a moment..." with or without a desktop UA):
+    # what passes is Marc's Chrome on a residential line. It used to be an
+    # imperative `--user` unit bound to 9224; 9224 now belongs to the agent
+    # browser (laptop), so this gets its own port (9225) and the supervision of
+    # the peerTunnels table -- RENTSCOUT_CDP_URL follows in
+    # services/rentscout.
+    systemd.services.renthop-cdp-tunnel = {
+      description = "Loopback tunnel to the CDP of the Mac's Chrome (rentscout / RentHop)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        User = "hermes";
+        Group = "users";
+        Restart = "always";
+        RestartSec = 15;
+        ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none -o ConnectTimeout=10 "
+          + "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
+          + "-o BatchMode=yes -L 127.0.0.1:9225:127.0.0.1:9222 mac";
       };
     };
 
@@ -1233,10 +1641,16 @@ in {
         Restart = "always";
         RestartSec = 15;
         ExecStart = "${pkgs.openssh}/bin/ssh -N -T -o ExitOnForwardFailure=yes "
+          + "-o ControlMaster=no -o ControlPath=none "
           + "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes "
           + "-o BatchMode=yes -L 127.0.0.1:19236:127.0.0.1:12306 mac";
       };
     };
+
+    # --- Skip, don't fail: the wiring of peerTunnels lives at the end of the
+    # file, in its own element of this mkMerge: `systemd.services` is already
+    # defined in THIS attrset (phone-mcp-tunnel), and Nix refuses the same
+    # attribute twice in one attrset literal.
 
     services.hermes-agent.mcpServers.chrome-mac = {
       url = "http://127.0.0.1:19236/mcp";
@@ -1253,7 +1667,7 @@ in {
     # tellows and the free IPQS page still have to be read in a real browser.
     services.hermes-agent.mcpServers.phonerep = {
       command = "${pkgs.python3.withPackages (p: [ p.phonenumbers ])}/bin/python3";
-      args = [ "/var/lib/hermes/workspace/phonerep-mcp/server.py" ];
+      args = [ "/home/marc/git/phonerep-mcp/server.py" ];
       timeout = 180;
     };
 
@@ -1277,6 +1691,37 @@ in {
     services.hermes-agent.mcpServers.tts = {
       url = "http://100.64.0.4:8092/mcp";
       timeout = 900;
+    };
+
+    # --- mcpdoc: the doc of every MCP server of the host, as an MCP server ---
+    # Own repo /home/marc/git/mcpdoc, loopback 9154 (the public door is behind
+    # the Pangolin SSO gate, loopback is open to hermes). doc_servers lists
+    # every server with its status, doc_scan runs the loopback port scan and
+    # picks up servers started by hand, doc_test checks that the routes answer
+    # (initialize + tools/list, nothing executed), doc_call runs one for real.
+    # Long timeout: a doc_test walks the whole inventory and a doc_call can be
+    # slow upstream (120 s budget inside mcpdoc itself).
+    services.hermes-agent.mcpServers.mcpdoc = {
+      url = "http://127.0.0.1:9154/mcp";
+      timeout = 240;
+    };
+
+    # --- personal-vault: the agent's own context store, over stdio ---
+    # aivault.marcpartensky.com holds the vault; this entry gives the agent the
+    # same store locally, so skills, memories and imported documents are
+    # readable without shelling out. The policy file
+    # (/var/lib/hermes/.config/personal-vault/agents.yml) decides what the
+    # `hermes` agent may read and write: the tool list is not the boundary.
+    # Store and passphrase live under /var/lib/hermes (0600, owned by hermes).
+    services.hermes-agent.mcpServers.personal-vault = {
+      command = "/var/lib/hermes/personal-vault/bin/pvault";
+      args = [
+        "mcp"
+        "--agent" "hermes"
+        "--store" "/var/lib/hermes/.hermes/state/personal-vault/vault.pvdb"
+        "--passphrase-file" "/var/lib/hermes/.hermes/state/personal-vault/store.pass"
+      ];
+      timeout = 120;
     };
 
     # --- Vaultwarden MCP: temporarily disabled (sops manifest block) ---
@@ -1339,6 +1784,80 @@ in {
     sops.secrets."hermes_gemini_env" = lib.mkIf config.services.hermes.enableGeminiToken {
       key = "hermes_gemini_env";
       sopsFile = ../../secrets/hermes-gemini.yml;
+    };
+
+    # Second Gemini key (Google AI Studio) of marc's YouTube account, dotenv
+    # content ("GEMINI_API_KEY=...") so the provider's credential pool sees a
+    # second free-tier quota next to GOOGLE_API_KEY. Recipients: tower and mac
+    # (recoverable), so the same enable flag as the first key keeps other
+    # hosts from trying to decrypt it.
+    # This is the last Gemini key declared here on purpose: the extra free-tier
+    # accounts (garageisep, numeris, partenskymarc, juniorisep, gptl44) are
+    # runtime pool credentials added with `hermes auth add gemini --type
+    # api-key`, archived in the agent vault. They need no sops file, no nix
+    # line and no rebuild, and a dead key is replaced with one command.
+    sops.secrets."hermes_gemini_ytb_env" = lib.mkIf config.services.hermes.enableGeminiToken {
+      key = "hermes_gemini_ytb_env";
+      sopsFile = ../../secrets/hermes-gemini-ytb.yml;
+    };
+
+    # NanoGPT key, dotenv ("NANOGPT_API_KEY=..."), read by the custom
+    # provider `nanogpt` declared under `providers:` above.
+    sops.secrets."hermes_nanogpt_env" = lib.mkIf config.services.hermes.enableNanogptToken {
+      key = "hermes_nanogpt_env";
+      sopsFile = ../../secrets/hermes-nanogpt.yml;
+    };
+
+    # --- Agent-LOCAL tokens, formerly PLAINTEXT files in $HERMES_HOME --------
+    # matrix-token, podcast-hub-token, mnemo-token and simplefin-access-url used
+    # to sit in clear under /var/lib/hermes/.hermes, written by hand (or by the
+    # helper itself) and read THROUGH THOSE PATHS by skills and helper scripts
+    # (create_salon.py, workspace/learning-podcasts/hub.py, finance_recap.py,
+    # the Matrix E2EE probes). Their values now live in
+    # secrets/hermes-local.yml and sops-nix installs each one AT ITS HISTORICAL
+    # PATH: `path` overrides the default /run/secrets/<name>, so no consumer had
+    # to change. mode 0400 (not 0600) is deliberate: the agent must READ them
+    # and must NOT be able to write plaintext back; root-only would break the
+    # consumers, which run as hermes. Rotation = `sops set
+    # secrets/hermes-local.yml <key>` then a switch; an in-place rewrite of
+    # those paths now fails by design (that is what made them plaintext).
+    sops.secrets."hermes_matrix_token" = lib.mkIf config.services.hermes.enableMatrixToken {
+      key = "matrix_token";
+      sopsFile = ../../secrets/hermes-local.yml;
+      path = "/var/lib/hermes/.hermes/matrix-token";
+      owner = "hermes";
+      group = "hermes";
+      mode = "0400";
+    };
+    sops.secrets."hermes_podcast_hub_token" = {
+      key = "podcast_hub_token";
+      sopsFile = ../../secrets/hermes-local.yml;
+      path = "/var/lib/hermes/.hermes/podcast-hub-token";
+      owner = "hermes";
+      group = "hermes";
+      mode = "0400";
+    };
+    sops.secrets."hermes_mnemo_token" = {
+      key = "mnemo_token";
+      sopsFile = ../../secrets/hermes-local.yml;
+      path = "/var/lib/hermes/.hermes/mnemo-token";
+      owner = "hermes";
+      group = "hermes";
+      mode = "0400";
+    };
+    # Same credential as the one services/simplefin-mcp declares from
+    # secrets/simplefin.yml, but that module is NOT imported by tower (no
+    # /run/secrets/simplefin_access_url on the host) while config.yaml hands
+    # SIMPLEFIN_ACCESS_URL_FILE to the MCP: the plaintext fallback file was the
+    # only working source. This declaration makes the sops value the live one,
+    # at the path the finance scripts already read.
+    sops.secrets."hermes_simplefin_access_url" = {
+      key = "simplefin_access_url";
+      sopsFile = ../../secrets/hermes-local.yml;
+      path = "/var/lib/hermes/.hermes/simplefin-access-url";
+      owner = "hermes";
+      group = "hermes";
+      mode = "0400";
     };
 
     # Key of the API Server listener of the default profile ("hermes_api_server_env" key
@@ -1450,6 +1969,21 @@ in {
     # sudo stays bounded to the command list above.
     systemd.services.hermes-agent.serviceConfig.NoNewPrivileges = lib.mkForce false;
     systemd.services.hermes-backend.serviceConfig.NoNewPrivileges = lib.mkForce false;
+
+    # --- A session-owned gateway must not turn the unit into a crash loop ---
+    # `hermes gateway` exits 75/TEMPFAIL when THIS host already has a gateway
+    # for the profile ("nothing to start", PID listed, owned by the desktop
+    # session's slice). systemd reads that as a failure and restarts every 6 s
+    # forever: a nixos-rebuild switch that touches this unit while a Desktop or
+    # CLI session already serves 9123 leaves 27 restarts, ~1.2 s of CPU each,
+    # and a journal full of the same line. 75 means "someone else owns it", so
+    # there is nothing to retry; any other failure keeps its restart policy.
+    systemd.services.hermes-agent.serviceConfig.RestartPreventExitStatus = [ 75 ];
+    # Paired with it: 75 is not a failure of THIS unit, it is "the host is
+    # already serving", so declaring it a success leaves the unit `inactive`
+    # instead of `failed` (no false alarm in `systemctl --failed` or in any
+    # health guard), while RestartPreventExitStatus keeps it from looping.
+    systemd.services.hermes-agent.serviceConfig.SuccessExitStatus = [ 75 ];
 
     # --- The gateway must never be killed or starved ---
     # Without this block, hermes-agent lives in system.slice at the default weight
@@ -1618,6 +2152,10 @@ in {
       # line per new repo instead of widening the parent directory.
       "d /home/marc/git/mcp-rust 2775 marc dev -"
       "a /home/marc/git/mcp-rust - - - - u:hermes:rwX"
+      # vault-share (vault-share.marcpartensky.com): own repo, Rust + static
+      # front, sharing Vaultwarden items with the Hermes account.
+      "d /home/marc/git/vault-share 2775 marc dev -"
+      "a /home/marc/git/vault-share - - - - u:hermes:rwX"
     ];
 
     # Skin copy at each activation (see the tmpfiles comment): fresh
@@ -1628,8 +2166,115 @@ in {
         /var/lib/hermes/.hermes/skins/claude-code.yaml
     '';
 
+    # Pinned models, declared here instead of clicked in the picker: the
+    # desktop app keeps its favourites in $HERMES_HOME/ui-preferences.json,
+    # under `hermes.desktop.favorite-models` (a list of "provider::model").
+    # Merge (never overwrite) so the rest of the UI state, including what marc
+    # stars by hand, survives. Idempotent: the file is only rewritten (and the
+    # revision bumped) when the merged list actually differs, otherwise every
+    # switch would repaint the desktop for nothing.
+    system.activationScripts."hermes-model-pins" = ''
+      f=/var/lib/hermes/.hermes/ui-preferences.json
+      pins='["custom:nanogpt::deepseek/deepseek-v4.1-flash","custom:nanogpt::openai/gpt-6.1-terra","custom:nanogpt::meta/muse-ember"]'
+      if [ -f "$f" ]; then
+        jq_bin=${pkgs.jq}/bin/jq
+        # The app stores every value as a STRING (arrays are JSON-encoded),
+        # hence the decode below; accept a raw array too so the script does not
+        # corrupt a file written by a build that changed the convention.
+        old=$("$jq_bin" -c '((.values // {})["hermes.desktop.favorite-models"] // "[]")
+                            | if type == "string" then (try fromjson catch []) else . end' "$f")
+        new=$("$jq_bin" -c -n --argjson a "$old" --argjson b "$pins" '$a + $b | unique')
+        kind=$("$jq_bin" -r '((.values // {})["hermes.desktop.favorite-models"] // "[]") | type' "$f")
+        if [ "$old" != "$new" ] || [ "$kind" != "string" ]; then
+          "$jq_bin" --arg merged "$new" '
+            .values = (.values // {})
+            | .values["hermes.desktop.favorite-models"] = $merged
+            | .revision = (.revision // 0) + 1
+          ' "$f" > "$f.nix-tmp" \
+            && chown hermes:hermes "$f.nix-tmp" \
+            && chmod 600 "$f.nix-tmp" \
+            && mv "$f.nix-tmp" "$f"
+        fi
+      fi
+    '';
+
         # --- vim-bindings plugin: DISABLED (JS heredoc parsing issues in Nix)
         # systemd.services.hermes-vim-bindings-plugin = { ... };
+    })
+
+    # --- Skip, don't fail: the peer-dependent tunnels of this module ---------
+    # ExecCondition: the peer is absent -> systemd SKIPS the unit instead of
+    # marking it failed, so a rebuild whose activation restarts these units no
+    # longer exits 4 just because a peer is off, asleep or cut off.
+    # startAt: the timer is the retry loop, and the only thing that revives a
+    # skipped unit (Restart= never fires on a skipped one).
+    # Table and probe: peerTunnels / peerProbe in the let block.
+    (lib.mkIf config.services.hermes.enableAgent {
+      systemd.services = lib.mapAttrs (_: peer: {
+        serviceConfig.ExecCondition = peerProbe peer;
+        startAt = "minutely";
+      }) peerTunnels;
+
+      # The timers that `startAt` generates default to AccuracySec=1min, i.e.
+      # a comeback anywhere within the following minute; 10 s keeps the tunnel
+      # honest without waking the host up more than it already is.
+      systemd.timers = lib.mapAttrs' (name: _: lib.nameValuePair name {
+        timerConfig.AccuracySec = "10s";
+      }) peerTunnels;
+    })
+
+    # --- elevenreader MCP: marc's own ElevenReader account (private Reader API) -
+    # Rust daemon (repo /home/marc/git/mcp-rust, crate `elevenreader`, Streamable
+    # HTTP on loopback). Built OFF tower (laptop ZFS full, so the VPS compiles:
+    # same glibc 2.42), binary dropped in /var/lib/hermes/.hermes/bin/.
+    # The refresh token is read from a 0600 file under the state dir, never from
+    # the environment of the unit (systemd leaks env to `systemctl show`).
+    # Guardrails live in the binary and are documented in the skill
+    # `elevenreader-operations`: 1.2 s pacing + jitter, 429 circuit breaker,
+    # daily call/char budget, dead-token marker, read-only by default.
+    (lib.mkIf config.services.hermes.enableAgent {
+      systemd.services.elevenreader-mcp = {
+        description = "ElevenReader MCP (library, text, voices) over Streamable HTTP";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        # a throttled account is the failure mode we refuse to hammer: back off,
+        # never a tight restart loop
+        unitConfig = {
+          StartLimitIntervalSec = 600;
+          StartLimitBurst = 3;
+        };
+        environment = {
+          HOME = "/var/lib/hermes";
+          MCP_PORT = "18093";
+          ELEVENREADER_TOKEN_FILE = "/var/lib/hermes/.hermes/state/elevenreader/refresh-token";
+          ELEVENREADER_STATE_DIR = "/var/lib/hermes/.hermes/state/elevenreader";
+          ELEVENREADER_CACHE_DIR = "/var/lib/hermes/.hermes/state/elevenreader/cache";
+          ELEVENREADER_MIN_GAP_MS = "1200";
+          ELEVENREADER_MAX_REQ_DAY = "300";
+          ELEVENREADER_MAX_CHARS_DAY = "8000000";
+          ELEVENREADER_TTS_MAX_CHARS = "1000";
+        };
+        serviceConfig = {
+          Type = "simple";
+          User = "hermes";
+          Group = "hermes";
+          ExecStart = "/var/lib/hermes/.hermes/bin/elevenreader";
+          Restart = "on-failure";
+          RestartSec = 30;
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = false;
+          ReadWritePaths = [ "/var/lib/hermes/.hermes/state/elevenreader" ];
+          RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        };
+      };
+
+      services.hermes-agent.mcpServers.elevenreader = {
+        url = "http://127.0.0.1:18093/mcp";
+        timeout = 240;
+      };
     })
 
     # --- Nextcloud MCP: see services/nextcloud-mcp (single_user_basic, loopback) ---

@@ -76,7 +76,16 @@ in {
       # known_hosts is FROZEN under /etc/hermes-broker: the agent cannot
       # rewrite it to divert the connection to a fake Mac.
       BROKER_TOUCHID_SSH = "${pkgs.openssh}/bin/ssh -F /etc/hermes-broker/ssh_config mac-touchid";
-      BROKER_TOUCHID_REMOTE = "/run/current-system/sw/bin/hermes-touch-id";
+      # Touch ID channel, pinned store path on the Mac. The panel is fixed (it can
+      # now become key, so LAAuthenticationView stops pausing the match), but the
+      # Mac has not been switched yet: a nix-darwin switch would ship the whole
+      # dirty worktree of tower to marc's desktop. So the broker runs the helper
+      # built from the same source, pinned by hash in the Mac's store. The content
+      # is immutable (store path), and root owns this line, so the agent cannot
+      # point it at an "exit 0".
+      # Revert to /run/current-system/sw/bin/hermes-touch-id once the Mac is
+      # switched to a tree that contains this fix.
+      BROKER_TOUCHID_REMOTE = "/nix/store/jbni7rgw3nxdb5z479lbd6npcz9a0gna-hermes-touch-id-1.0.0/bin/hermes-touch-id";
       BROKER_TOUCHID_TIMEOUT = "110";
     };
   };
