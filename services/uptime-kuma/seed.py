@@ -12,7 +12,7 @@ Run (on the VPS, where kuma listens on loopback):
       python3.withPackages (p: [ p.uptime-kuma-api ])' -c \
       python3 services/uptime-kuma/seed.py \
         --user marc --password redacted-secret \
-        --domains vault.marcpartensky.com mail.marcpartensky.com ... \
+        --domains vault mail.marcpartensky.com ... \
         --hosts tower=100.64.0.3 anywhere=100.64.0.1 laptop=100.64.0.4 deck=100.64.0.2
 
 Two families of probes, deliberately:

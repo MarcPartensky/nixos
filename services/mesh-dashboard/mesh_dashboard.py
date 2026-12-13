@@ -13,9 +13,11 @@ Each measurement cycle is timestamped: the page shows the age of the last check
 per node, and the state (online / offline, last seen online at)
 is persisted to disk to survive a service restart.
 
-Gotify notifications on online -> offline transition and the reverse (plus a
-message at startup). The token comes from a file (sops secret); without a token
-the service still measures, and the journal says so.
+Gotify notifications published in the Matrix room via the Gotify <-> Matrix bridge
+(services/gotify-matrix): a node that JOINS the mesh, one that stops answering
+(DOWN_CONFIRM consecutive failed cycles) and its return, plus a message at
+startup. The token comes from the file provisioned by gotify-pont-provision;
+without it the service still measures, and the journal says so.
 """
 
 from __future__ import annotations
@@ -57,6 +59,16 @@ TUNNELS_STALE = 180     # beyond, the section flags stale data
 STATUS_TTL = 3.0        # cache of `tailscale status`
 PING_INTERVAL = 20.0    # period of the latency measurer
 PING_TIMEOUT = "2s"
+# A single failed cycle is NOT an outage: the mesh flaps (measured 09/12/2026,
+# three nodes went offline and back within 25 s = one cycle, which would have
+# pushed six pointless alerts). "offline" is only published once the node has
+# missed this many checks in a row; the page, itself, follows every measurement.
+DOWN_CONFIRM = int(os.environ.get("MESH_DASHBOARD_DOWN_CONFIRM", "2"))
+# A node absent from the peer list is "gone" at the first cycle that misses it.
+# Beyond this age (seconds of not being checked), it is archaeology - a node
+# purged from the controller while the dashboard was down - not an event worth
+# a notification: it is recorded as gone silently.
+DEPARTED_FRESH = float(os.environ.get("MESH_DASHBOARD_DEPARTED_FRESH", "3600"))
 
 _lock = threading.Lock()
 _state: dict = {
@@ -82,11 +94,19 @@ def _load_history() -> None:
     if isinstance(data.get("history"), dict):
         with _lock:
             _state["history"] = {str(k): v for k, v in data["history"].items()}
+            # A state file that already carries a history means the nodes in it
+            # are KNOWN: only nodes absent from it are "joins".
+            _state["initialized"] = bool(data.get("initialized")) or bool(data["history"])
 
 
 def _save_history() -> None:
     with _lock:
-        payload = {"saved": time.time(), "cycle_at": _state["cycle_at"], "history": _state["history"]}
+        payload = {
+            "saved": time.time(),
+            "cycle_at": _state["cycle_at"],
+            "initialized": bool(_state.get("initialized")),
+            "history": _state["history"],
+        }
     try:
         os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
         tmp = f"{STATE_FILE}.tmp"
@@ -188,37 +208,115 @@ def _label(peer: dict) -> str:
     return (dns.split(".")[0] if dns else "") or peer.get("HostName") or "?"
 
 
-def _track(key: str, label: str, online: bool, checked_at: float) -> dict:
-    """Updates a node's history and notifies the transitions."""
+def _track(key: str, label: str, online: bool, checked_at: float, info: str = "") -> dict:
+    """Updates a node's history and publishes the CONFIRMED transitions.
+
+    Three events reach Gotify, hence the Matrix room: a node never seen before
+    ("joined the tailnet"), a node that misses DOWN_CONFIRM checks in a row
+    ("offline"), and its return ("back online"). `hist["online"]` follows the
+    raw measurement so the page stays honest; only the notification is
+    debounced, and `hist["notified"]` remembers what was already published.
+    """
     with _lock:
+        first_pass = not _state.get("initialized")
         hist = _state["history"].setdefault(key, {})
         previous = hist.get("online")
+        notified = hist.get("notified")
         hist["label"] = label
         hist["last_check"] = checked_at
         hist["cycles"] = int(hist.get("cycles") or 0) + 1
+        hist["gone"] = False
         if online:
             hist["last_online"] = checked_at
             hist["down_since"] = None
+            hist["down_streak"] = 0
         else:
             if previous is True or "down_since" not in hist:
                 hist["down_since"] = hist.get("down_since") or checked_at
+            hist["down_streak"] = int(hist.get("down_streak") or 0) + 1
         hist["online"] = online
-        snapshot = dict(hist)
-    if previous is not None and previous != online:
-        if online:
-            down = snapshot.get("down_since")
-            suffix = ""
-            if down:
-                mins = (checked_at - float(down)) / 60
-                suffix = f" (gone {mins:.0f} min)" if mins >= 1 else ""
-            notify(f"mesh: {label} back online", f"{label} ({key}) responds to the mesh again{suffix}.", 5)
-        else:
+        streak = hist["down_streak"]
+        if first_pass:
+            # Very first cycle of a fresh state file: adopt the state of the
+            # tailnet instead of announcing every node as "just joined".
+            hist["notified"] = "online" if online else "offline"
+        snap = dict(hist)
+
+    if first_pass:
+        return snap
+
+    def _remember(state: str) -> None:
+        with _lock:
+            _state["history"].setdefault(key, {})["notified"] = state
+
+    if notified is None:
+        if previous is None:
+            state = "online" if online else "offline"
             notify(
-                f"mesh: {label} offline",
-                f"{label} ({key}) no longer responds to the mesh ping.",
-                8,
+                f"mesh: {label} joined the tailnet",
+                f"{label} ({key}) is now a node of the mesh{info} (currently {state}).",
+                5,
             )
-    return snapshot
+            _remember(state)
+        else:
+            # history written before the "notified" field existed: adopt
+            _remember("online" if online else "offline")
+        return snap
+
+    if online and notified == "offline":
+        down = snap.get("down_since")
+        suffix = ""
+        if down:
+            mins = (checked_at - float(down)) / 60
+            suffix = f" (gone {mins:.0f} min)" if mins >= 1 else ""
+        notify(f"mesh: {label} back online", f"{label} ({key}) responds to the mesh again{suffix}.", 5)
+        _remember("online")
+    elif not online and notified == "online" and streak >= DOWN_CONFIRM:
+        notify(
+            f"mesh: {label} offline",
+            f"{label} ({key}) no longer answers on the mesh ({streak} failed checks in a row).",
+            8,
+        )
+        _remember("offline")
+    return snap
+
+
+def _detect_departed(data: dict, seen: set, checked_at: float) -> None:
+    """A node that vanished from the controller's peer list LEFT the mesh.
+
+    Guarded on a healthy snapshot: `tailscale status --json` returns {} (or a
+    backend other than Running) while tailscaled is down, and every peer would
+    then look departed - one local outage would announce the whole tailnet as
+    gone. Announced once per node (`gone` flag persisted in the state file).
+    """
+    if data.get("BackendState") != "Running" or not isinstance(data.get("Peer"), dict):
+        return
+    with _lock:
+        if not _state.get("initialized"):
+            return
+        absent = [
+            (key, dict(hist))
+            for key, hist in _state["history"].items()
+            if key not in seen and not hist.get("gone")
+        ]
+    for key, hist in absent:
+        fresh = (checked_at - float(hist.get("last_check") or 0)) <= DEPARTED_FRESH
+        with _lock:
+            entry = _state["history"].setdefault(key, {})
+            entry["gone"] = True
+            entry["online"] = False
+            entry["down_since"] = None
+            entry["notified"] = "offline"
+        if not fresh:
+            # Node purged while we were not watching: recorded, not announced.
+            continue
+        name = hist.get("label") or key
+        notify(
+            f"mesh: {name} left the tailnet",
+            f"{name} ({key}) disappeared from the controller's node list "
+            f"(node deleted, or re-enrolled under a new key).",
+            6,
+        )
 
 
 def _cycle() -> None:
@@ -227,18 +325,23 @@ def _cycle() -> None:
     peers = list((data.get("Peer") or {}).values())
     now = time.time()
     pings: dict[str, dict] = {}
+    seen: set[str] = set()
     for peer in peers:
         ips = peer.get("TailscaleIPs") or []
         if not ips:
             continue
         key = str(peer.get("ID") or ips[0])
+        seen.add(key)
         result: dict = {"ok": False}
         if peer.get("Online"):
             result = _ping(ips[0])
         # the ping is authoritative: a peer "online" on the controller side but silent is
         # counted offline (case of a network-blocked node, or a frozen tailscaled)
         pings[key] = result
-        _track(key, _label(peer), bool(peer.get("Online")) and bool(result.get("ok")), now)
+        bits = [b for b in (ips[0], peer.get("OS"), result.get("via") and f"via {result['via']}") if b]
+        info = " · " + " · ".join(bits) if bits else ""
+        _track(key, _label(peer), bool(peer.get("Online")) and bool(result.get("ok")), now, info)
+    _detect_departed(data, seen, now)
     with _lock:
         _state["pings"] = pings
         _state["cycle_at"] = now
@@ -260,8 +363,14 @@ def _pinger() -> None:
                 backend = data.get("BackendState") or "?"
                 if backend != "Running":
                     notify("mesh: tower is not connected", f"tailscaled is in state '{backend}'.", 8)
-                first = False
             _cycle()
+            if first:
+                # The first cycle ADOPTS the tailnet (see _track): only from
+                # here on does a node absent from the state file count as a join.
+                with _lock:
+                    _state["initialized"] = True
+                _save_history()
+                first = False
         except Exception as exc:  # a disappearing peer must not kill the loop
             print(f"cycle failed: {exc!r}", flush=True)
         time.sleep(PING_INTERVAL)

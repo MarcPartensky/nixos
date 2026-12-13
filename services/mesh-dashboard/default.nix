@@ -58,7 +58,7 @@ let
     }
     {
       name = "mac";
-      role = "Marc's Mac (paneru, CDP browser)";
+      role = "Marc's Mac (omniwm, CDP browser)";
       node = "mac";
       tunnel = "mactun";
     }
@@ -88,21 +88,16 @@ let
     }
   ];
 
-# Gotify application token for transition alerts (node offline
-# / back). The token lives in its own sops file, encrypted toward tower
-# only, and it is OPTIONAL: as long as the file does not exist, the module
-# deploys anyway (the dashboard measures, but does not notify, and shows it
-  # in the header "Gotify: missing token").
-  #
-# Create the token: Gotify (https://gotify.marcpartensky.com, OIDC login)
-# -> Apps -> Create Application -> name "mesh-dashboard", then:
-#   printf 'mesh_token: %s\n' '<token>' | sops --encrypt \
-  #     --filename-override secrets/gotify-mesh.yml --input-type yaml \
-  #     /dev/stdin > secrets/gotify-mesh.yml
-# (rule `path_regex: secrets/gotify-mesh\.yml$` in .sops.yaml)
-  gotifySecretFile = ../../secrets/gotify-mesh.yml;
-  gotifyTokenAvailable = builtins.pathExists gotifySecretFile;
-  gotifyTokenPath = "/run/secrets/gotify/mesh_token";
+# Gotify application token for the mesh alerts (a node joining the tailnet,
+# going offline, coming back, leaving). It is NOT a sops secret: the root
+# oneshot `gotify-pont-provision` (services/gotify-matrix) creates the
+# "mesh-dashboard" application through the Gotify API and writes
+# /var/lib/gotify-pont/mesh_token, owned by mesh-dash in 0400 (a Gotify
+# database rebuilt from scratch re-provisions it at the next switch). The file
+# being absent is not an error: the dashboard still measures, notifications are
+# logged as skipped, and the header says "Gotify: missing token".
+  gotifyTokenPath = "/var/lib/gotify-pont/mesh_token";
+  gotifyTokenDir = "/var/lib/gotify-pont";
 
   # The machine list as a file, NOT an Environment= value: systemd parses
   # Environment= assignments itself (splitting on spaces, stripping quotes),
@@ -118,16 +113,6 @@ in
     description = "Tailnet dashboard (reading tailscaled)";
   };
   users.groups.mesh-dash = { };
-
-  sops.secrets = lib.mkIf gotifyTokenAvailable {
-    "gotify/mesh_token" = {
-      sopsFile = gotifySecretFile;
-      key = "mesh_token";
-      owner = "mesh-dash";
-      group = "mesh-dash";
-      mode = "0400";
-    };
-  };
 
   systemd.services.mesh-dashboard = {
     description = "Tailnet (headscale) node dashboard";
@@ -147,8 +132,13 @@ in
         "MESH_DASHBOARD_HOST=0.0.0.0"
         "MESH_DASHBOARD_PORT=${toString port}"
         "MESH_DASHBOARD_STATE=/var/lib/mesh-dashboard/state.json"
-        # Gotify runs on tower on loopback: no network egress needed.
+        # Gotify now lives on anywhere (2026-11-20): the public URL is the only
+        # path (Pangolin -> site rack). The application token is provisioned
+        # locally by gotify-pont-provision (services/gotify-matrix).
         "MESH_DASHBOARD_GOTIFY_URL=https://gotify.marcpartensky.com"
+        "MESH_DASHBOARD_GOTIFY_TOKEN_FILE=${gotifyTokenPath}"
+        # Cycles a node must miss before "offline" is published (anti-flap).
+        "MESH_DASHBOARD_DOWN_CONFIRM=2"
         # The machine list, single source of the cards (roles, and the link
         # between a card and its tunnel alias). Passed as a file: JSON does
         # not survive systemd's Environment= parsing (quotes stripped).
@@ -157,8 +147,7 @@ in
         # services/tunnel-health probe (same host, every 60 s). Read-only:
         # the dashboard measures no tunnel itself.
         "MESH_DASHBOARD_TUNNELS_STATE=/var/lib/tunnel-health/status.json"
-      ]
-      ++ lib.optional gotifyTokenAvailable "MESH_DASHBOARD_GOTIFY_TOKEN_FILE=${gotifyTokenPath}";
+      ];
 
       # Persistent state: "last seen online at" thus survives
       # a service restart (the directory is created and chowned by systemd).
@@ -192,7 +181,7 @@ in
       # Snapshot of the tunnel-health probe, read for the "tunnels" section.
       # The "-" tolerates the directory being absent on the very first start (the
       # probe runs 20 s after boot).
-      ReadOnlyPaths = [ "-/var/lib/tunnel-health" ];
+      ReadOnlyPaths = [ "-/var/lib/tunnel-health" "-${gotifyTokenDir}" ];
     };
   };
 
@@ -204,6 +193,7 @@ in
     protocol = "http";
     full-domain = "mesh.marcpartensky.com";
     auth.sso-enabled = true;
+    auth.auto-login-idp = 1; # idp 1 = Zitadel
     targets = [
       {
         hostname = "127.0.0.1";

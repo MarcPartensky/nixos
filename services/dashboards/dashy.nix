@@ -363,7 +363,7 @@ in {
           {
             title = "Vaultwarden";
             description = "Passwords";
-            url = "https://vault.marcpartensky.com";
+            url = "https://vault";
             icon = "vaultwarden";
             target = "newtab";
           }

@@ -246,7 +246,7 @@ in {
                     }
                     {
                       title = "Vaultwarden";
-                      url = "https://vault.marcpartensky.com";
+                      url = "https://vault";
                       icon = "si:vaultwarden";
                     }
                     {

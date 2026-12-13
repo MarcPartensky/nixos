@@ -268,6 +268,13 @@
             target = "_blank";
           }
           {
+            name = "Kube";
+            subtitle = "Cluster deployments";
+            logo = "https://api.iconify.design/mdi/kubernetes.svg";
+            url = "https://kube.marcpartensky.com";
+            target = "_blank";
+          }
+          {
             name = "Mnemo";
             subtitle = "Agent memory";
             logo = "https://api.iconify.design/mdi/brain.svg";
@@ -505,7 +512,7 @@
             name = "Vaultwarden";
             subtitle = "Passwords";
             logo = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/vaultwarden.png";
-            url = "https://vault.marcpartensky.com";
+            url = "https://vault";
             target = "_blank";
           }
           {

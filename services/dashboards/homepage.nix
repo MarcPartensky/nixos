@@ -7,6 +7,36 @@
   domain = "homepage.marcpartensky.com";
   appPort = 8612;
   port = 8672;
+
+  # Sablier door (see the block at the end of the file). Commands are named
+  # scripts because the door unit is raw text: Sablier reads the [X-Sablier]
+  # section of the unit FILE, which systemd.services/unitConfig cannot write.
+  doorStart = pkgs.writeShellScript "homepage-sablier-start" ''
+    set -eu
+    # reset-failed first: a unit left "failed" (bad YAML, port clash) refuses a
+    # plain start, and Sablier would answer the error page forever.
+    ${pkgs.systemd}/bin/systemctl reset-failed homepage-dashboard.service >/dev/null 2>&1 || true
+    ${pkgs.systemd}/bin/systemctl start homepage-dashboard.service
+    # Sablier holds the visitor on its waiting page while ExecStart runs, so the
+    # door only reports ready once the app really answers: otherwise the first
+    # request after the wake lands on a 502.
+    for _ in $(${pkgs.coreutils}/bin/seq 1 60); do
+      if ${pkgs.curl}/bin/curl -sf -o /dev/null --max-time 2 http://127.0.0.1:${toString appPort}/; then
+        exit 0
+      fi
+      ${pkgs.coreutils}/bin/sleep 1
+    done
+    echo "homepage: port ${toString appPort} did not answer within 60s" >&2
+    exit 1
+  '';
+
+  doorStop = pkgs.writeShellScript "homepage-sablier-stop" ''
+    set -eu
+    # Homepage holds no session and runs no job: stopping the unit IS the
+    # scale-to-zero (124 MB of RSS back). The dashboard is rebuilt from the
+    # store config on the next wake, nothing is lost.
+    ${pkgs.systemd}/bin/systemctl stop homepage-dashboard.service
+  '';
 in {
   services.homepage-dashboard = {
     enable = true;
@@ -262,6 +292,13 @@ in {
               icon = "mdi-brain";
             };
           }
+          {
+            "Kube" = {
+              href = "https://kube.marcpartensky.com";
+              description = "Cluster deployments";
+              icon = "mdi-kubernetes";
+            };
+          }
         ];
       }
       {
@@ -483,7 +520,7 @@ in {
           }
           {
             "Vaultwarden" = {
-              href = "https://vault.marcpartensky.com";
+              href = "https://vault";
               description = "Passwords";
               icon = "vaultwarden.png";
             };
@@ -533,6 +570,68 @@ in {
         ];
       }
     ];
+  };
+
+  # ---- Sablier: on-demand instead of always-on ----------------------------
+  # Homepage is a 124 MB Next.js process that marc opens for a couple of
+  # minutes a few times a week (measured 10/11/2026), so it is the one
+  # dashboard where the container-free path is honest: nothing is scheduled in
+  # it, no session lives in it, stopping the unit loses NOTHING. The config is
+  # regenerated from the store at every start.
+  #
+  # Which provider: Homepage is a systemd unit, not a container, and Sablier
+  # runs ONE provider per process. The podman daemon (port 10000) cannot touch
+  # it, so the door is carried by the second instance `sablier-systemd`
+  # (port 10001), the same one that fronts the Kasm desktop.
+  #
+  # Chain: Pangolin resource homepage.marcpartensky.com -> 127.0.0.1:9080
+  # (Sablier front) -> middleware sablier-sd-homepage -> door (this unit)
+  # starts homepage-dashboard.service -> Traefik service `homepage` ->
+  # 127.0.0.1:8672 (nginx vhost) -> 127.0.0.1:8612 (the app).
+  # The tailnet name https://homepage takes the same hop and wakes it too.
+
+  # Zero at boot: without this, the reachability of the dashboard costs 124 MB
+  # all day and the door would guard a process that is always up.
+  systemd.services.homepage-dashboard.wantedBy = lib.mkForce [];
+
+  systemd.units."homepage-sablier.service" = {
+    # Raw text on purpose, same reason as kasmvnc-sablier.service: Sablier reads
+    # the labels from the unit FILE itself (a drop-in is invisible to it), and
+    # nixpkgs' unitConfig writes every key into [Unit], so a nested
+    # `unitConfig."X-Sablier"` dies at eval.
+    text = ''
+      [Unit]
+      Description=Sablier door: start the Homepage dashboard on first request, stop it when idle
+
+      [X-Sablier]
+      Enable=true
+      Group=homepage
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      TimeoutStartSec=120
+      TimeoutStopSec=60
+      ExecStart=${doorStart}
+      ExecStop=${doorStop}
+    '';
+    # enable = true so the file really lands in /etc/systemd/system (with
+    # enable = false nixpkgs writes /dev/null and Sablier has nothing to read).
+    # No [Install] and no wantedBy: the door stays inactive until Sablier
+    # starts it, which is the asleep state.
+    enable = true;
+  };
+
+  # `homepage` is the modules/intra-hosts.nix name of this service (-> 8672).
+  # publicHost adds the loopback router newt targets on the Sablier front.
+  services.sablier.systemdFrontedServices.homepage = {
+    group = "homepage";
+    unit = "homepage-sablier.service";
+    displayName = "Homepage (dashboard)";
+    publicHost = domain;
+    # A page load is a burst of requests, then nothing: 5 min of silence means
+    # the tab is closed, and the app stops. Opening the URL again costs ~5 s.
+    sessionDuration = "5m";
   };
 
   services.nginx.virtualHosts."${domain}" = {
