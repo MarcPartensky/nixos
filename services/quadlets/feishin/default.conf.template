@@ -1,0 +1,107 @@
+# services/quadlets/feishin/default.conf.template
+#
+# Replaces the image's own nginx template (/etc/nginx/templates/default.conf.template)
+# so the container can do two things the upstream image cannot:
+#
+#   1. autologin: load /seed.js from <head>, before the app bundle, so the first
+#      paint already has a Navidrome server. Feishin has no server-side login and
+#      the upstream image has no credential variable: the only way in is the
+#      localStorage store the SPA persists, and this seeds it (see seed.js.template).
+#   2. kill the upstream service worker: it precaches "assets/<file>" relative to
+#      its own scope (/assets/), i.e. it fetches /assets/assets/<file>, gets the
+#      SPA index.html back from the try_files fallback, and caches HTML as JS.
+#      Every later load then served HTML for module scripts (black screen). A no-op
+#      worker replaces it and wipes its caches.
+#
+# Everything else mirrors the image (listen 9180, settings.js alias, gzip).
+server {
+  listen 9180;
+  listen [::]:9180;
+  sendfile on;
+  default_type application/octet-stream;
+  root /usr/share/nginx/html;
+
+  gzip on;
+  gzip_http_version 1.1;
+  gzip_disable      "MSIE [1-6]\.";
+  gzip_min_length   256;
+  gzip_vary         on;
+  gzip_proxied      expired no-cache no-store private auth;
+  gzip_types        text/plain text/css application/json application/javascript application/x-javascript text/xml application/xml application/xml+rss text/javascript;
+  gzip_comp_level   9;
+
+  # First-run defaults rendered by the image at startup (SERVER_URL, theme...).
+  # The autologin seed is APPENDED to this file instead of index.html: settings.js
+  # is served with no-store (so it always reaches the browser) and loads before the
+  # app bundle, whereas index.html is heuristically cached by Chrome for days after
+  # an image update - a <script> injected there would not run for returning visitors.
+  location = /settings.js {
+    alias /etc/nginx/conf.d/settings.js;
+    add_header Cache-Control "no-store";
+    sub_filter_types application/javascript;
+    sub_filter "\"use strict\";" "\"use strict\";document.write('<script src=\"/seed.js\"><\\/script>');";
+  }
+
+  # Rendered from seed.js.template by /docker-entrypoint.d/20-envsubst-on-templates.sh.
+  location = /seed.js {
+    alias /etc/nginx/conf.d/seed.js;
+    add_header Cache-Control "no-store";
+  }
+
+  # Mint a fresh Navidrome session for the seed, same-origin so no CORS:
+  # the container reaches the host's navidrome through host.containers.internal.
+  # Anyone who can load the page can already read the credentials in seed.js
+  # (same trust model as aonsoku), so this adds no exposure; the Pangolin SSO
+  # gate on feishin.marcpartensky.com is the only authentication.
+  location = /nd-auth {
+    proxy_pass http://host.containers.internal:4533/auth/login;
+    proxy_set_header Content-Type application/json;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 15s;
+  }
+
+  # ── Navidrome through the app's OWN origin ───────────────────────────────────
+  # The seed points the SPA at `${location.origin}/nd`, so the library, the cover
+  # art and the audio streams all stay on the door that served the page: no
+  # CORS, no third-party host, and no dependence on which paths the Pangolin gate
+  # on navidrome.marcpartensky.com happens to whitelist. On the tailnet it also
+  # keeps the traffic inside the mesh instead of going out to the VPS and back.
+  # Same trust model as /nd-auth: whoever loads the page reads the credential.
+  location /nd/ {
+    proxy_pass http://host.containers.internal:4533/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # Audio: a Range request must reach the browser byte by byte, so nginx must
+    # not buffer a whole track (it would kill seeking and start-up time).
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+  }
+
+  # No-op replacement for the broken upstream worker (see the header).
+  location = /assets/sw.js {
+    default_type application/javascript;
+    add_header Cache-Control "no-store";
+    return 200 'self.addEventListener("install",function(){self.skipWaiting()});self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(k){return Promise.all(k.map(function(x){return caches.delete(x)}))}).then(function(){return self.clients.claim()}))});';
+  }
+
+  # Real asset files only: a missing chunk must 404, never fall back to index.html
+  # (that fallback is what let the service worker cache HTML as JavaScript).
+  location /assets/ {
+    try_files $uri =404;
+  }
+
+  # The HTML points at hashed assets, so it must be revalidated instead of being
+  # heuristically cached: otherwise a new image keeps serving stale chunk names.
+  location = /index.html {
+    add_header Cache-Control "no-store";
+    try_files $uri =404;
+  }
+
+  location / {
+    try_files $uri /index.html;
+  }
+}

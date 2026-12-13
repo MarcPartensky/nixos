@@ -10,6 +10,10 @@
     mode = "0440";
   };
 
+  # NOTE: this unit must resolve `pangolin.vps.marcpartensky.com` (the
+  # WireGuard endpoint + API that Pangolin hands to the site) at its public
+  # address. That name is deliberately excluded from the intra rewrites in
+  # services/adguard/tailnet.nix, otherwise newt handshakes with tower itself.
   services.newt = {
     enable = true;
 
@@ -191,6 +195,7 @@
       protocol = "http";
       full-domain = "mnemo.marcpartensky.com";
       auth.sso-enabled = true;
+      auth.auto-login-idp = 1; # idp 1 = Zitadel
       targets = [
         {
           hostname = "127.0.0.1";
@@ -276,6 +281,7 @@
       protocol = "http";
       full-domain = "vnc.marcpartensky.com";
       auth.sso-enabled = true;
+      auth.auto-login-idp = 1; # idp 1 = Zitadel
       targets = [
         {
           hostname = "127.0.0.1";
@@ -311,6 +317,7 @@
       protocol = "http";
       full-domain = "android.marcpartensky.com";
       auth.sso-enabled = true;
+      auth.auto-login-idp = 1; # idp 1 = Zitadel
       targets = [
         {
           hostname = "127.0.0.1";
@@ -335,42 +342,63 @@
     };
 
     # Wiki.js 3 (documentation platform comparison, cf.
-    # services/docs-compare): podman container bound to 127.0.0.1:8916.
-    # The only docs-compare resource exposed: the static builds of the five
-    # generators (hub, mdbook, mkdocs, starlight, docusaurus, ref) were
-    # erased from /var/lib/docs-compare and are to be regenerated outside Nix before
-    # exposing their domains again.
-    # Pangolin SSO disabled: auth is done INSIDE Wiki.js (local +
-    # Zitadel OIDC strategies), a Pangolin redirect would short-circuit the app's
-    # own login.
+    # services/docs-compare): an ALWAYS-ON k3s pod since 09/12/2026, served
+    # through the Sablier front's loopback router (9080, `wake = false`: the
+    # router stays, the middleware and its waiting page are gone). The pod used
+    # to be scaled to zero by Sablier; `auto-stop-externally-started` then fought
+    # every probe of the domain and the wiki spent the morning booting (1390
+    # stops between 08:00 and 09:26), which is what "wiki est down" meant.
+    # The healthcheck stays on /ping (answered by Traefik before any router).
+    # Pangolin SSO ENABLED (marc: "wiki.marcpartensky.com, UI derrière SSO"):
+    # the whole wiki UI sits behind the proxy's gate, so a visitor never reaches
+    # Wiki.js without a Pangolin session. Wiki.js keeps its own login behind it
+    # (local admin + Zitadel OIDC) — that is the second door, not a replacement.
     blueprint.proxy-resources.docs-compare-wiki = {
       name = "docs-compare-wiki";
       protocol = "http";
       full-domain = "wiki.marcpartensky.com";
-      auth.sso-enabled = false;
+      auth.sso-enabled = true;
+      auth.auto-login-idp = 1; # idp 1 = Zitadel
       targets = [
         {
           hostname = "127.0.0.1";
-          port = 8916;
+          port = config.services.sablier.front.port;
           method = "http";
+          healthcheck = {
+            enabled = true;
+            hostname = "127.0.0.1";
+            port = config.services.sablier.front.port;
+            path = "/ping";
+            scheme = "http";
+            mode = "http";
+            method = "GET";
+            interval = 30;
+            unhealthy-interval = 30;
+            timeout = 5;
+            healthy-threshold = 1;
+            unhealthy-threshold = 3;
+          };
         }
       ];
     };
 
+    # Capybara Runner (capibara.marcpartensky.com) is declared by its own module,
+    # services/capybara: it moved to a k3s pod and its resource now carries SSO
+    # (the leaderboard needs the identity Badger injects).
+
     # Cameras (go2rtc, cf. services/go2rtc): one page, one button per stream.
     # SSO ACTIVE: go2rtc has no authentication of its own, so the public
-    # resource would be a camera open to the world without this line. The
-    # `skipToIdpId` field that sends directly to Zitadel does not exist in the
-    # blueprint: if Pangolin shows its internal email/password form
-    # instead of the Zitadel redirect, set the idp in the DB
-    # (`UPDATE resources SET skipToIdpId=<id> WHERE niceId='cam'`) then
-    # note it here. Loopback target 1984: go2rtc only listens on loopback, nothing
-    # is exposed on the LAN.
+    # resource would be a camera open to the world without this line.
+    # `auth.auto-login-idp` (blueprint field of Pangolin 1.21, idp 1 = Zitadel)
+    # sends the gate straight to account.marcpartensky.com instead of Pangolin's
+    # own email/password form. Loopback target 1984: go2rtc only listens on
+    # loopback, nothing is exposed on the LAN.
     blueprint.proxy-resources.cam = {
       name = "cam";
       protocol = "http";
       full-domain = "cam.marcpartensky.com";
       auth.sso-enabled = true;
+      auth.auto-login-idp = 1; # idp 1 = Zitadel
       targets = [
         {
           hostname = "127.0.0.1";
@@ -387,10 +415,9 @@
     #
     # SSO ACTIVE: thClaws has no authentication of its own (measurement of
     # 13/11/2026: `GET /` returns 200 without a token even with THCLAWS_SERVE_TOKEN,
-    # and the UI gives a full shell). As for cam, `skipToIdpId` does not exist
-    # in the blueprint: if Pangolin shows its internal form instead
-    # of redirecting to Zitadel, set the idp in the DB
-    # (`UPDATE resources SET skipToIdpId=<id> WHERE niceId='thclaws'`).
+    # and the UI gives a full shell). `auth.auto-login-idp` (Pangolin 1.21
+    # blueprint field, idp 1 = Zitadel) sends the gate straight to
+    # account.marcpartensky.com instead of the proxy's internal form.
     #
     # NOT VERIFIED: WebSocket traversal (chat + terminal) through
     # badger/forward-auth. If the chat stays mute behind the public domain,
@@ -401,6 +428,7 @@
       protocol = "http";
       full-domain = "thclaws.marcpartensky.com";
       auth.sso-enabled = true;
+      auth.auto-login-idp = 1; # idp 1 = Zitadel
       targets = [
         {
           hostname = "127.0.0.1";

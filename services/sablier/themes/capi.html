@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<!-- The waiting page polls itself until Sablier lets the request through. -->
+<meta http-equiv="refresh" content="15">
+<title>Sablier</title>
+<style>
+:root{--base:#1e1e2e;--mantle:#181825;--surface:#313244;--text:#cdd6f4;--sub:#a6adc8;--lav:#b4befe;--yel:#f9e2af;--red:#f38ba8;--grn:#a6e3a1}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--base);color:var(--text);font-family:ui-monospace,Menlo,Consolas,monospace}
+body{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:18px 14px;gap:10px}
+header{display:flex;align-items:center;gap:14px}
+header svg{width:56px;height:56px;flex:none}
+h1{font-size:22px;letter-spacing:.1em;text-transform:uppercase;color:var(--lav);margin:0}
+.hud{font-size:14px;color:var(--sub);letter-spacing:.08em;text-transform:uppercase}
+.hud b{color:var(--yel)}
+canvas{width:100%;aspect-ratio:16/9;background:var(--mantle);border:1px solid var(--surface);border-radius:14px;touch-action:none;cursor:pointer;outline:none}
+canvas:focus{border-color:var(--lav)}
+.stage{display:flex;gap:14px;align-items:flex-start;width:min(1700px,97vw)}
+.play{flex:1 1 auto;min-width:0}
+aside{flex:0 0 260px;background:var(--mantle);border:1px solid var(--surface);border-radius:14px;padding:12px 14px}
+aside h2{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--lav);margin:0 0 10px}
+ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px;font-size:14px}
+li{display:grid;grid-template-columns:1.6em minmax(0,1fr) auto;align-items:baseline;gap:1px 8px;border-bottom:1px dashed #313244;padding-bottom:6px}
+li .mt{grid-column:1/-1;display:grid;grid-template-columns:1.6em minmax(0,1fr) auto;gap:8px;
+  font-size:12px;letter-spacing:.07em;text-transform:uppercase;align-items:baseline}
+li .mt .cl{font-weight:700}
+li .mt .lv{color:var(--sub);text-align:right}
+li:last-child{border-bottom:0}
+li .rk{color:var(--sub);width:1.6em;flex:none}
+li .nm{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li .sc{color:var(--yel);font-weight:700}
+li.me .nm{color:var(--grn)}
+.empty{color:var(--sub);font-size:13px;line-height:1.5}
+@media (max-width:900px){.stage{flex-direction:column}aside{flex:none;width:100%}}
+.hint{color:var(--sub);font-size:14px}
+kbd{background:var(--surface);border:1px solid #45475a;border-bottom-width:2px;border-radius:6px;padding:1px 7px;color:var(--text);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+<svg viewBox="0 0 512 512" aria-hidden="true"><rect x="0" y="0" width="512" height="512" rx="116" fill="#f6e7d3"/><path fill="#2a1c16" d="M80.37 291.80 C76.04 270.17 71.72 256.79 73.29 239.88 C74.86 222.97 80.76 204.09 89.81 190.32 C98.86 176.55 112.62 165.15 127.57 157.28 C142.52 149.41 160.22 146.46 179.49 143.12 C198.76 139.78 221.77 138.01 243.21 137.22 C264.65 136.43 288.05 136.24 308.11 138.40 C328.17 140.56 347.64 144.30 363.57 150.20 C379.50 156.10 393.07 163.57 403.69 173.80 C414.31 184.03 421.59 197.01 427.29 211.56 C432.99 226.11 436.34 244.21 437.91 261.12 C439.48 278.03 439.68 296.13 436.73 313.04 C433.78 329.95 427.68 348.83 420.21 362.60 C412.74 376.37 403.69 386.59 391.89 395.64 C380.09 404.69 364.75 411.37 349.41 416.88 C334.07 422.39 317.55 426.32 299.85 428.68 C282.15 431.04 262.48 431.83 243.21 431.04 C223.94 430.25 202.30 428.29 184.21 423.96 C166.12 419.63 148.81 414.13 134.65 405.08 C120.49 396.03 108.30 388.56 99.25 369.68 C90.20 350.80 84.70 313.43 80.37 291.80 Z"/><path fill="#2a1c16" d="M163.82 129.23 C171.36 157.58 158.07 185.71 134.14 192.08 C110.21 198.44 84.70 180.63 77.16 152.29 C69.62 123.95 82.91 95.82 106.84 89.44 C130.77 83.08 156.28 100.89 163.82 129.23 Z"/><path fill="#2a1c16" d="M235.93 132.96 C233.26 159.55 213.23 179.31 191.18 177.11 C169.13 174.89 153.42 151.55 156.09 124.96 C158.76 98.38 178.79 78.61 200.84 80.82 C222.89 83.04 238.60 106.38 235.93 132.96 Z"/><path fill="#f6e7d3" d="M302.21 230.44 C313.22 220.21 344.69 212.74 361.21 213.92 C377.73 215.10 392.68 227.29 401.33 237.52 C409.98 247.75 411.36 259.94 413.13 275.28 C414.90 290.62 414.31 314.61 411.95 329.56 C409.59 344.51 405.46 354.73 398.97 364.96 C392.48 375.19 384.81 384.63 373.01 390.92 C361.21 397.21 339.97 403.11 328.17 402.72 C316.37 402.33 307.72 398.79 302.21 388.56 C296.70 378.33 296.31 360.24 295.13 341.36 C293.95 322.48 293.95 293.77 295.13 275.28 C296.31 256.79 291.20 240.67 302.21 230.44 Z"/><path fill="#f6e7d3" d="M191.57 239.88 C191.57 263.81 175.60 283.21 155.89 283.21 C136.18 283.21 120.21 263.81 120.21 239.88 C120.21 215.95 136.18 196.55 155.89 196.55 C175.60 196.55 191.57 215.95 191.57 239.88 Z"/><path fill="#2a1c16" d="M179.02 244.70 C179.02 258.43 169.85 269.57 158.53 269.57 C147.22 269.57 138.05 258.43 138.05 244.70 C138.05 230.96 147.22 219.82 158.53 219.82 C169.85 219.82 179.02 230.96 179.02 244.70 Z"/><path fill="#f6e7d3" d="M156.55 227.85 C156.55 232.94 152.11 237.07 146.64 237.07 C141.16 237.07 136.73 232.94 136.73 227.85 C136.73 222.75 141.16 218.62 146.64 218.62 C152.11 218.62 156.55 222.75 156.55 227.85 Z"/><path fill="#f6e7d3" d="M172.08 257.53 C172.08 259.98 169.86 261.95 167.12 261.95 C164.39 261.95 162.17 259.98 162.17 257.53 C162.17 255.09 164.39 253.12 167.12 253.12 C169.86 253.12 172.08 255.09 172.08 257.53 Z"/><path fill="#f6e7d3" d="M281.25 244.60 C281.25 268.53 265.28 287.93 245.57 287.93 C225.86 287.93 209.89 268.53 209.89 244.60 C209.89 220.67 225.86 201.27 245.57 201.27 C265.28 201.27 281.25 220.67 281.25 244.60 Z"/><path fill="#2a1c16" d="M268.70 249.42 C268.70 263.15 259.53 274.29 248.21 274.29 C236.90 274.29 227.73 263.15 227.73 249.42 C227.73 235.68 236.90 224.54 248.21 224.54 C259.53 224.54 268.70 235.68 268.70 249.42 Z"/><path fill="#f6e7d3" d="M246.23 232.57 C246.23 237.66 241.79 241.79 236.32 241.79 C230.84 241.79 226.41 237.66 226.41 232.57 C226.41 227.47 230.84 223.34 236.32 223.34 C241.79 223.34 246.23 227.47 246.23 232.57 Z"/><path fill="#f6e7d3" d="M261.76 262.25 C261.76 264.70 259.54 266.67 256.80 266.67 C254.07 266.67 251.85 264.70 251.85 262.25 C251.85 259.81 254.07 257.84 256.80 257.84 C259.54 257.84 261.76 259.81 261.76 262.25 Z"/><path fill="#2a1c16" d="M373.01 303.60 C373.01 309.47 364.56 314.22 354.13 314.22 C343.70 314.22 335.25 309.47 335.25 303.60 C335.25 297.74 343.70 292.98 354.13 292.98 C364.56 292.98 373.01 297.74 373.01 303.60 Z"/><path fill="#2a1c16" d="M354.13 307.14 L354.13 307.14 C357.39 307.14 360.03 309.78 360.03 313.04 L360.03 329.56 C360.03 332.82 357.39 335.46 354.13 335.46 L354.13 335.46 C350.87 335.46 348.23 332.82 348.23 329.56 L348.23 313.04 C348.23 309.78 350.87 307.14 354.13 307.14 Z"/></svg>
+<h1>Starting {{ .DisplayName }}...</h1>
+</header>
+<div class="hud">Score <b id="score">0</b> &nbsp; Lvl <b id="lvl">1</b> &nbsp; Hi <b id="hi">0</b></div>
+<div class="stage">
+<div class="play">
+<canvas id="cv" tabindex="0" aria-label="Capybara Runner game"></canvas>
+<div class="hint"><kbd>Space</kbd> jump &nbsp; <kbd>Down</kbd> duck &nbsp; tap = jump &nbsp; <kbd>R</kbd> restart</div>
+</div>
+</div>
+<script>
+(function(){
+"use strict";
+// Logical world 1280x720, drawn zoomed to the displayed size.
+var cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+var scoreEl=document.getElementById("score"),hiEl=document.getElementById("hi"),lvlEl=document.getElementById("lvl");
+var W=1280,H=720,GY=600,dpr=Math.min(window.devicePixelRatio||1,2);
+cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+var hi=0;try{hi=parseInt(localStorage.getItem("capybara-hi")||"0",10)||0;}catch(e){}hiEl.textContent=hi;
+// A "level" is one weather change: every time the climate switches, the pace
+// goes up by SPEED_PER_LEVEL, capped at SPEED_MAX.
+var SPEED_BASE=10,SPEED_PER_LEVEL=2,SPEED_MAX=30;
+var state="idle",frame=0,score=0,speed=SPEED_BASE,spawnIn=50,obs=[],clouds=[],stars=[],climate=0,climateIn=0,drops=[],level=1,levelFlash=0;
+var p={x:100,y:GY,w:120,h:100,vy:0,g:true,duck:false},holding=false,last=0;
+for(var i=0;i<6;i++)clouds.push({x:Math.random()*W,y:50+Math.random()*150,s:1+Math.random()*1.4});
+for(var j=0;j<80;j++)stars.push({x:Math.random()*W,y:Math.random()*300,r:1+Math.random()*2});
+function reset(){score=0;speed=SPEED_BASE;level=1;levelFlash=0;spawnIn=50;obs.length=0;frame=0;p.y=GY;p.vy=0;p.g=true;p.duck=false;face.blink=0;face.cov=0;face.blinkT=90;face.air=0;face.joy=0;face.land=0;scoreEl.textContent="0";lvlEl.textContent="1";climate=0;climateIn=120+Math.random()*80;drops.length=0;spawnDrops(CLIMATES[climate]);}
+function start(){reset();state="run";cv.focus();}
+function jump(){if(state==="idle"||state==="over"){start();return;}if(p.g){p.vy=-22;p.g=false;}}
+function over(){state="over";if(Math.floor(score)>hi){hi=Math.floor(score);hiEl.textContent=hi;try{localStorage.setItem("capybara-hi",String(hi));}catch(e){}}
+postScore(Math.floor(score),climateNow().n);}
+function spawn(){var r=Math.random();
+if(r<.68)obs.push({k:"c",x:W+40,w:36,h:70+(Math.random()<.4?28:0),y:GY});
+else if(r<.86)obs.push({k:"c2",x:W+40,w:56,h:52,y:GY});
+else obs.push({k:"b",x:W+40,w:60,h:28,y:GY-150-Math.random()*60});}
+function step(dt){frame+=dt;faceStep(dt);var cc=climateNow();
+for(var i=0;i<clouds.length;i++){clouds[i].x-=clouds[i].s*dt*(state==="run"?speed/9:1);if(clouds[i].x<-140){clouds[i].x=W+60;clouds[i].y=50+Math.random()*150;}}
+if(cc.part)stepClimate(dt,cc);
+climateIn-=dt;if(climateIn<=0){pickClimate();climateIn=260+Math.random()*220;}
+if(state!=="run")return;
+score+=dt*1.4;if(levelFlash>0)levelFlash-=dt;scoreEl.textContent=Math.floor(score);
+p.vy+=((holding&&p.vy<0)?.7:1.4)*dt;p.y+=p.vy*dt;
+if(p.y>=GY){if(!p.g)face.land=1;p.y=GY;p.vy=0;p.g=true;}
+spawnIn-=dt;if(spawnIn<=0){spawn();spawnIn=Math.max(34,54+Math.random()*40-speed*1.4);}
+var ph=p.duck&&p.g?62:p.h,px=p.x+10,py=p.y-ph+10,pw=p.w-20,phh=ph-14;
+for(var k=obs.length-1;k>=0;k--){var o=obs[k];o.x-=speed*dt;if(o.x<-80){obs.splice(k,1);continue;}
+if(px<o.x+6+o.w-12&&px+pw>o.x+6&&py<o.y-o.h+6+o.h-10&&py+phh>o.y-o.h+6){over();return;}}}
+// Climates: each one is a palette plus an optional particle field.
+// The order below is FIXED and never shuffled: the weather walks it once, one
+// climate per level, then loops back to NOON, so no weather shows twice in a
+// run and every run reads the same journey. The sequence was built to alternate
+// the biggest colour jump at every step (light sky <-> near-black sky, warm <->
+// cool), with the flashy/exotic ones first and the plain day opening. Every step
+// keeps a perceptual distance (Lab dE of the sky) of at least 27; the smallest
+// ones are DUSK->SNOW (27) and BLOODMOON->MONSOON (35). Keep that property when
+// adding or moving a climate: 20 climates = 20 distinct levels per lap.
+var CLIMATES=[
+ {n:"NOON",     sky:["#89b4fa","#313244"],ground:"#7f849c",line:"#585b70",cloud:"#cdd6f4",sun:"#f9e2af",part:null,star:false},
+ {n:"AURORA",   sky:["#1e1e2e","#11111b"],ground:"#6c7086",line:"#45475a",cloud:"#2b3040",sun:null,part:"aurora",star:true},
+ {n:"SANDSTORM",sky:["#c08a5a","#1e1e2e"],ground:"#a17b52",line:"#7c5c3c",cloud:"#b98f63",sun:"#f9e2af",part:"sand",star:false},
+ {n:"BLOODMOON",sky:["#4a1f2a","#180d12"],ground:"#7a4a58",line:"#3a2028",cloud:"#5c2a36",sun:"#f38ba8",part:null,star:true},
+ {n:"MONSOON",  sky:["#1d3f42","#0a1a1c"],ground:"#3a5a5a",line:"#20403f",cloud:"#265050",sun:null,part:"rain",star:false,pc:"#6fb3a8"},
+ {n:"NEON",     sky:["#7b2d8e","#1b1030"],ground:"#5a3a7a",line:"#3a2050",cloud:"#8a3aa0",sun:"#f5c2e7",part:"rain",star:false,pc:"#f5c2e7"},
+ {n:"TOXIC",    sky:["#b8e08a","#1a2a10"],ground:"#4a6a2a",line:"#2a4018",cloud:"#9ac46a",sun:"#c8f0a0",part:"fog",star:false,pc:"#a6e3a1"},
+ {n:"ECLIPSE",  sky:["#221c33","#0b0910"],ground:"#5a5870",line:"#2a2838",cloud:"#2c2540",sun:null,part:null,star:true},
+ {n:"GLACIER",  sky:["#a8d8ea","#2a4a5e"],ground:"#c8dce8",line:"#5a7a8e",cloud:"#d8ecf4",sun:"#e0f0ff",part:"snow",star:false,pc:"#eaf6ff"},
+ {n:"STORM",    sky:["#313244","#11111b"],ground:"#45475a",line:"#313244",cloud:"#313244",sun:null,part:"rain",star:false,bolt:true},
+ {n:"HEAT",     sky:["#f0d9a8","#7a4a2a"],ground:"#d8b888",line:"#a88a5a",cloud:"#f8e8c8",sun:"#f9e2af",part:"sand",star:false,pc:"#fff0c8"},
+ {n:"FOG",      sky:["#585b70","#313244"],ground:"#7f849c",line:"#585b70",cloud:"#74748c",sun:null,part:"fog",star:false},
+ {n:"LAVA",     sky:["#6b2a18","#1c0d09"],ground:"#8a4a2a",line:"#5a2a18",cloud:"#7a3822",sun:null,part:"sand",star:false,pc:"#ff8a3c"},
+ {n:"RAIN",     sky:["#45475a","#181825"],ground:"#585b70",line:"#313244",cloud:"#585b70",sun:null,part:"rain",star:false},
+ {n:"BLOSSOM",  sky:["#ffd9e8","#3a2030"],ground:"#d8a8bc",line:"#8a5a70",cloud:"#ffe8f2",sun:"#f5c2e7",part:"snow",star:false,pc:"#ffd9e8"},
+ {n:"ASH",      sky:["#4b4340","#17130f"],ground:"#6a5f58",line:"#3a322c",cloud:"#5a504a",sun:null,part:"fog",star:false,pc:"#8a8078"},
+ {n:"DAWN",     sky:["#f2cdcd","#1e1e2e"],ground:"#7f849c",line:"#585b70",cloud:"#e8c6c6",sun:"#f5c2e7",part:null,star:false},
+ {n:"DUSK",     sky:["#3b2f4a","#1e1e2e"],ground:"#6c7086",line:"#45475a",cloud:"#4b3f5e",sun:"#f9e2af",part:null,star:false},
+ {n:"SNOW",     sky:["#6c7086","#313244"],ground:"#9399b2",line:"#6c7086",cloud:"#a6adc8",sun:null,part:"snow",star:false},
+ {n:"NIGHT",    sky:["#181825","#11111b"],ground:"#6c7086",line:"#45475a",cloud:"#313244",sun:"#cdd6f4",part:null,star:true}
+];
+function pickClimate(){climate=(climate+1)%CLIMATES.length;spawnDrops(CLIMATES[climate]);
+// Each weather change is a level: the pace steps up a bit, never past the cap.
+if(state==="run"){face.joy=1;level++;levelFlash=80;lvlEl.textContent=String(level);speed=Math.min(SPEED_BASE+(level-1)*SPEED_PER_LEVEL,SPEED_MAX);}}
+function climateNow(){return CLIMATES[climate];}
+function spawnDrops(c){var i;
+if(c.part==="rain"){drops.length=0;for(i=0;i<90;i++)drops.push({x:Math.random()*W,y:Math.random()*H,v:14+Math.random()*10});}
+else if(c.part==="snow"){drops.length=0;for(i=0;i<70;i++)drops.push({x:Math.random()*W,y:Math.random()*H,v:1+Math.random()*2,r:2+Math.random()*3,ph:Math.random()*6});}
+else if(c.part==="sand"){drops.length=0;for(i=0;i<60;i++)drops.push({x:Math.random()*W,y:Math.random()*H,v:6+Math.random()*6,r:1+Math.random()*2});}
+else drops.length=0;}
+function stepClimate(dt,c){var i,d;
+if(c.part==="rain"||c.part==="sand"){for(i=0;i<drops.length;i++){d=drops[i];d.x-=d.v*dt*0.5;d.y+=d.v*dt;if(d.y>H||d.x<-20){d.y=-20;d.x=Math.random()*W+W*0.1;}}}
+else if(c.part==="snow"){for(i=0;i<drops.length;i++){d=drops[i];d.y+=d.v*dt;d.x-=d.v*dt*0.6+Math.sin((frame+d.ph*20)/40)*0.5;
+if(d.y>H){d.y=-10;d.x=Math.random()*W;}}}}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+// "rgba()" from a palette hex, for the fades that need an alpha-aware stop.
+function rgba(h,a){return "rgba("+parseInt(h.slice(1,3),16)+","+parseInt(h.slice(3,5),16)+","+parseInt(h.slice(5,7),16)+","+a+")";}
+// T-rex silhouette (Chrome dino, same size) with a capybara head
+// The runner's head is the site icon itself: same paths, same proportions, in
+// the icon's 512-unit viewBox, so the sprite and the favicon show one face.
+var HEAD_FUR=new Path2D("M80.37 291.80 C76.04 270.17 71.72 256.79 73.29 239.88 C74.86 222.97 80.76 204.09 89.81 190.32 C98.86 176.55 112.62 165.15 127.57 157.28 C142.52 149.41 160.22 146.46 179.49 143.12 C198.76 139.78 221.77 138.01 243.21 137.22 C264.65 136.43 288.05 136.24 308.11 138.40 C328.17 140.56 347.64 144.30 363.57 150.20 C379.50 156.10 393.07 163.57 403.69 173.80 C414.31 184.03 421.59 197.01 427.29 211.56 C432.99 226.11 436.34 244.21 437.91 261.12 C439.48 278.03 439.68 296.13 436.73 313.04 C433.78 329.95 427.68 348.83 420.21 362.60 C412.74 376.37 403.69 386.59 391.89 395.64 C380.09 404.69 364.75 411.37 349.41 416.88 C334.07 422.39 317.55 426.32 299.85 428.68 C282.15 431.04 262.48 431.83 243.21 431.04 C223.94 430.25 202.30 428.29 184.21 423.96 C166.12 419.63 148.81 414.13 134.65 405.08 C120.49 396.03 108.30 388.56 99.25 369.68 C90.20 350.80 84.70 313.43 80.37 291.80 Z"),
+    HEAD_EAR_L=new Path2D("M163.82 129.23 C171.36 157.58 158.07 185.71 134.14 192.08 C110.21 198.44 84.70 180.63 77.16 152.29 C69.62 123.95 82.91 95.82 106.84 89.44 C130.77 83.08 156.28 100.89 163.82 129.23 Z"),HEAD_EAR_R=new Path2D("M235.93 132.96 C233.26 159.55 213.23 179.31 191.18 177.11 C169.13 174.89 153.42 151.55 156.09 124.96 C158.76 98.38 178.79 78.61 200.84 80.82 C222.89 83.04 238.60 106.38 235.93 132.96 Z"),
+    HEAD_MUZZLE=new Path2D("M302.21 230.44 C313.22 220.21 344.69 212.74 361.21 213.92 C377.73 215.10 392.68 227.29 401.33 237.52 C409.98 247.75 411.36 259.94 413.13 275.28 C414.90 290.62 414.31 314.61 411.95 329.56 C409.59 344.51 405.46 354.73 398.97 364.96 C392.48 375.19 384.81 384.63 373.01 390.92 C361.21 397.21 339.97 403.11 328.17 402.72 C316.37 402.33 307.72 398.79 302.21 388.56 C296.70 378.33 296.31 360.24 295.13 341.36 C293.95 322.48 293.95 293.77 295.13 275.28 C296.31 256.79 291.20 240.67 302.21 230.44 Z");
+var HEAD_BOX={x:73.29,y:78,w:365,h:353},HEAD_U=78/365;
+// One facial rig for the runner: it blinks, its eyes go wide and its ears fly
+// back in the air, it squints and smiles on every new level, and the whole skull
+// squashes on landing. Every value is 0..1 and decays in frames (dt ~ 1/frame).
+var face={blinkT:90+Math.random()*140,blink:0,cov:0,air:0,joy:0,land:0};
+function faceStep(dt){
+if(state==="run"){face.blinkT-=dt;if(face.blinkT<=0){face.blinkT=110+Math.random()*190;face.blink=1;}}
+if(face.blink>0){face.blink-=dt/9;if(face.blink<0)face.blink=0;}
+face.cov=face.blink>0?Math.sin(Math.PI*(1-face.blink)):0;            // 0 open, 1 shut
+face.air+=(((state==="run"&&!p.g)?1:0)-face.air)*Math.min(1,dt*0.3);  // airborne
+if(face.joy>0)face.joy=Math.max(0,face.joy-dt/80);
+if(face.land>0)face.land=Math.max(0,face.land-dt/14);
+}
+// Eyes and nose are the superapp mascot's own geometry (icon.svg): cream patch,
+// a big dark pupil, a big cream highlight up-left and a small one down-right,
+// a wide flat nostril and a short muzzle bar. The shut lid is the superapp's
+// animated crescent (icon-animated.svg), moved back into this viewBox.
+var EYE_SHUT_L=new Path2D("M 122.22 228.94 L 123.69 225.18 L 125.57 221.60 L 127.85 218.26 L 130.51 215.21 L 133.48 212.48 L 136.75 210.10 L 140.27 208.12 L 143.99 206.54 L 147.88 205.40 L 151.85 204.72 L 155.89 204.48 L 159.92 204.72 L 163.90 205.40 L 167.78 206.54 L 171.51 208.12 L 175.03 210.10 L 178.30 212.48 L 181.27 215.21 L 183.93 218.26 L 186.20 221.60 L 188.09 225.18 L 189.55 228.94 L 173.57 234.14 L 172.80 232.17 L 171.81 230.29 L 170.60 228.53 L 169.21 226.93 L 167.65 225.50 L 165.94 224.25 L 164.09 223.21 L 162.13 222.38 L 160.10 221.78 L 158.01 221.42 L 155.89 221.30 L 153.77 221.42 L 151.68 221.78 L 149.65 222.38 L 147.69 223.21 L 145.84 224.25 L 144.12 225.50 L 142.57 226.93 L 141.17 228.53 L 139.97 230.29 L 138.98 232.17 L 138.21 234.14 Z"),
+    EYE_SHUT_R=new Path2D("M 211.90 233.66 L 213.37 229.90 L 215.25 226.32 L 217.53 222.98 L 220.19 219.93 L 223.16 217.20 L 226.43 214.82 L 229.95 212.84 L 233.67 211.26 L 237.56 210.12 L 241.53 209.44 L 245.57 209.20 L 249.60 209.44 L 253.58 210.12 L 257.46 211.26 L 261.19 212.84 L 264.71 214.82 L 267.98 217.20 L 270.95 219.93 L 273.61 222.98 L 275.88 226.32 L 277.77 229.90 L 279.23 233.66 L 263.25 238.86 L 262.48 236.89 L 261.49 235.01 L 260.28 233.25 L 258.89 231.65 L 257.33 230.22 L 255.62 228.97 L 253.77 227.93 L 251.81 227.10 L 249.78 226.50 L 247.69 226.14 L 245.57 226.02 L 243.45 226.14 L 241.36 226.50 L 239.33 227.10 L 237.37 227.93 L 235.52 228.97 L 233.80 230.22 L 232.25 231.65 L 230.85 233.25 L 229.65 235.01 L 228.66 236.89 L 227.89 238.86 Z");
+function drawHead(ox,oy,u){var HEAD_FUR_FILL="#4c3524",dark="#2a1c16",cream="#f6e7d3";
+var air=face.air,joy=face.joy,land=face.land;
+// a blink and a celebration both close the eye; the lid is the same crescent
+var shut=Math.max(face.cov,Math.min(1,Math.max(0,joy-0.5)*4));
+var wide=1+0.22*air+0.10*joy;
+ctx.save();ctx.translate(ox,oy);ctx.scale(u,u);
+ctx.translate(256,431);ctx.scale(1-0.04*air+0.06*land,1+0.06*air-0.09*land);ctx.translate(-256,-431);
+// ears: they fly back in the air and perk up when a level is passed
+var earA=-0.30*air+0.18*joy+Math.sin(frame/2.2)*0.07*air;
+ctx.fillStyle=HEAD_FUR_FILL;ctx.fill(HEAD_FUR);
+ctx.save();ctx.translate(120,195);ctx.rotate(earA);ctx.translate(-120,-195);ctx.fill(HEAD_EAR_L);ctx.restore();
+ctx.save();ctx.translate(196,181);ctx.rotate(earA*0.85);ctx.translate(-196,-181);ctx.fill(HEAD_EAR_R);ctx.restore();
+ctx.fillStyle=cream;ctx.fill(HEAD_MUZZLE);
+var EX=[155.89,245.57],EY=[239.88,244.60];
+for(var e=0;e<2;e++){var ex=EX[e],ey=EY[e];
+ctx.save();ctx.translate(ex,ey);ctx.scale(wide,wide);
+if(shut<1){ctx.globalAlpha=1-shut;
+ctx.fillStyle=cream;ctx.beginPath();ctx.ellipse(0,0,35.68,43.33,0,0,Math.PI*2);ctx.fill();
+ctx.fillStyle=dark;ctx.beginPath();ctx.ellipse(2.64,4.82,20.49,24.88,0,0,Math.PI*2);ctx.fill();
+ctx.fillStyle=cream;ctx.beginPath();ctx.ellipse(-9.25,-12.03,9.91,9.22,0,0,Math.PI*2);ctx.fill();
+ctx.beginPath();ctx.ellipse(11.23,17.65,4.96,4.42,0,0,Math.PI*2);ctx.fill();}
+if(shut>0){ctx.globalAlpha=shut;ctx.fillStyle=cream;
+ctx.save();ctx.translate(-ex,-ey);ctx.fill(e?EYE_SHUT_R:EYE_SHUT_L);ctx.restore();}
+ctx.restore();}
+// nose: the nostril flares with the jump and widens while celebrating
+ctx.save();ctx.translate(354.13,303.60);ctx.rotate(-0.12*joy);ctx.fillStyle=dark;
+ctx.beginPath();ctx.ellipse(0,0,18.88*(1+0.45*air+0.15*joy),10.62*(1+0.65*air),0,0,Math.PI*2);ctx.fill();ctx.restore();
+if(joy>0.2){ctx.globalAlpha=1;ctx.strokeStyle=dark;ctx.lineWidth=10;ctx.lineCap="round"; // smile
+var r=27*Math.min(1,joy*1.8);ctx.beginPath();ctx.arc(352,318,r,Math.PI*0.16,Math.PI*0.84);ctx.stroke();}
+else{ctx.fillStyle=dark;rr(348.23,307.14,11.8,21.84,5.9);ctx.fill();}               // muzzle bar
+ctx.restore();}
+function capybara(){var x=p.x,y=p.y,dk=p.duck&&p.g,run=Math.floor(frame/6)%2===0;
+var body="#8a5f42",dark="#2a1c16",cream="#f6e7d3";
+var Hh=dk?62:100,top=y-Hh,sy=Hh/100;
+ctx.fillStyle=body;ctx.beginPath();                                   // tail
+ctx.moveTo(x+18*sy,y-52*sy);ctx.lineTo(x,y-36*sy);ctx.lineTo(x+20*sy,y-28*sy);ctx.closePath();ctx.fill();
+rr(x+12*sy,top+18*sy,46*sy,Hh-18*sy,10*sy);ctx.fillStyle=body;ctx.fill(); // torso
+rr(x+50*sy,top+48*sy,14*sy,8*sy,4*sy);ctx.fill();                     // tiny arm
+ctx.fillStyle=dark;
+if(!p.g){rr(x+20*sy,y-34*sy,16*sy,34*sy,6*sy);ctx.fill();rr(x+42*sy,y-34*sy,16*sy,34*sy,6*sy);ctx.fill();}
+else{var l1=(run?34:24)*sy,l2=(run?24:34)*sy;
+rr(x+20*sy,y-l1,16*sy,l1,6*sy);ctx.fill();rr(x+42*sy,y-l2,16*sy,l2,6*sy);ctx.fill();}
+// head = the icon's own vector, scaled to the sprite (78*sy wide, 353/365 tall)
+drawHead(x+40*sy-HEAD_BOX.x*HEAD_U*sy,y-99*sy-HEAD_BOX.y*HEAD_U*sy,HEAD_U*sy);
+}
+function drawObs(o){if(o.k==="b"){var f=Math.sin(frame/4)*10;ctx.fillStyle="#f38ba8";
+ctx.beginPath();ctx.moveTo(o.x,o.y);ctx.lineTo(o.x+30,o.y-14-f);ctx.lineTo(o.x+60,o.y);ctx.lineTo(o.x+30,o.y+8);ctx.closePath();ctx.fill();return;}
+var c="#a6e3a1",d="#6c9a68";rr(o.x,o.y-o.h,o.w,o.h,8);ctx.fillStyle=c;ctx.fill();
+ctx.fillStyle=d;ctx.fillRect(o.x+8,o.y-o.h+16,8,30);
+if(o.k==="c"){rr(o.x-12,o.y-o.h+24,12,10,4);ctx.fillStyle=c;ctx.fill();rr(o.x-12,o.y-o.h+2,10,22,4);ctx.fill();
+rr(o.x+o.w,o.y-o.h+36,12,10,4);ctx.fillStyle=c;ctx.fill();rr(o.x+o.w+2,o.y-o.h+12,10,26,4);ctx.fill();}
+else{rr(o.x+12,o.y-o.h-14,12,14,4);ctx.fillStyle=c;ctx.fill();rr(o.x+32,o.y-o.h-14,12,14,4);ctx.fill();}}
+function draw(){var c=climateNow(),night=c.star,g=ctx.createLinearGradient(0,0,0,H);
+g.addColorStop(0,c.sky[0]);g.addColorStop(1,c.sky[1]);ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+if(c.star){ctx.fillStyle="#cdd6f4";for(var s=0;s<stars.length;s++)ctx.fillRect(stars[s].x,stars[s].y,stars[s].r,stars[s].r);}
+if(c.part==="aurora"){for(var a=0;a<3;a++){ctx.globalAlpha=.22;ctx.fillStyle=["#a6e3a1","#94e2d5","#cba6f7"][a];
+ctx.beginPath();ctx.moveTo(0,H*0.45);
+for(var xa=0;xa<=W;xa+=40)ctx.lineTo(xa,H*0.45+Math.sin((xa+frame*2+a*90)/180)*40-a*22);
+ctx.lineTo(W,H*0.1);ctx.lineTo(0,H*0.1);ctx.closePath();ctx.fill();ctx.globalAlpha=1;}}
+if(c.sun){ctx.fillStyle=c.sun;ctx.globalAlpha=.85;ctx.beginPath();ctx.arc(W-160,110,36,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;}
+if(c.part!=="aurora"){ctx.fillStyle=c.cloud;for(var cl2=0;cl2<clouds.length;cl2++){var cl=clouds[cl2];
+ctx.beginPath();ctx.ellipse(cl.x,cl.y,52*cl.s,18*cl.s,0,0,Math.PI*2);ctx.fill();
+ctx.beginPath();ctx.ellipse(cl.x+34*cl.s,cl.y+8,36*cl.s,14*cl.s,0,0,Math.PI*2);ctx.fill();}}
+ctx.fillStyle=c.ground;ctx.fillRect(0,GY,W,4);
+ctx.fillStyle=c.line;
+var off=Math.floor(frame*(state==="run"?speed:3))%56;for(var x=-off;x<W;x+=56)ctx.fillRect(x,GY+18,24,4);
+for(var i=0;i<obs.length;i++)drawObs(obs[i]);capybara();
+if(c.part==="rain"){ctx.strokeStyle=c.pc||"#89b4fa";ctx.globalAlpha=.55;ctx.lineWidth=2;ctx.beginPath();
+for(var r2=0;r2<drops.length;r2++){var dd=drops[r2];ctx.moveTo(dd.x,dd.y);ctx.lineTo(dd.x+4,dd.y+16);}ctx.stroke();ctx.globalAlpha=1;}
+else if(c.part==="snow"){ctx.fillStyle=c.pc||"#cdd6f4";ctx.globalAlpha=.8;for(var s2=0;s2<drops.length;s2++){var ds=drops[s2];
+ctx.beginPath();ctx.arc(ds.x,ds.y,ds.r,0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;}
+else if(c.part==="sand"){ctx.fillStyle=c.pc||"#e8c396";ctx.globalAlpha=.5;for(var s3=0;s3<drops.length;s3++){var dn=drops[s3];
+ctx.fillRect(dn.x,dn.y,dn.r*3,dn.r);}ctx.globalAlpha=1;}
+else if(c.part==="fog"){var fc=c.pc||"#a0a8be",fg=ctx.createLinearGradient(0,GY-260,0,GY);
+fg.addColorStop(0,rgba(fc,0));fg.addColorStop(1,rgba(fc,.55));
+ctx.fillStyle=fg;ctx.fillRect(0,GY-260,W,260);}
+if(c.bolt&&Math.random()<0.012){ctx.fillStyle="rgba(205,214,244,.28)";ctx.fillRect(0,0,W,H);}
+ctx.textAlign="center";ctx.font="700 34px ui-monospace, Menlo, monospace";
+if(state==="idle"){ctx.fillStyle="#cdd6f4";ctx.fillText(Math.floor(frame/30)%2?"PRESS SPACE TO START":"",W/2,250);}
+else if(state==="over"){ctx.fillStyle="#f38ba8";ctx.font="700 52px ui-monospace, Menlo, monospace";
+ctx.fillText("GAME OVER",W/2,210);ctx.fillStyle="#cdd6f4";ctx.font="600 28px ui-monospace, Menlo, monospace";
+ctx.fillText("Score "+Math.floor(score)+" - press Space",W/2,260);}
+if(state==="run"){ctx.fillStyle="#a6adc8";ctx.font="600 22px ui-monospace, Menlo, monospace";ctx.textAlign="left";
+ctx.fillText(c.n+"  LVL "+level+"  x"+speed.toFixed(1),24,40);
+if(levelFlash>0){ctx.globalAlpha=Math.min(1,levelFlash/35);ctx.textAlign="center";ctx.fillStyle="#b4befe";
+ctx.font="700 44px ui-monospace, Menlo, monospace";ctx.fillText("LEVEL "+level+" · "+c.n,W/2,180);ctx.globalAlpha=1;}}}
+function loop(ts){if(!last)last=ts;var dt=Math.min((ts-last)/16.667,3);last=ts;
+// A hidden tab skips the physics but still paints once: headless and
+// prefetched tabs report "hidden", and an unpainted canvas looks broken.
+if(document.visibilityState==="visible")step(dt);
+draw();
+requestAnimationFrame(loop);}
+window.addEventListener("keydown",function(e){
+if(e.code==="Space"||e.code==="ArrowUp"||e.code==="ArrowDown")e.preventDefault();
+if(e.repeat)return;
+if(e.code==="Space"||e.code==="ArrowUp"||e.code==="KeyW"){holding=true;jump();}
+if(e.code==="ArrowDown"||e.code==="KeyS")p.duck=true;
+if(e.code==="KeyR")start();});
+window.addEventListener("keyup",function(e){
+if(e.code==="Space"||e.code==="ArrowUp"||e.code==="KeyW")holding=false;
+if(e.code==="ArrowDown"||e.code==="KeyS")p.duck=false;});
+cv.addEventListener("pointerdown",function(e){cv.focus();var rc=cv.getBoundingClientRect();
+if((e.clientY-rc.top)/rc.height>.72)p.duck=true;else{holding=true;jump();}});
+cv.addEventListener("pointerup",function(){holding=false;p.duck=false;});
+// Leaderboard: the backend keys rows on the identity Pangolin already
+// authenticated and injects as Remote-Email/Remote-Name, so there is no login
+// form here and no name to type. A 401 means the request did not come through
+// the SSO gate.
+var lbEl={innerHTML:""},meName=null;
+function loadLb(){return Promise.resolve();}
+function postScore(){}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

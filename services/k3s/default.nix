@@ -1,7 +1,9 @@
-{
-  pkgs,
-  ...
-}: {
+{ config, lib, pkgs, ... }: {
+  # The k3s-apps capability (services/k3s-apps) rides with the cluster itself, so
+  # a module can declare services.k3sApps.<name> without every profile having to
+  # list the import (it was lost twice in a concurrent rewrite of the profile).
+  imports = [../k3s-apps];
+
   # single-node k3s on tower. It hosts the cluster's pods (mnemo today) and
   # nothing else: no ingress in the cluster, TLS is terminated by Pangolin on
   # the VPS side.
@@ -35,6 +37,22 @@
       "--disable=local-storage"
       "--disable=metrics-server"
       "--write-kubeconfig-mode=0644"
+      # The API certificate is what a phone client (kubenav) verifies, so the
+      # address it dials must be in the SAN list, not just 127.0.0.1 and the
+      # LAN IP. Dialing 100.64.0.3 without this line fails on
+      # "x509: certificate is valid for 10.43.0.1, 127.0.0.1, 192.168.1.44, ...,
+      # not 100.64.0.3" and the only workaround left is to disable TLS
+      # verification, which is not acceptable for a cluster-admin credential.
+      "--tls-san=100.64.0.3"
+      "--tls-san=tower.ts.marcpartensky.com"
+      # Eviction threshold. The kubelet default is nodefs.available<10%, i.e.
+      # 54 GiB on this 543 GiB root dataset — a budget tower never keeps free
+      # (media and the agent's data live on the same pool). Measured 09/12/2026:
+      # at 37 GiB free the node took disk-pressure:NoSchedule, evicted every pod
+      # and the whole cluster (capibara, city-events, trek, wiki) went Pending.
+      # 16 GiB on this dataset: measured, DiskPressure stayed True at 16.7 GiB
+      # free, so the threshold below is absolute, not a percentage.
+      "--kubelet-arg=eviction-hard=nodefs.available<12Gi,nodefs.inodesFree<2%,imagefs.available<12Gi,memory.available<100Mi,pid.available<5%"
     ];
   };
 
@@ -48,8 +66,9 @@
   systemd.services.k3s.serviceConfig = {
     Nice = 10;
     CPUWeight = 50;
-    # 2G: ~4x the measured peak (541 MiB) and 3x below the old 6G that Rancher
-    # needed. Room for one more Rust pod (500 MiB) without an OOM kill.
-    MemoryMax = "2G";
+    # Covers the control plane only: pods run in their own kubepods.slice
+    # cgroups (measured 09/12/2026: k3s.service 868 MiB, all pods 3.6 GiB), so
+    # this is not a budget for the workloads. 3G = 3.5x the measured need.
+    MemoryMax = "3G";
   };
 }

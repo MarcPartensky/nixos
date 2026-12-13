@@ -1,0 +1,164 @@
+/* services/quadlets/feishin/seed.js.template
+ *
+ * Feishin autologin. Rendered at container start by the image's
+ * /docker-entrypoint.d/20-envsubst-on-templates.sh into /etc/nginx/conf.d/seed.js,
+ * then loaded by the sub_filter rule in default.conf.template, from <head>, i.e.
+ * before the app bundle parses.
+ *
+ * Feishin persists its server list in localStorage ("store_authentication",
+ * zustand persist v2) and has no server-side login; the upstream image only
+ * prefills the first-run form. So the seed writes that store on the first visit:
+ *   - a server of type `subsonic` pointing at the page's OWN origin + /nd, where
+ *     nginx proxies Navidrome (/nd/rest/*, see default.conf.template). The
+ *     `navidrome` flavour needs `ndCredential` as well, a JWT that expires after
+ *     48h, and it calls /api/* which no gate whitelists: `subsonic` only needs the
+ *     `credential` (u=/s=/t=, never expires) and stays valid forever.
+ *   - SERVER_URL (the env var) is only what the first-run FORM is prefilled with;
+ *     the seed deliberately uses the same-origin proxy instead, so the app works
+ *     identically on the tailnet door and on the public one.
+ *
+ * ${APP_USER} / ${APP_PASSWORD} come from the sops env file
+ * (/run/secrets/aonsoku_env, the shared non-admin Navidrome account also used by
+ * aonsoku). Consequence, identical to aonsoku: the credentials are readable by
+ * anyone who loads the page, so the Pangolin SSO gate on
+ * feishin.marcpartensky.com is the ONLY authentication left. Never turn it off.
+ */
+"use strict";
+(function () {
+    var USER = "${APP_USER}";
+    var PASS = "${APP_PASSWORD}";
+    var APP_VERSION = "${FEISHIN_APP_VERSION}";
+    var SERVER_TYPE = "${SERVER_TYPE}";
+    var SERVER_URL = "${SERVER_URL}";
+    var SERVER_NAME = "${SERVER_NAME}";
+    var STORE = "store_authentication";
+    var FLAG = "feishin-seed-attempted";
+    // The Subsonic API is served by this very container (nginx `location /nd/`
+    // -> host navidrome), so the server URL has to be this page's own origin:
+    // the app builds `${server.url}/rest/...`, and a same-origin base keeps the
+    // library, the covers and the audio on whichever door served the page
+    // (tailnet or public), with no CORS and no third-party SSO gate in the way.
+    var API_PATH = "/nd";
+
+    function seedUrl() {
+        return location.origin + API_PATH;
+    }
+
+    function storedState() {
+        try {
+            var raw = localStorage.getItem(STORE);
+            if (!raw) return null;
+            var parsed = JSON.parse(raw);
+            return parsed && parsed.state ? parsed.state : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function currentServer() {
+        var state = storedState();
+        return state && state.currentServer ? state.currentServer : null;
+    }
+
+    // True when the stored server is OUR seed AND still describes what this
+    // deployment expects. A seed left by an older config (a public server URL, the
+    // `navidrome` flavour, a renamed account) is repaired instead of being
+    // trusted: without this, a browser that had visited before kept the stale
+    // entry forever and showed an empty library while the config looked right.
+    function seedIsCurrent(server) {
+        if (!server) return false;
+        return server.id === "navidrome"
+            && server.type === SERVER_TYPE
+            && server.url === seedUrl()
+            && server.username === USER
+            && typeof server.credential === "string"
+            && server.credential.indexOf("u=") === 0;
+    }
+
+    // The upstream service worker precaches /assets/assets/* (see
+    // default.conf.template) and poisons every asset request. Unregister it and
+    // drop its caches before the app boots.
+    function purgeServiceWorker() {
+        var jobs = [];
+        try {
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+                jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+                    regs.forEach(function (reg) { reg.unregister(); });
+                }).catch(function () {}));
+            }
+        } catch (e) {}
+        try {
+            if (window.caches && caches.keys) {
+                jobs.push(caches.keys().then(function (keys) {
+                    return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+                }).catch(function () {}));
+            }
+        } catch (e) {}
+        return Promise.all(jobs);
+    }
+
+    function seed() {
+        return fetch("/nd-auth", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: USER, password: PASS })
+        }).then(function (res) {
+            return res.ok ? res.json() : null;
+        }).then(function (data) {
+            if (!data || !data.subsonicSalt || !data.subsonicToken) return;
+            var server = {
+                id: "navidrome",
+                name: SERVER_NAME,
+                // "subsonic" (OpenSubsonic): the app then talks only to /rest/*,
+                // which nginx proxies same-origin under /nd (the native
+                // `navidrome` flavour would need /api/* too, and its JWT expires).
+                type: SERVER_TYPE,
+                url: seedUrl(),
+                username: data.username,
+                userId: data.id,
+                isAdmin: !!data.isAdmin,
+                credential: "u=" + data.username + "&s=" + data.subsonicSalt + "&t=" + data.subsonicToken,
+                savePassword: false,
+                preferRemoteUrl: false,
+                remoteUrl: ""
+            };
+            // The navidrome flavour also requires a JWT (ndCredential), see
+            // AppOutlet.hasMissingCredentials; the subsonic flavour ignores it.
+            if (SERVER_TYPE === "navidrome" && data.token) server.ndCredential = data.token;
+            var serverList = {};
+            serverList[server.id] = server;
+            localStorage.setItem(STORE, JSON.stringify({
+                state: {
+                    actions: {},
+                    currentServer: server,
+                    deviceId: "feishin-seed",
+                    serverList: serverList
+                },
+                version: 2
+            }));
+            // The changelog dialog covers the whole app until it is dismissed;
+            // the app compares localStorage "version" to JSON.stringify(appVersion).
+            if (APP_VERSION) localStorage.setItem("version", JSON.stringify(APP_VERSION));
+        }).catch(function () {});
+    }
+
+    // Already correct, or a real login of marc's own account (a real login wins:
+    // the state's deviceId is then not the one our seeds write, and it is never
+    // overwritten), or already tried once in this tab: do nothing. A seed left by
+    // an older config is stale, not "already logged in", so it falls through and
+    // is rewritten.
+    var state = storedState();
+    if (state && state.currentServer && state.deviceId !== "feishin-seed") return;
+    if (seedIsCurrent(currentServer())) return;
+    try {
+        if (sessionStorage.getItem(FLAG) === "1") return;
+    } catch (e) {}
+
+    purgeServiceWorker().then(seed).then(function () {
+        if (!currentServer()) return;
+        try {
+            sessionStorage.setItem(FLAG, "1");
+        } catch (e) {}
+        location.reload();
+    });
+})();

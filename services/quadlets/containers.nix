@@ -27,25 +27,10 @@
 {
   # ── Migrated (module already removed from the host conf) ────────────────────────
 
-  # FileBrowser Quantum (services/filebrowser-quantum): file manager served on
-  # file.marcpartensky.com. SYSTEM quadlet run as marc (uid 1000:100): a
-  # rootless container owned by hermes cannot read /home/marc (hermes has only
-  # --x on the directory). State and config.yaml in
-  # /var/lib/filebrowser-quantum, refreshed by the tmpfiles rule of the module.
-  filebrowser-quantum = {
-    migrated = true;
-    description = "FileBrowser Quantum (file.marcpartensky.com)";
-    image = "docker.io/gtstef/filebrowser:stable";
-    publish = ["127.0.0.1:8091:8080"];
-    user = "1000:100";
-    volumes = [
-      "/home/marc:/srv/home"
-      "/var/lib/filebrowser-quantum:/home/filebrowser/data"
-    ];
-    envFiles = ["/run/secrets/rendered/filebrowser.env"];
-    # No HealthCmd: the image guarantees neither curl nor wget. Health is
-    # checked by Pangolin on /health (declared in the module's blueprint).
-  };
+  # filebrowser-quantum MOVED TO K3S on 09/12/2026: it is now
+  # services.k3sApps.filebrowser-quantum (services/filebrowser-quantum), with the
+  # same 127.0.0.1:8091 publication and the same uid 1000. Nothing to render
+  # here anymore: the whole rootful podman layer is being folded into k3s.
 
   # ── To migrate (step 1 done by hand, step 2 not yet) ─────────────
 
@@ -54,10 +39,12 @@
     description = "Shlink web administration client";
     image = "docker.io/shlinkio/shlink-web-client:4.9.0";
     publish = ["127.0.0.1:8100:8080"];
-    env = {
-      SHLINK_SERVER_URL = "https://s.marcpartensky.com";
-      SHLINK_SERVER_NAME = "marcpartensky";
-    };
+    # SHLINK_SERVER_URL / _NAME / _API_KEY all come from
+    # /run/secrets/rendered/shlink-web-client.env (sops template declared in
+    # services/shlink-web-client): the image only writes servers.json when
+    # URL and API key are both present, which is what stops the PWA from
+    # asking to add a server on every new browser.
+    envFiles = ["/run/secrets/rendered/shlink-web-client.env"];
     health = {
       cmd = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1";
       interval = "30s";
@@ -72,7 +59,11 @@
     image = "ghcr.io/victoralvesf/aonsoku:latest";
     publish = ["127.0.0.1:8099:8080"];
     env = {
-      SERVER_URL = "https://navidrome.marcpartensky.com";
+      # Octo, not Navidrome: Navidrome has no recommendation engine at all, and
+      # Octo's generated playlists (mixes, charts, made-for-you, stations) only
+      # exist on Octo's own Subsonic API. Octo serves the same library, proxies
+      # Navidrome, and its /rest/* is likewise allowed through the Pangolin gate.
+      SERVER_URL = "https://octo.marcpartensky.com";
       HIDE_SERVER = "true";
       SERVER_TYPE = "navidrome";
       APP_THEME = "catppuccin-mocha";
@@ -104,14 +95,42 @@
     # it listens on 9180 (not 8080, which is the base nginx-unprivileged port),
     # and serves settings.js from /etc/nginx/conf.d/settings.js through an alias.
     publish = ["127.0.0.1:8101:9180"];
+    # Two files replace/extend what the image ships:
+    #  - default.conf.template: injects <script src="/seed.js"> into <head>,
+    #    adds the /nd-auth proxy (navidrome /auth/login) and the /nd/ proxy
+    #    (Navidrome's Subsonic API on the app's own origin, so the library, the
+    #    covers and the audio never leave the door that served the page), and
+    #    serves a no-op service worker instead of the broken upstream one;
+    #  - seed.js.template: rendered to conf.d/seed.js by the image entrypoint,
+    #    seeds the localStorage store the SPA needs to boot logged in.
+    # Both are documented in the files themselves.
+    volumes = [
+      "${./feishin/default.conf.template}:/etc/nginx/templates/default.conf.template:ro"
+      "${./feishin/seed.js.template}:/etc/nginx/templates/seed.js.template:ro"
+    ];
+    envFiles = ["/run/secrets/aonsoku_env"];
     env = {
-      # First-run defaults only: the image injects them into settings.js, the
-      # SPA then stores them in localStorage. Unlike aonsoku there is NO
-      # autologin (the upstream image has no credential variable), so the
-      # Subsonic login is typed once per browser and saved in the app.
+      # Autologin, like aonsoku: APP_USER / APP_PASSWORD (sops) are baked into
+      # seed.js, and the SPA's localStorage store is seeded on first visit, so
+      # the "SERVEUR REQUIS" form never shows. FYI the credentials are then
+      # readable by anyone who loads the page: the Pangolin SSO gate on
+      # feishin.marcpartensky.com is the ONLY authentication left.
+      APP_USER = "aonsoku";
+      # Version of the app inside the image, used to suppress the "new version
+      # installed" dialog that would otherwise cover the app on first boot.
+      # Bump it when the image tag moves; a stale value only re-shows the dialog.
+      FEISHIN_APP_VERSION = "1.17.0";
+      # First-run defaults (settings.js): server name/url/type, theme, playback.
       SERVER_NAME = "Navidrome";
+      # First-run FORM prefill only (settings.js): the seed itself points the app
+      # at the same-origin /nd proxy, so the public spelling is never used for
+      # the API. Kept absolute because a form field cannot hold "/nd".
       SERVER_URL = "https://navidrome.marcpartensky.com";
-      SERVER_TYPE = "navidrome";
+      # "subsonic" (i.e. OpenSubsonic) and not "navidrome": the navidrome flavour
+      # also needs the native API (/api/album, /api/playlist...) and a JWT that
+      # expires every 48h, whereas the subsonic flavour only uses /rest/* (what
+      # nginx proxies under /nd) with a u=/s=/t= credential that never expires.
+      SERVER_TYPE = "subsonic";
       # false on purpose: the server list stays editable from the UI.
       SERVER_LOCK = "false";
       ANALYTICS_DISABLED = "true";
@@ -167,18 +186,8 @@
     };
   };
 
-  nextcloud-mcp = {
-    migrated = true;
-    description = "Nextcloud MCP server";
-    image = "ghcr.io/cbcoutinho/nextcloud-mcp-server:latest";
-    network = "host";
-    cmd = ["--host" "127.0.0.1" "--port" "8710"];
-    env = {
-      NEXTCLOUD_HOST = "http://127.0.0.1:8083";
-      MCP_DEPLOYMENT_MODE = "single_user_basic";
-    };
-    envFiles = ["/run/secrets/nextcloud_mcp_env"];
-  };
+  # nextcloud-mcp used to live here: it is a stdio child of the MCP host now
+  # (services.mcp-host-rs.extraServers), so it costs nothing at rest.
 
   reactive-resume = {
     migrated = false;
