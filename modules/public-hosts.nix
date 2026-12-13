@@ -25,4 +25,41 @@
   # edge for a simple upload/download. The value is the KEY of
   # modules/intra-hosts.nix, hence `zip` and not `zipline`.
   "zip.marcpartensky.com" = "zip";
+  # Vault Share. Same name as the Pangolin resource (SSO on): tailnet clients
+  # resolve it to the mesh proxy and skip the SSO hop, clients outside the
+  # mesh still go through Pangolin. Dropping the SSO on the mesh is safe here:
+  # the app consumes no Remote-* header, its only credential is the vault
+  # master password.
+  "vault-share.marcpartensky.com" = "vault-share";
+  # The WHOLE OIDC chain, kept inside the mesh. Zitadel resolves its instance from
+  # the Host header, so an `.intra` or short twin is impossible for it (404
+  # `Instance not found`); serving the PUBLIC name from this proxy is the only
+  # door that keeps issuer, redirect_uri, cookies and the Pangolin IdP callback
+  # byte-identical while the traffic stays on the tailnet. Same trick as `music`
+  # and `zip`: the Pangolin resource is untouched and still serves clients
+  # outside the mesh.
+  #   auth   = Zitadel (issuer + authorize/token/userinfo endpoints)
+  #   login  = the login form every client is redirected to
+  #   pangolin.vps = the dashboard, i.e. the gate hop `/auth/resource/<guid>`
+  #                  a gated resource redirects to before reaching the IdP
+  "auth.marcpartensky.com" = "auth";
+  "account.marcpartensky.com" = "account";
+  "pangolin.vps.marcpartensky.com" = "pangolin";
+  # Buildwatch (builds.marcpartensky.com, app with its own OIDC). This app pins
+  # its redirect_uri to BUILDWATCH_PUBLIC_URL, so a login STARTED on the `.intra`
+  # twin sets its `bw_flow` cookie there while the callback lands here: the cookie
+  # is missing and the app answers 400 `login flow expired, start again`. Serving
+  # this name from the mesh proxy makes start and callback the SAME origin, so the
+  # whole flow stays intra with no app change. The Pangolin resource has sso 0, so
+  # the mesh door bypasses no gate.
+  "builds.marcpartensky.com" = "builds";
+  # Hermes webapp (services/hermes-webapp). Same reason as `builds`, one step
+  # further: the gateway's OIDC flow is pinned to `webapp.public_url`, and its
+  # PKCE cookie is host-only, so a sign-in started on the `.intra` twin ends on
+  # this name without the cookie (400 "Missing PKCE state cookie"). Serving this
+  # name from the mesh proxy makes start and callback the SAME origin, so the
+  # whole sign-in (Hermes + auth + account) stays on the tailnet with a public
+  # certificate and no Pangolin hop, while the Pangolin resource keeps serving
+  # clients outside the mesh. The value is the KEY of modules/intra-hosts.nix.
+  "hermes.marcpartensky.com" = "hermes";
 }

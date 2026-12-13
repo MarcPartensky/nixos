@@ -36,4 +36,9 @@
     name = "vps";
     ip = "100.64.0.1";
   }
+  # Vaultwarden does NOT live here: it is served by tower's internal proxy under
+  # the short name `vault` (modules/intra-hosts.nix), like every other service
+  # of the mesh. The public names `vault.marcpartensky.com` and
+  # `vault.vps.marcpartensky.com` are DECOMMISSIONED (10/12/2026): no
+  # Cloudflare record, no Traefik router, no certificate.
 ]
