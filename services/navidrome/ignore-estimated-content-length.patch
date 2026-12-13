@@ -1,0 +1,18 @@
+--- a/core/stream/media_streamer.go
++++ b/core/stream/media_streamer.go
+@@ -174,9 +174,14 @@
+ 	w.Header().Set("Accept-Ranges", "none")
+ 	w.Header().Set("Content-Type", s.ContentType())
+ 
++	// marc: the estimate is ignored on purpose (services/navidrome). aonsoku always
++	// asks for it, the estimate is systematically LOWER than the real opus/mp3
++	// output, so declaring it either makes Go abort the body (0.64) or cuts the
++	// tail of the track (DevMatchEstimatedContentLength, up to ~30 s). Chunked is
++	// what every client that does not ask for the estimate already gets.
+ 	// limit > 0 only when the body must match the declared Content-Length.
+ 	var limit int64
+-	if req.Params(r).BoolOr("estimateContentLength", false) {
++	if false && req.Params(r).BoolOr("estimateContentLength", false) {
+ 		length := s.EstimatedContentLength()
+ 		if conf.Server().DevMatchEstimatedContentLength {
+ 			limit = length

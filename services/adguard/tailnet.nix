@@ -56,8 +56,17 @@ in
     # Public names of the same proxy: they carry a Let's Encrypt certificate
     # (accepted everywhere) but are still resolved only here, inside the
     # tailnet. No public DNS record points to the mesh address.
+    #
+    # EXCEPTION: `pangolin.vps.marcpartensky.com` is deliberately NOT rewritten.
+    # It is the WireGuard endpoint that Pangolin hands to the newt site running
+    # on tower (gerbil.base_endpoint). Answered with the mesh address, newt
+    # sent its handshake to tower itself (100.64.0.3:51820), gerbil's wg0
+    # never got a handshake and every proxied resource of this site answered
+    # 504/timeout at the edge while the local apps were healthy (12/12/2026).
+    # A site must reach its server at a public address; the dashboard keeps its
+    # mesh twins (`pangolin`, `pangolin.intra.marcpartensky.com`).
     ++ lib.mapAttrsToList (host: _: rewrite host intraProxy)
-      (import ../../modules/public-hosts.nix)
+      (removeAttrs (import ../../modules/public-hosts.nix) [ "pangolin.vps.marcpartensky.com" ])
     ++ lib.concatMap (h: [
       (rewrite h.name h.ip)
       (rewrite "${h.name}.marcpartensky.com" h.ip)

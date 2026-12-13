@@ -23,10 +23,9 @@
 #
 # Exposure:
 #   - console: https://beef.marcpartensky.com (Pangolin/Zitadel SSO) -> 3010.
-#     NB: `auth.sso-enabled` gates the resource, but the blueprint carries no
-#     field to go directly to the IdP; `resources.skipToIdpId` is set
-#     in the Pangolin DB as for navidrome and aonsoku, otherwise the login page
-#     internal to the proxy shows before Zitadel.
+#     NB: `auth.auto-login-idp` (blueprint field of Pangolin 1.21, idp 1 =
+#     Zitadel) keeps the proxy's own login page out of the path: the gate goes
+#     straight to account.marcpartensky.com.
 #   - lure: the tunnel URL, to be shared via a Shlink short link (see the
 #     short-link-operations skill) and never published elsewhere.
 #
@@ -347,6 +346,7 @@ in {
     protocol = "http";
     full-domain = domain;
     auth.sso-enabled = true;
+    auth.auto-login-idp = 1; # idp 1 = Zitadel
     targets = [
       {
         hostname = "127.0.0.1";

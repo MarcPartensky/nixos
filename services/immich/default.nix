@@ -142,9 +142,18 @@ in
       # then resolved to the empty shadow directory /home/marc/media/photos of
       # the root dataset (device nixos/root instead of nixos/marc/media):
       # Immich indexed an empty tree (external library assetCount = 0,
-      # /var/lib/immich = 8.5 KB after 14 days). The explicit unit dependency
-      # makes the race impossible.
-      "x-systemd.requires=home-marc-media.mount"
+      # /var/lib/immich = 8.5 KB after 14 days).
+      #
+      # Do NOT depend on home-marc-media.mount: that unit does not exist when
+      # systemd resolves jobs at boot (zfs-mount.service mounts the dataset and
+      # the generator only materialises the unit afterwards). On 10/12/2026 the
+      # unsatisfiable Requires= made the bind silently not start: /srv/photos
+      # stayed the empty shadow dir, Immich saw 14 402 assets whose files did
+      # not exist and failed every EXIF read. zfs-mount.service does exist at
+      # boot, is ordered After=zfs-import.target and Before=local-fs.target, so
+      # depending on it is cycle-free and guarantees the dataset is mounted.
+      "x-systemd.requires=zfs-mount.service"
+      "x-systemd.after=zfs-mount.service"
       "x-systemd.requires-mounts-for=${photosSource}"
     ];
   };
@@ -209,9 +218,13 @@ in
       # calls /api/oauth/authorize, which fetches
       # https://auth.marcpartensky.com/.well-known/openid-configuration.
       # Without this the fetch times out (ConnectTimeoutError, 10 s) and
-      # the Zitadel button spins forever with a 500. The name resolves to
-      # the Pangolin VPS public IP; update this if the VPS IP changes.
-      "104.129.12.158/32"
+      # the Zitadel button spins forever with a 500.
+      # The name is rewritten by AdGuard to the intra traefik (tower's own
+      # tailnet IP) so OIDC stays on the mesh; the public Pangolin IP stays
+      # listed as the fallback for when the resolver answers the real name.
+      # Keep both: the allowlist is what the sandbox sees, not the Host.
+      "100.64.0.3/32" # tower, traefik-intra: auth.marcpartensky.com (mesh rewrite)
+      "104.129.12.158/32" # Pangolin VPS: same name, public answer
     ];
   };
 

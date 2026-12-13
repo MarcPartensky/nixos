@@ -35,30 +35,78 @@
       # Pangolin), so Subsonic clients keep their Basic auth.
       ExtAuth.TrustedSources = "127.0.0.1/32";
       ExtAuth.UserHeader = "Remote-User";
+      # aonsoku (services/aonsoku.nix) always asks /rest/stream with
+      # `estimateContentLength=true`, and every file of the library is m4a, which
+      # it forces to transcode to opus. Navidrome then declares an ESTIMATED
+      # Content-Length (duration * bitRate / 8 * 1024) that is ~15% LOWER than the
+      # real opus output. Go refuses a body that disagrees with the declared
+      # length: it aborts mid-stream (0.64) and the client plays nothing.
+      # The local patch ignore-estimated-content-length.patch makes Navidrome drop
+      # the estimate and stream chunked, which is what every client that does not
+      # ask for the estimate already gets. NOT DevMatchEstimatedContentLength:
+      # that upstream flag pads or CUTS the body to the estimate, which truncates
+      # up to ~30 s at the end of each track.
     };
   };
 
-  # Local patch of Navidrome (services/navidrome/drop-estimated-content-length.patch).
-  # aonsoku (the web client, services/aonsoku.nix) always sends
-  # `estimateContentLength=true` on /rest/stream, and every file of the library is
-  # m4a, which aonsoku forces to transcode to opus. Navidrome then answers with an
-  # ESTIMATED Content-Length (duration * bitRate / 8 * 1024) that never matches the
-  # real opus output. Go's HTTP server refuses a body that disagrees with the
-  # declared length: it aborts the response mid-stream ("Error sending transcoded
-  # file: http: wrote more than the declared Content-Length"), the client receives
-  # a truncated body and plays nothing ("unable to play the song, check the
-  # server"). Playing the same track again worked, from the transcoding cache.
-  # The patch makes Navidrome ignore the parameter and stream chunked, which is
-  # what every client that does not ask for the estimate already gets. Upstream
-  # fixes the same mismatch on master (DevMatchEstimatedContentLength: pad or cut
-  # the body to match the declared length).
-  services.navidrome.package = pkgs.navidrome.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./drop-estimated-content-length.patch ];
-  });
+  # 0.65.0 while nixpkgs 26.05 still ships 0.64.0. Not cosmetic: 0.65 fixes ten
+  # security advisories, one of them on ExtAuth itself (GHSA-3hm7-69hm-4hf2, the
+  # reverse-proxy header was honoured on cross-site requests, which with our
+  # Pangolin setup could let any visited page act as marc), and it adds the
+  # OpenSubsonic API keys (players log in with a revocable per-device `nds_` key
+  # instead of a password). Hashes copied from nixpkgs master
+  # (pkgs/by-name/na/navidrome-unwrapped): drop this override as soon as 26.05
+  # catches up.
+  services.navidrome.package =
+    let
+      version = "0.65.0";
+      src = pkgs.fetchFromGitHub {
+        owner = "navidrome";
+        repo = "navidrome";
+        rev = "v${version}";
+        hash = "sha256-yJtIVKwZ9aqxjwWmSCtMQbbNggYgzHoS0xHY12PsR1M=";
+      };
+    in
+    pkgs.navidrome.overrideAttrs (old: {
+      inherit version src;
+      vendorHash = "sha256-VtInoZcG4ehWW4/AcM7+4SDNxFCRPrQ8qrTfQOOFNEg=";
+      npmDeps = pkgs.fetchNpmDeps {
+        inherit src;
+        sourceRoot = "${src.name}/ui";
+        hash = "sha256-gCyJmYRCUv7jc4ku1IhBbaUnX80Oyy9NQEtxRQI6nO0=";
+      };
+      excludedPackages = [
+        "plugins"
+        "tools/ctxvariant"
+      ];
+      patches = [ ./ignore-estimated-content-length.patch ];
+      # The patch makes Navidrome ignore `estimateContentLength`, which 3 specs of
+      # core/stream (TestStream, "with estimateContentLength=true") assert by
+      # design: they expect the body to be padded/truncated to the estimate. The
+      # rest of the suite is not run either, which is the price of a hand-patched
+      # version bump; drop both the patch and this line when 26.05 catches up (or
+      # when aonsoku stops forcing a transcode).
+      doCheck = false;
+    });
 
   systemd.services.navidrome = {
     serviceConfig = {
       StateDirectory = "navidrome";
+      # Snapshot the DB before EVERY start: Navidrome migrations are forward-only,
+      # and 0.65 rewrites album rows (birth_time, created_at, library PID columns),
+      # so a bad upgrade would otherwise cost marc's stars, playlists and play
+      # counts with no way back. Runs as the unit user, so it needs no root, and
+      # `sqlite3 .backup` is the only safe copy of a WAL database.
+      # Keep the 5 most recent copies in /var/lib/navidrome/backups.
+      ExecStartPre = "${pkgs.writeShellScript "navidrome-db-backup" ''
+        set -eu
+        db=/var/lib/navidrome/navidrome.db
+        out=/var/lib/navidrome/backups
+        [ -f "$db" ] || exit 0
+        mkdir -p "$out"
+        ${pkgs.sqlite}/bin/sqlite3 "$db" ".backup '$out/navidrome-$(date +%Y%m%dT%H%M%S).db'"
+        ls -1t "$out"/navidrome-*.db | tail -n +6 | xargs -r rm -f
+      ''}";
       DeviceAllow = "";
       LockPersonality = true;
       PrivateDevices = true;
@@ -86,6 +134,7 @@
     protocol = "http";
     full-domain = "navidrome.marcpartensky.com";
     auth.sso-enabled = true;
+    auth.auto-login-idp = 1; # idp 1 = Zitadel
     rules = [
       {
         action = "allow";

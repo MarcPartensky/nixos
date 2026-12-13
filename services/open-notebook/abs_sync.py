@@ -138,7 +138,15 @@ def main(argv=None) -> int:
             state = json.load(handle)
     published = state.setdefault("episodes", {})
 
-    episodes = http_json(f"{args.on_api}/api/podcasts/episodes") or []
+    episodes = None
+    try:
+        episodes = http_json(f"{args.on_api}/api/podcasts/episodes") or []
+    except OSError as exc:
+        # The pod sleeps between sessions (Sablier, services/sablier). Nothing can
+        # be generated while it is down, so there is nothing to publish either:
+        # exit 0 instead of leaving a failed timer in `systemctl --failed`.
+        print(f"open-notebook unreachable ({exc}); nothing to publish", flush=True)
+        return 0
     item_id, known_files = find_item(
         args.abs_url, token, args.library_id, args.title
     )

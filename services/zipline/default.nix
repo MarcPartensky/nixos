@@ -91,9 +91,12 @@ in
       # the authority, hence the dummy `localhost` plus ?host=.
       DATABASE_URL = "postgresql://zipline@localhost/zipline?host=/run/postgresql";
       # OIDC against Zitadel. Registration over OIDC must stay enabled or the
-      # handler refuses, and local login stays available as a break-glass
-      # path (OAUTH_BYPASS_LOCAL_LOGIN not set).
+      # handler refuses.
       FEATURES_OAUTH_REGISTRATION = "true";
+      # No local login form: the login page goes straight to Zitadel (the
+      # SSO cookie answers, so nothing is asked). Break-glass: drop this line
+      # and the local form comes back.
+      OAUTH_BYPASS_LOCAL_LOGIN = "true";
       OAUTH_OIDC_CLIENT_ID = oidcClientId;
       OAUTH_OIDC_AUTHORIZE_URL = "https://auth.marcpartensky.com/oauth/v2/authorize";
       OAUTH_OIDC_TOKEN_URL = "https://auth.marcpartensky.com/oauth/v2/token";

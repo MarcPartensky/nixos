@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -105,6 +106,38 @@ let
       </OidConfigs>
     </PluginConfiguration>
   '';
+  # The login page's only SSO affordance. Jellyfin has no option for it: the
+  # SSO-Auth flow is started by a link to `/sso/OID/start/<provider>`, and the
+  # one place a deployment can draw that link is the branding block (dashboard
+  # "General -> Branding"). Without it the page shows the local form and nobody
+  # but the local account can get in — which is what a ZITADEL member saw: her
+  # password "did nothing" because no Jellyfin user of that name exists.
+  #
+  # Mounted from a ConfigMap rather than written by a oneshot so a fresh pod
+  # always has it, and read-only on purpose: edit it here, the dashboard's save
+  # would fail. `subPath` means a ConfigMap update does NOT reach a running
+  # pod — the manifest change recreates it, which is the same moment Jellyfin
+  # re-reads this file anyway.
+  #
+  # A relative `action` keeps both doors working (the SSO starts on whichever
+  # host served the page), and the tile opens Jellyfin top-level because
+  # account.marcpartensky.com sets a SameSite=Lax cookie: inside capi's frame the
+  # silent-SSO cookie would not travel and the form would come back.
+  branding = ''
+    <?xml version="1.0" encoding="utf-8"?>
+    <BrandingOptions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <LoginDisclaimer><![CDATA[
+        <form action="/sso/OID/start/zitadel" method="get">
+          <button class="raised block emby-button button-submit">Sign in with Zitadel</button>
+        </form>
+      ]]></LoginDisclaimer>
+      <CustomCss><![CDATA[
+        a.raised.emby-button { padding: 0.9em 1em; color: inherit !important; }
+        .disclaimerContainer { display: block; }
+      ]]></CustomCss>
+      <SplashscreenEnabled>false</SplashscreenEnabled>
+    </BrandingOptions>
+  '';
 in
 {
   services.jellyfin = {
@@ -194,12 +227,11 @@ in
   ];
 
   # Public exposure via Pangolin (newt, site "tower"): jellyfin.marcpartensky.com
-  # -> 127.0.0.1:8096. `site` omitted: Pangolin assigns the site that applies the
-  # blueprint. `proxy-resources` key + `protocol` field = schema actually
-  # understood by the VPS Pangolin (cf. detailed comment in services/newt).
-  # No Pangolin auth: Jellyfin has its own authentication (now including the
-  # Zitadel SSO) and the native apps (Roku, mobile) do not know how to go
-  # through a browser SSO.
+  # -> the Sablier front (9080), NOT the app port: the pod sleeps once its
+  # session expires, and only a request through the front wakes it. The
+  # healthcheck has to move with the target (/ping on 9080, answered by Traefik
+  # before any router): a probe on /health of the app would wake it every 30 s,
+  # forever, which is exactly what this migration removes.
   services.newt.blueprint.proxy-resources.jellyfin = {
     name = "jellyfin";
     protocol = "http";
@@ -207,13 +239,13 @@ in
     targets = [
       {
         hostname = "127.0.0.1";
-        port = 8096;
+        port = config.services.sablier.front.port;
         method = "http";
         healthcheck = {
           enabled = true;
           hostname = "127.0.0.1";
-          port = 8096;
-          path = "/health";
+          port = config.services.sablier.front.port;
+          path = "/ping";
           scheme = "http";
           mode = "http";
           method = "GET";
@@ -230,6 +262,285 @@ in
   networking.firewall = {
     allowedTCPPorts = [ 8096 ]; # web interface + clients (Roku, mobile)
     allowedUDPPorts = [ 7359 ]; # automatic server discovery on the LAN
+  };
+
+  # ---------------------------------------------------------------------------
+  # k3s workload, scaled to zero by Sablier
+  # ---------------------------------------------------------------------------
+  # 650 MB of RSS for a library watched a few evenings a week: the service runs
+  # as a k3s Deployment on hostNetwork and Sablier scales it back to 0 after a
+  # session expires (services/sablier, kubernetes provider).
+  #
+  # The container is `alpine` + the store binary + /nix/store bind-mounted, the
+  # same shape as the capybara pod and services/personal-vault: nothing is
+  # rebuilt when jellyfin is bumped, the pod always runs the exact package the
+  # NixOS config pins. State stays on the host (/var/lib/jellyfin,
+  # /var/cache/jellyfin, /srv/media): a pod that is recreated finds its
+  # database, its plugins and its libraries untouched.
+  #
+  # TRADE-OFF, explicit: a client that dials 192.168.1.44:8096 directly, and the
+  # UDP auto-discovery on 7359, no longer wake the service. Only the two front
+  # names do (jellyfin.marcpartensky.com through Pangolin, https://jellyfin on
+  # the tailnet). Roku/mobile apps pointed at the public domain keep working,
+  # the first request just waits on the Sablier page while the pod starts.
+  # The unit is GONE, not merely unwatched: `wantedBy = []` kept the unit file
+  # in the generation, so switch-to-configuration left the already-running
+  # instance holding 8096 and the pod died on "address in use". `enable = false`
+  # installs the "-disabled" unit, which systemd never loads, and the switch
+  # stops the running one (same pattern as cage-firefox).
+  # Kept enabled on purpose: services.jellyfin.package (the pod's command), the
+  # jellyfin user/group, /var/lib/jellyfin and the SSO-Auth plugin oneshot.
+  systemd.services.jellyfin.enable = false;
+
+  services.k3s.manifests.jellyfin = lib.mkIf (options.services ? k3s) {
+    target = "jellyfin.yaml";
+    content = [
+      {
+        apiVersion = "v1";
+        kind = "Namespace";
+        metadata.name = "jellyfin";
+      }
+      {
+        apiVersion = "v1";
+        kind = "ConfigMap";
+        metadata = {
+          name = "jellyfin-branding";
+          namespace = "jellyfin";
+        };
+        data."branding.xml" = branding;
+      }
+      {
+        apiVersion = "apps/v1";
+        kind = "Deployment";
+        metadata = {
+          name = "jellyfin";
+          namespace = "jellyfin";
+          labels = {
+            app = "jellyfin";
+            "sablierapp.dev/enable" = "true";
+            "sablierapp.dev/group" = "jellyfin";
+          };
+        };
+        spec = {
+          replicas = 1;
+          strategy.type = "Recreate";
+          selector.matchLabels.app = "jellyfin";
+          template = {
+            metadata.labels.app = "jellyfin";
+            spec = {
+              hostNetwork = true;
+              dnsPolicy = "ClusterFirstWithHostNet";
+              # jellyfin=977, jellyfin group=970; media=967 for the library and
+              # render=303 for /dev/dri (VA-API on the Renoir iGPU).
+              securityContext = {
+                runAsUser = 977;
+                runAsGroup = 970;
+                supplementalGroups = [
+                  967
+                  303
+                ];
+                fsGroup = 967;
+              };
+              containers = [
+                {
+                  name = "jellyfin";
+                  image = "alpine:3.21";
+                  imagePullPolicy = "IfNotPresent";
+                  command = [ "${config.services.jellyfin.package}/bin/jellyfin" ];
+                  # Exactly the arguments of the systemd unit: same data,
+                  # config, cache and log directories, so the pod and the unit
+                  # are interchangeable on disk.
+                  args = [
+                    "--datadir"
+                    "/var/lib/jellyfin"
+                    "--configdir"
+                    "/var/lib/jellyfin/config"
+                    "--cachedir"
+                    "/var/cache/jellyfin"
+                    "--logdir"
+                    "/var/lib/jellyfin/log"
+                  ];
+                  env = [
+                    {
+                      name = "HOME";
+                      value = "/var/lib/jellyfin";
+                    }
+                  ];
+                  ports = [
+                    {
+                      name = "http";
+                      containerPort = 8096;
+                      hostPort = 8096;
+                    }
+                  ];
+                  volumeMounts = [
+                    {
+                      name = "store";
+                      mountPath = "/nix/store";
+                      readOnly = true;
+                    }
+                    {
+                      name = "data";
+                      mountPath = "/var/lib/jellyfin";
+                    }
+                    {
+                      name = "cache";
+                      mountPath = "/var/cache/jellyfin";
+                    }
+                    {
+                      name = "media";
+                      mountPath = "/srv/media";
+                    }
+                    {
+                      name = "dri";
+                      mountPath = "/dev/dri";
+                    }
+                    # Last, and on a deeper path than the `data` mount it sits
+                    # inside: Kubernetes sorts mounts by path length, so the
+                    # runner always overrides the directory it lives in.
+                    {
+                      name = "branding";
+                      mountPath = "/var/lib/jellyfin/config/branding.xml";
+                      subPath = "branding.xml";
+                      readOnly = true;
+                    }
+                  ];
+                  # Sablier reports the workload ready from this probe, and the
+                  # first request after a wake must land on a serving instance.
+                  readinessProbe = {
+                    exec.command = [
+                      "wget"
+                      "-q"
+                      "-O"
+                      "/dev/null"
+                      "http://127.0.0.1:8096/health"
+                    ];
+                    initialDelaySeconds = 5;
+                    periodSeconds = 10;
+                    timeoutSeconds = 3;
+                    # migrations on a fresh major version are slow, not broken
+                    failureThreshold = 30;
+                  };
+                  resources = {
+                    requests = {
+                      cpu = "100m";
+                      memory = "256Mi";
+                    };
+                    limits.memory = "2Gi";
+                  };
+                }
+              ];
+              volumes = [
+                {
+                  name = "store";
+                  hostPath = {
+                    path = "/nix/store";
+                    type = "Directory";
+                  };
+                }
+                {
+                  name = "data";
+                  hostPath = {
+                    path = "/var/lib/jellyfin";
+                    type = "Directory";
+                  };
+                }
+                {
+                  name = "cache";
+                  hostPath = {
+                    path = "/var/cache/jellyfin";
+                    type = "Directory";
+                  };
+                }
+                {
+                  name = "media";
+                  hostPath = {
+                    path = "/srv/media";
+                    type = "Directory";
+                    # /srv/media/tvshows is a bind mount to the external disk
+                    # (cf. profiles/tower): private propagation would hide a
+                    # mountpoint created or remounted after the pod started.
+                    mountPropagation = "HostToContainer";
+                  };
+                }
+                {
+                  name = "dri";
+                  hostPath = {
+                    path = "/dev/dri";
+                    type = "Directory";
+                  };
+                }
+                {
+                  name = "branding";
+                  configMap.name = "jellyfin-branding";
+                }
+              ];
+            };
+          };
+        };
+      }
+    ];
+  };
+
+  # The library scan is a scheduled task INSIDE Jellyfin: it only runs while the
+  # process is up, so behind a door the pod would stay asleep all night and the
+  # scan would simply never fire. This timer wakes it once a night THROUGH the
+  # Sablier front (a plain request opens a session of `sessionDuration`), which
+  # gives Jellyfin's own scheduled tasks their window; the door then puts the pod
+  # back to sleep on its own after 30 idle minutes.
+  systemd.services.jellyfin-nightly-wake = {
+    description = "Wake Jellyfin through its Sablier door, for the nightly library scan";
+    after = [
+      "k3s.service"
+      "network-online.target"
+      "sablier.service"
+    ];
+    wants = [ "network-online.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = pkgs.writeShellScript "jellyfin-nightly-wake" ''
+        set -u
+        front="http://127.0.0.1:${toString config.services.sablier.front.port}/"
+        host="Host: jellyfin.marcpartensky.com"
+        # First call asks the door to start the pod; the loop proves the app
+        # actually answers before the scan window opens.
+        curl -fsS -o /dev/null -H "$host" "$front" || true
+        for i in $(seq 1 30); do
+          sleep 5
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "$host" "$front")
+          # Sablier's waiting page is a 200; the app itself redirects "/" to
+          # /web/ (302). So a 3xx is the proof the pod is up and serving.
+          case "$code" in
+            30[12378])
+              echo "jellyfin awake after $((i * 5))s"
+              exit 0
+              ;;
+          esac
+        done
+        echo "jellyfin still behind the door after 150s" >&2
+        exit 1
+      '';
+    };
+  };
+
+  systemd.timers.jellyfin-nightly-wake = {
+    description = "Nightly window for Jellyfin's scheduled library scan";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "03:30";
+      Persistent = true;
+      RandomizedDelaySec = "5m";
+    };
+  };
+
+  services.sablier.kubernetesFrontedServices.jellyfin = {
+    displayName = "Jellyfin";
+    publicHost = "jellyfin.marcpartensky.com";
+    intraName = "jellyfin";
+    target = "http://127.0.0.1:8096";
+    # A film pauses longer than five minutes: 30 min of silence before the pod
+    # goes away, so a paused playback does not kill the session.
+    sessionDuration = "30m";
   };
 
   # No direct opening to the Internet: tower is behind NAT, only the

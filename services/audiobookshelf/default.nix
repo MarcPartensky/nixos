@@ -20,6 +20,22 @@
     mode = "0400";
   };
 
+  # The web client shipped by ABS hardcodes the /audiobookshelf base path when
+  # it builds the OIDC entry point (/audiobookshelf/auth/openid?callback=<page>),
+  # while this instance answers on the domain root: the callback never matched
+  # global.RouterBasePath and ABS replied 400 "Invalid callback URL - must be
+  # same-origin". Same origin is already enforced just above in that function,
+  # so accepting any same-origin path is the minimal, honest fix.
+  # --replace-fail so a bump that moves this code breaks the build instead of
+  # silently reinstating the 400.
+  services.audiobookshelf.package = pkgs.audiobookshelf.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace server/auth/OidcAuthStrategy.js \
+        --replace-fail "if (!resolvedUrl.pathname.startsWith(global.RouterBasePath + '/')) {" \
+        "if (!resolvedUrl.pathname.startsWith('/')) {"
+    '';
+  });
+
   services.audiobookshelf = {
     enable = true;
     host = "0.0.0.0";
@@ -27,6 +43,28 @@
   };
 
   users.users.audiobookshelf.extraGroups = [ "media" ];
+
+  # --- Zitadel OIDC (Audiobookshelf project, client 400636689137074476) ------
+  # ABS keeps its auth settings in its own SQLite (settings table, key
+  # server-settings) and exposes them through PATCH /api/auth-settings: unlike
+  # the other apps there is no config file to write, so Nix cannot own these
+  # values. They were set through that API, in this shape:
+  #   authActiveAuthMethods      ["local","openid"]   (local kept = break glass)
+  #   authOpenIDIssuerURL        https://auth.marcpartensky.com
+  #   authOpenIDAuthorizationURL https://auth.marcpartensky.com/oauth/v2/authorize
+  #   authOpenIDTokenURL         https://auth.marcpartensky.com/oauth/v2/token
+  #   authOpenIDUserInfoURL      https://auth.marcpartensky.com/oidc/v1/userinfo
+  #   authOpenIDJwksURL          https://auth.marcpartensky.com/oauth/v2/keys
+  #   authOpenIDLogoutURL        https://auth.marcpartensky.com/oidc/v1/end_session
+  #   authOpenIDClientID         400636689137074476
+  #   authOpenIDClientSecret     generated on the Zitadel app (lives in ABS only)
+  #   authOpenIDSubfolderForRedirectURLs ""   (app served at the domain root)
+  #   authOpenIDAutoLaunch true, AutoRegister false, MatchExistingBy "email"
+  # AutoLaunch redirects straight to Zitadel; ?autoLaunch=0 on /login keeps the
+  # password form reachable for the root account.
+  # Secrets needed to recreate it: the client secret above, and the root account
+  # email marc@marcpartensky.com set on the ABS user (MatchExistingBy links the
+  # OIDC identity to the existing root account instead of creating a new one).
 
   systemd.tmpfiles.rules = [
     "d /srv/media/audiobooks 2775 root media -"

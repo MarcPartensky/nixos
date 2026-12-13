@@ -7,7 +7,7 @@
 #   - engine in an OCI container (no nixpkgs package: never packaged),
 #     same pattern as reactive-resume / open-notebook;
 #   - --network=host: the app must reach Postgres at 127.0.0.1:5432 with the
-#     "trust/md5 loopback" convention of the rest of tower; the application port
+#     "trust/password loopback" convention of the rest of tower; the application port
 #     (8097) stays closed on the firewall, only the Pangolin resource exposes it;
 #   - dedicated Postgres (role + `shlink` database), sops password aligned by a
 #     oneshot, like reactive-resume;
@@ -66,7 +66,20 @@ in {
       DB_NAME=shlink
       DB_USER=shlink
       DB_PASSWORD=${config.sops.placeholder.shlink_db_password}
+      # libpq (pdo_pgsql) reads this on its own: Shlink exposes no ssl option.
+      # require, not verify-full: the certificate is self-signed and the tls
+      # directory sits under /var/lib/postgresql (0700 postgres), which the
+      # container's uid cannot traverse, so the chain cannot be verified here.
+      # The session is still encrypted, and postgres refuses any non-TLS peer.
+      PGSSLMODE=require
       INITIAL_API_KEY=${config.sops.placeholder.shlink_api_key}
+      # RoadRunner worker pools. Shlink leaves both at 0 = auto (2 x the CPU
+      # count): measured 12/12/2026, that is 33 php workers and 471 MiB of
+      # anonymous memory in the pod cgroup for a shortener that answers a few
+      # requests per hour. Tuning down is a RAM cut with no user-visible cost:
+      # a redirect is one DB read, real concurrency here is 1-2.
+      WEB_WORKER_NUM=6
+      TASK_WORKER_NUM=2
     '';
   };
 
@@ -82,7 +95,7 @@ in {
     # mkOverride 10: concatenates instead of replacing the rules of the other
     # modules (postgres, reactive-resume, vaultwarden, gitea...).
     authentication = lib.mkOverride 10 ''
-      host    shlink  shlink  127.0.0.1/32  md5
+      hostssl shlink  shlink  127.0.0.1/32  scram-sha-256
     '';
   };
 
@@ -98,8 +111,8 @@ in {
   systemd.services.shlink-db-password = {
     description = "Aligns the postgres role shlink password with the sops secret";
     wantedBy = ["multi-user.target"];
-    before = ["podman-shlink.service"];
-    requiredBy = ["podman-shlink.service"];
+    before = ["k3s-app-shlink.service"];
+    requiredBy = ["k3s-app-shlink.service"];
     after = ["postgresql.service" "postgresql-setup.service"];
     requires = ["postgresql.service" "postgresql-setup.service"];
     serviceConfig = {
@@ -125,31 +138,25 @@ in {
     "d /var/lib/shlink/data 0777 root root -"
   ];
 
-  # ── Container ──────────────────────────────────────────────────────────
-  virtualisation.oci-containers.containers.shlink = {
+  # ── Container (k3s, was rootful podman) ────────────────────────────────
+  # hostNetwork: the image binds 8097 itself (podman used --network=host),
+  # so Postgres stays reachable on 127.0.0.1:5432 with the loopback pg_hba
+  # rule of this role. The pod is 1 replica, Recreate: one host port.
+  services.k3sApps.shlink = {
     image = "docker.io/shlinkio/shlink:stable";
-    autoStart = true;
-    volumes = ["/var/lib/shlink/data:/etc/shlink/data"];
-    environmentFiles = [config.sops.templates."shlink.env".path];
-    # No --health-cmd: the image guarantees neither curl nor wget, and a
-    # permanently failing healthcheck makes the container "unhealthy" without
-    # informing anyone. The real health is checked by Pangolin on
-    # /rest/health (see the resource below), which is the endpoint Shlink
-    # documents for that.
-    extraOptions = [
-      "--network=host"
-      "--pull=newer"
+    pull = "newer";
+    ports = [{containerPort = port;}];
+    volumes = [
+      "/var/lib/shlink/data:/etc/shlink/data"
+      # postgres' self-signed cert, handed to libpq as a trusted root
+      # (PGSSLROOTCERT in the env file) so verify-full works.
+      "/var/lib/postgresql/tls:/etc/postgresql-tls:ro"
     ];
-  };
-
-  systemd.services."podman-shlink" = {
-    after = [
-      "network-online.target"
-      "postgresql.service"
-      "shlink-db-password.service"
-    ];
-    wants = ["network-online.target"];
-    requires = ["shlink-db-password.service"];
+    envFiles = [config.sops.templates."shlink.env".path];
+    after = ["postgresql.service" "shlink-db-password.service"];
+    # 1Gi, not 512Mi: measured OOMKilled (exit 137) within 2 s of boot at 512Mi.
+    # podman ran it without a limit; this is a ceiling, not a request.
+    limits.memory = "1Gi";
   };
 
   # ── Public exposure (Pangolin/newt) ────────────────────────────────

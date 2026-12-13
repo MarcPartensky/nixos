@@ -19,6 +19,7 @@ in {
         DATA_DIR = cfg.dataDir;
         BASE_URL = "https://${cfg.domain}";
         PORT     = toString cfg.port;
+        INDEX_HTML = "${./web/dist/index.html}";
       };
 
       serviceConfig = {
