@@ -222,3 +222,102 @@ pub fn place_label(state_dir: &str, gw_mac: &str) -> String {
         "out".into()
     }
 }
+
+// ------------------------------------------------------- office egress IPs
+
+/// `PRESENCE_OFFICE_IP`: public addresses of the office network, declared.
+fn office_ips_declared() -> Vec<String> {
+    crate::util::env_s("PRESENCE_OFFICE_IP", "")
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn office_ips_read(state_dir: &str) -> Map<String, Value> {
+    read(&format!("{state_dir}/office_ips.json"))
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Addresses trusted as the office egress: declared in Nix, or learned while
+/// the Mac was on a known office gateway on >= 2 distinct days. Two days, not
+/// one: a carrier address seen once on a 4G day at the office must not pass
+/// for the office NAT afterwards.
+pub fn office_ips(state_dir: &str) -> Vec<String> {
+    let mut out = office_ips_declared();
+    for (ip, entry) in office_ips_read(state_dir) {
+        let days = entry
+            .get("days")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        if days >= 2 && !out.iter().any(|x| x == &ip) {
+            out.push(ip);
+        }
+    }
+    out
+}
+
+/// A plausible public IPv4: a private, link-local, loopback or carrier-NAT
+/// address says nothing about the office network (the phone on the home wifi,
+/// or a corporate LAN address), so it is never learned.
+fn plausible_public_ip(ip: &str) -> bool {
+    let parts: Vec<u32> = ip.split('.').filter_map(|p| p.parse().ok()).collect();
+    if parts.len() != 4 || ip.contains(':') || parts.iter().any(|p| *p > 255) {
+        return false;
+    }
+    let (a, b) = (parts[0], parts[1]);
+    !(a == 0
+        || a == 10
+        || a == 127
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 168)
+        || (a == 100 && (64..=127).contains(&b)))
+}
+
+/// One sighting of `ip` from a Mac on an office gateway. Called every tick,
+/// so it writes at most once per address per day and stays free.
+pub fn learn_office_ip(state_dir: &str, ip: &str) {
+    if !plausible_public_ip(ip) {
+        return;
+    }
+    let mut all = office_ips_read(state_dir);
+    let mut entry = all
+        .get(ip)
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let day = crate::util::ymd(now());
+    let mut days: Vec<String> = entry
+        .get("days")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if days.iter().any(|d| d == &day) {
+        return;
+    }
+    days.push(day);
+    if days.len() > 30 {
+        days.remove(0);
+    }
+    entry.insert("days".into(), Value::from(days));
+    entry.insert("last".into(), Value::from(now()));
+    all.insert(ip.to_string(), Value::Object(entry));
+    // capped: the office has a handful of NAT addresses, not a list
+    if all.len() > 8 {
+        let mut by_age: Vec<(String, i64)> = all
+            .iter()
+            .map(|(k, v)| (k.clone(), v.get("last").and_then(|x| x.as_i64()).unwrap_or(0)))
+            .collect();
+        by_age.sort_by_key(|(_, t)| *t);
+        if let Some((oldest, _)) = by_age.first() {
+            all.remove(oldest);
+        }
+    }
+    write_atomic(
+        &format!("{state_dir}/office_ips.json"),
+        &Value::Object(all).to_string(),
+    );
+}

@@ -71,7 +71,13 @@ pub const PHONE_CMD: &str = concat!(
     "echo screen_state=$($G debug.tracing.screen_state); ",
     "echo device_state=$($G debug.tracing.device_state); ",
     "echo battery=$($G debug.tracing.battery_status); ",
-    "echo plug=$($G debug.tracing.plug_type)"
+    "echo plug=$($G debug.tracing.plug_type); ",
+    // The phone's own public egress address. Tailscale's CurAddr is empty
+    // whenever the peer is relayed (DERP) or on an IPv6-only path, and that is
+    // exactly the case that matters: the phone on 4G at the office. One HTTPS
+    // request every 3 minutes, empty string when curl is missing.
+    "echo net_ip=$(curl -s -m 4 https://1.1.1.1/cdn-cgi/trace 2>/dev/null ",
+    "| awk -F= '/^ip=/{print $2; exit}')"
 );
 
 /// Mac probe: keyboard/mouse idle, screen, lid, network gateway.
@@ -80,6 +86,13 @@ pub fn probe_mac(sh: &Shared) {
     let fallback = env_s("PRESENCE_MAC_FALLBACK", "mac");
     let active_idle = env_f("PRESENCE_MAC_ACTIVE_IDLE", 120.0);
     let home_gws: Vec<String> = env_s("PRESENCE_HOME_GW", "74:37:5f:a1:dd:70")
+        .split(',')
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    // Office gateways come from the Nix config: no learning period, the office
+    // is recognised on the first tick (place_label still degrades to "out").
+    let office_gws: Vec<String> = env_s("PRESENCE_OFFICE_GW", "")
         .split(',')
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty())
@@ -117,6 +130,8 @@ pub fn probe_mac(sh: &Shared) {
     let lid = f.get("lid").cloned().unwrap_or_default() == "Yes";
     let mut location = if home_gws.contains(&gw_mac) {
         "home".to_string()
+    } else if office_gws.contains(&gw_mac) {
+        "work".to_string()
     } else if gw_mac.len() >= 11 && gw_mac.chars().all(|c| c.is_ascii_hexdigit() || c == ':') {
         place_label(&sh.state_dir, &gw_mac)
     } else {
@@ -154,6 +169,7 @@ pub fn probe_mac(sh: &Shared) {
         ("why", Value::from(why)),
         ("host", Value::from(host)),
         ("location", Value::from(location)),
+        ("office_gw", Value::Bool(office_gws.contains(&gw_mac))),
         ("gw_mac", Value::from(if gw_mac.is_empty() { Value::Null } else { Value::from(gw_mac) })),
         ("lid_closed", Value::Bool(lid)),
         ("display_on", Value::Bool(display)),
@@ -217,6 +233,8 @@ pub fn probe_phone(sh: &Shared) {
             "charging",
             Value::Bool(f.get("plug").map(|p| p != "0" && !p.is_empty()).unwrap_or(false)),
         ),
+        // empty when curl is missing on the phone: never invented
+        ("net_ip", Value::from(f.get("net_ip").cloned().unwrap_or_default())),
     ]);
 }
 

@@ -62,6 +62,29 @@ in {
       '';
     };
 
+    officeGatewayMac = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      description = ''
+        MAC of the office network gateways. A Mac behind one of them is at the
+        office immediately: no learning period (place_label needs 3 office-hours
+        days before it says "work"). Add one entry per access point: a MAC is
+        per AP, not per site.
+      '';
+    };
+
+    officeEgressIp = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      description = ''
+        Public egress addresses of the office network, as Tailscale reports them
+        (`CurAddr` of the phone). A phone behind one of them is at the office,
+        which covers the case where the Mac stayed at home. Learned addresses
+        are kept in `office_ips.json` (trusted after 2 distinct days); this list
+        is trusted immediately.
+      '';
+    };
+
     reserveP = lib.mkOption {
       type = lib.types.float;
       default = 0.45;
@@ -133,6 +156,8 @@ in {
         PRESENCE_PHONE_HOST = "phone";
         PRESENCE_PHONE_TS = "Xiaomi 13T Pro";
         PRESENCE_HOME_GW = lib.concatStringsSep "," cfg.homeGatewayMac;
+        PRESENCE_OFFICE_GW = lib.concatStringsSep "," cfg.officeGatewayMac;
+        PRESENCE_OFFICE_IP = lib.concatStringsSep "," cfg.officeEgressIp;
         PRESENCE_RESERVE_P = toString cfg.reserveP;
         # probes: Mac 8 s online / 60 s offline, phone 3 min
         PRESENCE_MAC_EVERY = "8";

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::model::{self};
 use crate::probes;
-use crate::state::{Device, Shared};
+use crate::state::{self, Device, Shared};
 use crate::util::{env_s, local_tm, now, now_f, read};
 
 pub struct Ctx {
@@ -127,26 +127,65 @@ fn loadavg_mem() -> Value {
 }
 
 /// home / work / out / out? / unknown, from the most reliable signal to the least reliable.
-fn where_am_i(tower_active: bool, mac: &Device, phone: &Device, phone_net: &Map<String, Value>) -> (String, String) {
+///
+/// Order matters, and the phone comes before the Mac: the phone is the device
+/// that travels with marc. A Mac left at home (lid closed, idle) while the
+/// phone is on another network used to report a confident "home" — that was
+/// the office false positive. It now reports "unknown".
+fn where_am_i(
+    tower_active: bool,
+    mac: &Device,
+    phone: &Device,
+    phone_net: &Map<String, Value>,
+    phone_office: bool,
+) -> (String, String) {
     if tower_active {
         return ("home".into(), "tower in use".into());
     }
     let mac_loc = if mac.b("online") { mac.s("location") } else { String::new() };
-    if mac_loc == "home" || mac_loc == "work" {
-        return (
-            mac_loc.clone(),
-            format!("Mac on {mac_loc} network ({})", mac.s("gw_mac")),
-        );
-    }
     let hw = phone_net.get("home_wifi").and_then(|v| v.as_bool());
+    let addr = phone_net
+        .get("ts_addr")
+        .and_then(|v| v.as_str())
+        .unwrap_or("?");
+    // 1. the phone on the home wifi: home, whatever the Mac is doing
     if hw == Some(true) {
         return ("home".into(), "phone on home wifi".into());
+    }
+    // 2. the phone on the office network: work, even with the Mac left at home
+    if phone_office {
+        return ("work".into(), format!("phone on the office network ({addr})"));
+    }
+    // 3. the Mac on an office gateway: work
+    if mac_loc == "work" {
+        return (
+            "work".into(),
+            format!("Mac on work network ({})", mac.s("gw_mac")),
+        );
+    }
+    // 4. the Mac on the home network: "home" only while it is actually in use.
+    //    Idle or lid closed + phone off the home wifi = the Mac was left behind,
+    //    which proves nothing about marc.
+    if mac_loc == "home" {
+        let idle_floor = env_s("PRESENCE_MAC_LEFT_IDLE", "900").parse().unwrap_or(900.0);
+        let idle = mac.map.get("idle_s").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let left_behind =
+            hw == Some(false) && !mac.b("active") && (mac.b("lid_closed") || idle > idle_floor);
+        if left_behind {
+            return (
+                "unknown".into(),
+                format!("Mac left at home ({}), phone away ({addr})", mac.s("state")),
+            );
+        }
+        return (
+            "home".into(),
+            format!("Mac on home network ({})", mac.s("gw_mac")),
+        );
     }
     if mac_loc == "out" && hw == Some(false) {
         return ("out".into(), "Mac and phone off the home network".into());
     }
     if hw == Some(false) {
-        let addr = phone_net.get("ts_addr").and_then(|v| v.as_str()).unwrap_or("?");
         return (
             "out?".into(),
             format!("phone off home wifi ({addr}), Mac silent"),
@@ -176,7 +215,7 @@ pub fn build(ctx: &mut Ctx) -> Value {
     let kasm = ctx.sh.kasm.lock().unwrap().clone();
     let mut net = ctx.sh.net.lock().unwrap().clone();
     for (k, v) in phone.map.clone() {
-        if k.starts_with("ts_") || k == "home_wifi" {
+        if k.starts_with("ts_") || k == "home_wifi" || k == "net_ip" {
             net.insert(k, v);
         }
     }
@@ -212,7 +251,43 @@ pub fn build(ctx: &mut Ctx) -> Value {
             o.insert(k, v);
         }
     }
-    let (location, location_why) = where_am_i(tower_active, &mac, &phone, &net);
+    let (location, location_why, office_evidence) = {
+        // Office evidence, two independent signals:
+        //  - the Mac's gateway MAC declared as an office network (Nix) or
+        //    learned from 3 office-hours days (place_label);
+        //  - the phone's public egress address (its own, else Tailscale
+        //    CurAddr) among the addresses trusted as the office NAT.
+        // The phone's own public address when it reported one (works even
+        // behind Tailscale's relay, where CurAddr is empty), else the
+        // endpoint tailscale sees. Only trusted while the phone is reachable.
+        let own_ip = if phone.b("online") {
+            phone.s("net_ip")
+        } else {
+            String::new()
+        };
+        let ts_addr = if !own_ip.is_empty() {
+            own_ip
+        } else {
+            net.get("ts_addr").and_then(|v| v.as_str()).unwrap_or("").to_string()
+        };
+        let phone_away = net.get("home_wifi").and_then(|v| v.as_bool()) == Some(false);
+        let office_ips = state::office_ips(&ctx.sh.state_dir);
+        let phone_office = !ts_addr.is_empty() && office_ips.iter().any(|i| i == &ts_addr);
+        // A Mac on an office network teaches the phone's egress address: the
+        // day marc leaves the Mac at home, the phone alone still says "work".
+        if mac.b("online") && mac.s("location") == "work" && phone_away {
+            state::learn_office_ip(&ctx.sh.state_dir, &ts_addr);
+        }
+        let (l, w) = where_am_i(tower_active, &mac, &phone, &net, phone_office);
+        let evidence = json!({
+            "phone_ip": if ts_addr.is_empty() { Value::Null } else { Value::from(ts_addr) },
+            "phone_on_office": phone_office,
+            "mac_gw": mac.s("gw_mac"),
+            "mac_on_office": mac.s("location") == "work",
+            "trusted_ips": office_ips,
+        });
+        (l, w, evidence)
+    };
 
     let mut active_device: Option<String> = None;
     for (name, on) in [
@@ -258,6 +333,7 @@ pub fn build(ctx: &mut Ctx) -> Value {
         "why": why_active,
         "location": location,
         "location_why": location_why,
+        "office": office_evidence,
         "last_active": last_active,
         "at": t,
     });
