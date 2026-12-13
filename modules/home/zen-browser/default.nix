@@ -89,6 +89,17 @@
     "toolkit.telemetry.enabled" = false;
     "toolkit.telemetry.unified" = false;
 
+    # Zen window sync: OFF on purpose.
+    # Window Sync mirrors every tab into every open window, so a second window
+    # is not a second window: it is a full clone of the first (same tab list,
+    # same titles). Both clones are then saved in sessionstore.jsonlz4 and both
+    # are restored on every launch, so the duplicate window never goes away by
+    # itself. Upstream bug zen-browser/desktop#14229 ("Window Sync causes
+    # persistent duplicate windows (mirrored tabs) on session restore"), still
+    # present in 1.22.3b. With sync off, Ctrl+N gives a normal independent
+    # window, which is what a tiling WM user wants.
+    "zen.window-sync.enabled" = false;
+
     # Interface and misc
     "extensions.autoDisableScopes" = 0;
     "toolkit.legacyUserProfileCustomizations.stylesheets" = true;

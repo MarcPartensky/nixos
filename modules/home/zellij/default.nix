@@ -156,68 +156,113 @@ let
   };
 in
 {
-  options.my.zellij.autostart = lib.mkEnableOption "auto-launch of zellij in interactive shells";
+  options.my.zellij = {
+    autostart = lib.mkEnableOption "auto-launch of zellij in interactive shells";
 
-  config.programs.zellij = {
-    enable = true;
-    enableZshIntegration = cfg.autostart;
-    enableBashIntegration = cfg.autostart;
-    attachExistingSession = true;  # attaches instead of creating a new session
-    exitShellOnExit = true;        # quitting zellij closes the connection
+    session = lib.mkOption {
+      type = lib.types.str;
+      default = "main";
+      description = ''
+        zellij session attached by interactive shells (same default as
+        `et-session`), overridable at runtime with MY_ZELLIJ_SESSION.
+        Remote (ssh) clients are suffixed "-ssh": zellij sizes a session to its
+        smallest attached client, so sharing one session with a laptop would
+        shrink the grid of the machine with the big screen.
+      '';
+    };
+  };
 
-    settings = {
-      on_force_close = "detach";       # cutoff = detach, kills nothing
-      session_serialization = true;    # restores sessions after reboot
-      default_mode = "locked";         # no shortcut conflicts (Ctrl+g to unlock)
-      # mkForce: since the catppuccin input bump, its home-manager module
-      # also defines programs.zellij.settings.theme (value "catppuccin-mocha",
-      # taken from catppuccin.flavor) and the eval fails with "conflicting definition
-      # values" without an explicit priority. We keep marc's choice here.
-      theme = lib.mkForce "catppuccin-mocha-lavender";
-      default_layout = "compact";      # a single bar, more space
-      pane_frames = false;
-      scroll_buffer_size = 50000;
-      copy_on_select = true;
-      show_startup_tips = false;
-      show_release_notes = false;
+  config = {
+    programs.zellij = {
+      enable = true;
+      # NOT the home-manager integrations: their generator is unusable here.
+      # It emits `zellij attach -c` with NO session name and then an
+      # unconditional `exit`. `attach` refuses to guess as soon as two sessions
+      # are running (the ttyd "web" one and any local one), zsh exits, and
+      # alacritty closes 0.3 s after opening. The `exit` is unconditional too, so
+      # ANY zellij failure used to kill the terminal. The hook below replaces
+      # both.
+      enableZshIntegration = false;
+      enableBashIntegration = false;
 
-      # Ctrl+o belongs to the pane application: the Hermes TUI opens its model
-      # picker with it (Ctrl+o), nvim opens Neo-tree. In "locked" mode zellij
-      # takes only Ctrl+g, so both keep working. The session manager is bound
-      # here so it can be opened without unlocking zellij first: Ctrl+Shift+o is
-      # distinct from Ctrl+o under the kitty keyboard protocol, which zellij
-      # requests and Alacritty implements.
-      keybinds.locked._children = [
-        {
-          bind = {
-            _args = [ "Ctrl Shift o" ];
-            _children = [
-              {
-                LaunchOrFocusPlugin = {
-                  _args = [ "session-manager" ];
-                  _children = [
-                    { floating = true; }
-                    { move_to_focused_tab = true; }
-                  ];
-                };
-              }
-            ];
-          };
+      settings = {
+        on_force_close = "detach";       # cutoff = detach, kills nothing
+        session_serialization = true;    # restores sessions after reboot
+        default_mode = "locked";         # no shortcut conflicts (Ctrl+g to unlock)
+        # mkForce: since the catppuccin input bump, its home-manager module
+        # also defines programs.zellij.settings.theme (value "catppuccin-mocha",
+        # taken from catppuccin.flavor) and the eval fails with "conflicting definition
+        # values" without an explicit priority. We keep marc's choice here.
+        theme = lib.mkForce "catppuccin-mocha-lavender";
+        default_layout = "compact";      # a single bar, more space
+        pane_frames = false;
+        scroll_buffer_size = 50000;
+        copy_on_select = true;
+        show_startup_tips = false;
+        show_release_notes = false;
+
+        # Ctrl+o belongs to the pane application: the Hermes TUI opens its model
+        # picker with it (Ctrl+o), nvim opens Neo-tree. In "locked" mode zellij
+        # takes only Ctrl+g, so both keep working. The session manager is bound
+        # here so it can be opened without unlocking zellij first: Ctrl+Shift+o is
+        # distinct from Ctrl+o under the kitty keyboard protocol, which zellij
+        # requests and Alacritty implements.
+        keybinds.locked._children = [
+          {
+            bind = {
+              _args = [ "Ctrl Shift o" ];
+              _children = [
+                {
+                  LaunchOrFocusPlugin = {
+                    _args = [ "session-manager" ];
+                    _children = [
+                      { floating = true; }
+                      { move_to_focused_tab = true; }
+                    ];
+                  };
+                }
+              ];
+            };
+          }
+        ];
+      };
+
+      # A file dropped in themes/ has to be a whole `themes { <name> { ... } }`
+      # document: the bare theme body makes zellij fail to parse its config at
+      # startup ("Failed to parse Zellij configuration"), which would break the
+      # shell autostart. home-manager only renders the body, so the wrapper is
+      # written here.
+      themes.catppuccin-mocha-lavender = ''
+        themes {
+          catppuccin-mocha-lavender {
+        ${lib.hm.generators.toKDL { } barTheme}
+          }
         }
-      ];
+      '';
     };
 
-    # A file dropped in themes/ has to be a whole `themes { <name> { ... } }`
-    # document: the bare theme body makes zellij fail to parse its config at
-    # startup ("Failed to parse Zellij configuration"), which would break the
-    # shell autostart. home-manager only renders the body, so the wrapper is
-    # written here.
-    themes.catppuccin-mocha-lavender = ''
-      themes {
-        catppuccin-mocha-lavender {
-      ${lib.hm.generators.toKDL { } barTheme}
-        }
-      }
-    '';
+    # Hook replacing the home-manager integrations (see the comment above
+    # `enableZshIntegration`). Two rules: the session is NAMED, and the terminal
+    # survives whatever zellij does.
+    programs.zsh.initContent = lib.mkAfter (
+      lib.optionalString cfg.autostart ''
+        # --- my.zellij: named session, terminal never lost ---
+        if [[ -o interactive && -z ''${ZELLIJ:-} && -z ''${MY_ZELLIJ_OFF:-} ]] && (( $+commands[zellij] )); then
+          _my_zellij_session=''${MY_ZELLIJ_SESSION:-${cfg.session}}
+          # zellij sizes a session to its SMALLEST attached client and 0.45 has
+          # no option to turn that off: a remote client gets its own session
+          # instead of shrinking the grid of the machine it connects to.
+          if [[ -n ''${SSH_CONNECTION:-} ]]; then
+            _my_zellij_session="''${_my_zellij_session}-ssh"
+          fi
+          zellij attach --create "$_my_zellij_session"
+          # zellij is gone (quit, detach, or an error): hand back a clean login
+          # shell instead of dying with it. MY_ZELLIJ_OFF stops the hook from
+          # looping in that fallback shell.
+          export MY_ZELLIJ_OFF=1
+          exec zsh -l
+        fi
+      ''
+    );
   };
 }

@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """
 Wallpaper manager based on ambient brightness.
-Automatically selects wallpaper based on time and weather.
+
+Picks the image whose average brightness matches the current time of day
+modulated by the weather, then applies it with awww.
+
+Paths:
+  config  $XDG_CONFIG_HOME/wallpapers/config.yml  (~/.config/wallpapers)
+  images  wallpaper_dir from the config, default ~/git/wallpapers
+  cache   $XDG_CACHE_HOME/wallpapers/brightness.yml (~/.cache/wallpapers)
 """
 import os
 import subprocess
@@ -16,11 +23,13 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 # --- GLOBAL CONSTANTS ---
-SCRIPT_DIR = Path(__file__).parent.resolve()
 HOME = Path.home()
-BASE_DIR = HOME / "git/wallpapers"
-CONFIG_FILE = BASE_DIR / "config.yml"
-CACHE_FILE = BASE_DIR / ".brightness_cache.yml"
+XDG_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+XDG_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache")
+CONFIG_FILE = XDG_CONFIG / "wallpapers" / "config.yml"
+LEGACY_CONFIG_FILE = HOME / "git" / "wallpapers" / "config.yml"
+DEFAULT_WALL_DIR = HOME / "git" / "wallpapers"
+CACHE_FILE = XDG_CACHE / "wallpapers" / "brightness.yml"
 
 # Supported image extensions
 IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -32,18 +41,20 @@ def has_wayland_display() -> bool:
 
 
 def load_config() -> dict:
-    """Load configuration from YAML file."""
-    if not CONFIG_FILE.exists():
-        print(f"Error: config file not found: {CONFIG_FILE}", file=sys.stderr)
-        sys.exit(1)
+    """Load configuration from YAML file (XDG path, then the legacy one)."""
+    for path in (CONFIG_FILE, LEGACY_CONFIG_FILE):
+        if not path.exists():
+            continue
+        try:
+            with open(path, 'r') as f:
+                config = yaml.safe_load(f)
+                return config if config else {}
+        except yaml.YAMLError as e:
+            print(f"Error parsing YAML {path}: {e}", file=sys.stderr)
+            sys.exit(1)
 
-    try:
-        with open(CONFIG_FILE, 'r') as f:
-            config = yaml.safe_load(f)
-            return config if config else {}
-    except yaml.YAMLError as e:
-        print(f"Error parsing YAML: {e}", file=sys.stderr)
-        sys.exit(1)
+    print(f"Error: no config file (looked for {CONFIG_FILE})", file=sys.stderr)
+    sys.exit(1)
 
 
 def get_image_brightness(filepath: Path) -> float:
@@ -69,22 +80,25 @@ def get_image_brightness(filepath: Path) -> float:
     return 0.5
 
 
-def load_cache() -> Dict[str, float]:
-    """Load brightness cache from YAML file."""
-    if not CACHE_FILE.exists():
-        return {}
-
-    try:
-        with open(CACHE_FILE, 'r') as f:
-            cache = yaml.safe_load(f)
-            return cache if isinstance(cache, dict) else {}
-    except (yaml.YAMLError, IOError):
-        return {}
+def load_cache(wall_dir: Path) -> Dict[str, float]:
+    """Load the brightness cache, seeding it from the checkout on first run."""
+    for path in (CACHE_FILE, wall_dir / ".brightness_cache.yml"):
+        if not path.exists():
+            continue
+        try:
+            with open(path, 'r') as f:
+                cache = yaml.safe_load(f)
+                if isinstance(cache, dict):
+                    return cache
+        except (yaml.YAMLError, IOError):
+            continue
+    return {}
 
 
 def save_cache(cache: Dict[str, float]) -> None:
-    """Save brightness cache to YAML file."""
+    """Save brightness cache to the XDG cache directory."""
     try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(CACHE_FILE, 'w') as f:
             yaml.dump(cache, f, default_flow_style=False, allow_unicode=True)
     except IOError as e:
@@ -199,7 +213,7 @@ def rebuild_cache(wall_dir: Path, force: bool = False) -> None:
         print(f"No images found in {wall_dir}")
         return
 
-    cache = {} if force else load_cache()
+    cache = {} if force else load_cache(wall_dir)
     updated = 0
 
     for filepath in files:
@@ -235,19 +249,27 @@ def main():
 
     args = parser.parse_args()
 
-    # 1. Check Wayland display
+    # 1. Check Wayland display. Not an error: the unit may be started by
+    # graphical-session.target in an order where the variable is still missing;
+    # the timer will retry in the session.
     if not has_wayland_display():
         print("No WAYLAND_DISPLAY, nothing to do.", file=sys.stderr)
         sys.exit(0)
 
     # 2. Load config
     config = load_config()
-    wall_dir = BASE_DIR
-    pool_size = config.get('variability_pool', 10)
+    wall_dir = Path(config.get('wallpaper_dir') or DEFAULT_WALL_DIR).expanduser()
+    pool_size = config.get('pool_size') or config.get('variability_pool') or 10
 
     if not wall_dir.exists():
-        print(f"Error: directory {wall_dir} not found", file=sys.stderr)
-        sys.exit(1)
+        # Missing checkout is a setup problem, not a service failure: say it
+        # loudly but let the unit succeed (a red unit on every boot taught
+        # nothing, the laptop had no checkout at all).
+        print(
+            f"Error: directory {wall_dir} not found (clone the wallpapers repo there)",
+            file=sys.stderr
+        )
+        sys.exit(0)
 
     # 3. Special commands
     if args.rebuild_cache:
@@ -273,9 +295,9 @@ def main():
     files = find_wallpapers(wall_dir)
     if not files:
         print(f"No images found in {wall_dir}")
-        sys.exit(1)
+        sys.exit(0)
 
-    cache = load_cache()
+    cache = load_cache(wall_dir)
     updated_cache = False
     valid_files = []
 
@@ -309,7 +331,7 @@ def main():
 
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(0)
 
 
 if __name__ == "__main__":

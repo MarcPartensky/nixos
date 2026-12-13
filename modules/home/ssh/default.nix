@@ -76,6 +76,30 @@
         Port = 22;
       };
 
+      # Windows 11 test VM on the laptop: its sshd is only bound to the laptop's
+      # loopback (qemu slirp hostfwd 2222), so these aliases jump through the
+      # laptop. The account is the guest's standard user, never its admin one:
+      # the guest runs with EnableLUA=0, where an admin token is unfiltered.
+      # `windows` is the name marc types; `winvm` stays for scripts. Both take the
+      # mesh path: the guest is its own tailnet node (MagicDNS `winvm`), so no
+      # jump host and no laptop loopback in the way.
+      "windows" = {
+        HostName = "winvm.ts.marcpartensky.com";
+        User = "marc";
+      };
+      "winvm" = {
+        HostName = "winvm.ts.marcpartensky.com";
+        User = "marc";
+      };
+      # Fallback when the guest's tailnet client is down: the VM still listens on
+      # the laptop's loopback, reachable only through it.
+      "winvmjump" = {
+        HostName = "127.0.0.1";
+        User = "marc";
+        Port = 2222;
+        ProxyJump = "laptop";
+      };
+
       # --- Bootstrap and fallbacks ------------------------------------------
       # Public entry point of the VPS: still works when tailscaled is down.
       "rack" = {

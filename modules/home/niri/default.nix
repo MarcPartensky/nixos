@@ -1,17 +1,28 @@
 {
   pkgs,
   lib,
+  inputs,
   ...
 }: let
+  # niri is pinned to the git build (niri-unstable) instead of pkgs.niri: the
+  # 26.04 release ignores keys coming from a virtual keyboard for its own binds,
+  # which is exactly what a remote session (wayvnc/RFB) sends. Fixed upstream in
+  # niri-wm/niri#4548, unreleased so far. The pin lives in flake.nix.
+  niriPkg = inputs.niri.packages.${pkgs.stdenv.hostPlatform.system}.niri-unstable;
+
   # --- SCREENSHOTS CONFIGURATION ---
   screenshotDir = "~/media/screenshots";
   # Format: Year-Month-Day_Hour-Min-Sec (e.g. 2024-05-20_14-30-05)
   screenshotFormat = "$(date +%Y-%m-%d_%H-%M-%S).png";
+
+  # The workspace stack (app -> row) shared with the macOS OmniWM module.
+  # Imported, not duplicated: see modules/shared/desktop-workspaces.nix.
+  desktopWorkspaces = import ../../shared/desktop-workspaces.nix;
 in {
   # Make sure niri and alacritty are installed
   home.packages = with pkgs; [
     pkgs.alacritty
-    pkgs.niri
+    niriPkg
     pkgs.xwayland-satellite
 
     # Your "separate" script
@@ -31,6 +42,43 @@ in {
     QT_QPA_PLATFORM = "wayland";
     XDG_CURRENT_DESKTOP = "niri";
     XDG_SESSION_TYPE = "wayland";
+  };
+
+  # The vkms output ("Virtual-1", cf. boot.kernelModules = ["vkms"] in
+  # profiles/tower) only exists so that the session still has a screen to capture
+  # when the TV is off, because wayvnc cannot stream a compositor that has no
+  # output. Left enabled it sits to the right of HDMI-A-1, and with
+  # focus-follows-mouse the pointer crossing the right edge hands it the focus:
+  # every workspace-scoped bind (Mod+H/J/K/L, Mod+1..9, Mod+Shift+arrows...) then
+  # acts on that invisible empty workspace and looks dead, while global binds
+  # (Mod+Space overview, Mod+D) keep working. So: real screen connected -> the
+  # virtual one is turned off; real screen gone -> it comes back as a fallback.
+  systemd.user.services.virtual-output-fallback = {
+    Unit = {
+      Description = "Keep the vkms virtual output off while a real screen is connected";
+      After = ["graphical-session.target"];
+      PartOf = ["graphical-session.target"];
+    };
+    Service = {
+      ExecStart = "${pkgs.writeShellScript "virtual-output-fallback" ''
+        while :; do
+          socket=$(ls "$XDG_RUNTIME_DIR"/niri.wayland-*.sock 2>/dev/null | head -n 1)
+          if [ -n "$socket" ]; then
+            connector=disconnected
+            for file in /sys/class/drm/card*-HDMI-A-*/status; do
+              [ "$(cat "$file" 2>/dev/null)" = connected ] && connector=connected && break
+            done
+            if [ "$connector" = connected ]; then wanted=off; else wanted=on; fi
+            NIRI_SOCKET=$socket ${niriPkg}/bin/niri msg output Virtual-1 "$wanted" \
+              > /dev/null 2>&1
+          fi
+          sleep 3
+        done
+      ''}";
+      Restart = "always";
+      RestartSec = 2;
+    };
+    Install.WantedBy = ["graphical-session.target"];
   };
 
   xdg.portal = {
@@ -66,8 +114,7 @@ in {
   };
 
   programs.niri = {
-    package = pkgs.niri;
-    # package = inputs.niri.packages.${pkgs.system}.niri-stable;
+    package = niriPkg;
     settings = {
       outputs = {
         "eDP-1" = {
@@ -227,47 +274,35 @@ in {
         shadow.enable = true;
       };
 
-      window-rules = [
-        {
-          matches = [{app-id = "Alacritty";}];
-          open-maximized = true;
-          open-on-workspace = "1";
-        }
-        {
-          matches = [{app-id = "^zen";}];
-          open-on-workspace = "2";
-        }
-        {
-          matches = [{app-id = "Spotify";}];
-          open-on-workspace = "3";
-        }
-        # Workspace stack: one row per kind of work. 1 terminals, 2 Zen,
-        # 3 agent harnesses, 4 agent-driven browsers.
-        {
-          matches = [
-            # Hermes Desktop: Electron sets its app_id to the StartupWMClass of
-            # the XDG entry, com.nousresearch.hermes.
-            {app-id = "(?i)^(com\\.nousresearch\\.)?hermes";}
-            # thClaws shell: Gtk.Application app_id == desktop file id.
-            {app-id = "(?i)^(com\\.marcpartensky\\.)?thclaws";}
-          ];
-          open-on-workspace = "3";
-        }
-        {
-          # Ungoogled-Chromium, the browser Hermes drives over CDP.
-          matches = [{app-id = "^chromium-browser";}];
-          open-on-workspace = "4";
-        }
-        {
-          matches = [{is-active = false;}];
-          shadow = {
-            enable = true;
-            softness = 10;
-            spread = 2;
-            color = "#00000044";
-          };
-        }
-      ];
+      # Workspace stack: one row per kind of work, shared with OmniWM through
+      # modules/shared/desktop-workspaces.nix (niri: app-id regexes, macOS:
+      # bundle ids). 1 terminals, 2 the browser, 3 music + agent harnesses,
+      # 4 the CDP browser and the messaging apps, 6 mail.
+      window-rules =
+        lib.concatMap
+        (row: [
+          (
+            {
+              matches = map (appId: {app-id = appId;}) row.niriAppIds;
+              open-on-workspace = row.workspace;
+            }
+            // lib.optionalAttrs (row.maximized or false) {
+              open-maximized = true;
+            }
+          )
+        ])
+        desktopWorkspaces
+        ++ [
+          {
+            matches = [{is-active = false;}];
+            shadow = {
+              enable = true;
+              softness = 10;
+              spread = 2;
+              color = "#00000044";
+            };
+          }
+        ];
     };
   };
 }

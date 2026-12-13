@@ -1,6 +1,9 @@
 { pkgs, ...} :
 let
-  vault_url = "https://vault.marcpartensky.com";
+  # Short name served by tower's internal proxy (modules/intra-hosts.nix); rbw
+  # uses the system trust store, which carries the internal CA root on every
+  # machine of the fleet (modules/nixos/intra-ca-trust.nix).
+  vault_url = "https://vault";
 in
 {
   programs.rbw = {
