@@ -1,0 +1,19 @@
+# Adresses supplémentaires pour un même compte.
+#
+# ZITADEL ne stocke qu'UNE adresse par utilisateur (champ email) et l'API de
+# session n'accepte que les identifiants qu'il connaît. Ce fichier ajoute les
+# autres : la clé est l'adresse tapée au login, la valeur l'identifiant ZITADEL
+# du compte (username ou loginName).
+#
+# Relu à chaque tentative : aucune redémarrage nécessaire après édition.
+#
+# Exemple :
+#   aliases:
+#     marc.partensky@orange.fr: marc
+#     old-address@gmail.com: marc.partensky@gmail.com
+#
+# Le champ email du compte fonctionne déjà tout seul (résolution automatique,
+# sans rien écrire ici) ; ce fichier ne sert qu'aux adresses qui ne sont PAS
+# dans ZITADEL.
+
+aliases: {}

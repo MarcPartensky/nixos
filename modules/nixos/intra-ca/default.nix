@@ -4,19 +4,27 @@
 # It signs the certificates of the SHORT names served by tower's internal
 # proxy (`https://mesh`, `https://photos`...). No public CA can issue
 # a single-label name, hence this private authority: its root is installed
-# in the trust store of each device (NixOS via
-# security.pki.certificateFiles, macOS via the system keychain, Android by
-# hand).
+# in the trust store of each device (NixOS via modules/nixos/intra-ca-trust.nix,
+# macOS via the system keychain, Android by hand).
 #
 # Hierarchy: root (10 years, key NEVER on tower, encrypted in
 # secrets/intra-ca-root.yml for anywhere+mac) -> intermediate (5 years, key on
 # tower in secrets/intra-ca.yml) -> leaves (90 days, renewed by the
 # intra-ca-issue timer). The leaves are written to /var/lib/traefik-certs,
 # read by Traefik; a renewal restarts Traefik.
+#
+# The two CERTIFICATES (root and intermediate) are public by nature but live in
+# sops too, in secrets/intra-ca-certs.yml: the repository carries no certificate
+# in plaintext (marc, 10/12/2026). They are rendered at activation, hence the
+# runtime paths below.
 let
   cfg = config.services.intraCa;
   step = pkgs.step-cli;
-  intermediateCrt = ./certs/intra-ca-intermediate.crt;
+  # The certificate of the intermediate is PUBLIC material, but it lives in
+  # sops like the rest of the CA (secrets/intra-ca-certs.yml): the repo carries
+  # no certificate in plaintext. It is rendered at activation into
+  # /run/secrets/, so this is a RUNTIME path, not a source file.
+  intermediateCrt = config.sops.secrets.intra_ca_intermediate_crt.path;
 in
 {
   options.services.intraCa = {
@@ -61,6 +69,13 @@ in
       mode = "0400";
     };
 
+    # Certificate of that intermediate (sops, cf. the let block above).
+    sops.secrets.intra_ca_intermediate_crt = {
+      sopsFile = ../../../secrets/intra-ca-certs.yml;
+      key = "intermediate_crt";
+      mode = "0400";
+    };
+
     # Deterministic resolution of the short names, without depending on a search domain.
     networking.extraHosts = lib.concatMapStrings (n: "${cfg.hostIp} ${n}\n") cfg.names;
 
@@ -86,6 +101,14 @@ in
       };
       script = ''
         set -eu
+        # The intermediate CERTIFICATE now comes from sops (secrets/intra-ca-certs.yml),
+        # rendered by sops-nix at activation: fail closed if it is not readable
+        # yet, instead of calling `step` with an empty --ca (obscure error) or
+        # leaving traefik without a fresh certificate.
+        if [ ! -r "${intermediateCrt}" ]; then
+          echo "intra-ca: intermediate certificate missing (sops secret intra_ca_intermediate_crt)" >&2
+          exit 1
+        fi
         changed=0
         # Traefik runs as user `traefik`: without the group on the
         # FOLDER, it cannot traverse /var/lib/traefik-certs and loads its

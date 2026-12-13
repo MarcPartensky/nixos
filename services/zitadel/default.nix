@@ -53,8 +53,8 @@
     enableTCPIP = true;
     authentication = lib.mkOverride 10 ''
       local   all         all         peer
-      host    all         zitadel     127.0.0.1/32    trust
-      host    all         zitadel     ::1/128         trust
+      hostssl all         zitadel     127.0.0.1/32    trust
+      hostssl all         zitadel     ::1/128         trust
     '';
   };
 
@@ -86,11 +86,14 @@
         Database = "zitadel";
         User = {
           Username = "zitadel";
-          SSL.Mode = "disable";
+          # TLS on the loopback session: postgres only accepts `hostssl` there
+          # now. "require" encrypts without verifying the self-signed cert,
+          # which is what libpq/pgx needs on 127.0.0.1.
+          SSL.Mode = "require";
         };
         Admin = {
           Username = "postgres";
-          SSL.Mode = "disable";
+          SSL.Mode = "require";
         };
       };
     };
