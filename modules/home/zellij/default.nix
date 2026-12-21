@@ -163,11 +163,12 @@ in
       type = lib.types.str;
       default = "main";
       description = ''
-        zellij session attached by interactive shells (same default as
+        zellij session attached by local interactive shells (same default as
         `et-session`), overridable at runtime with MY_ZELLIJ_SESSION.
-        Remote (ssh) clients are suffixed "-ssh": zellij sizes a session to its
-        smallest attached client, so sharing one session with a laptop would
-        shrink the grid of the machine with the big screen.
+        SSH logins are excluded: they get a plain shell, never an autostarted
+        zellij (whose serialized panes resurrect on reattach, e.g. a dead
+        nvim pane command), and never shrink a local session sized to its
+        smallest attached client.
       '';
     };
   };
@@ -247,14 +248,15 @@ in
     programs.zsh.initContent = lib.mkAfter (
       lib.optionalString cfg.autostart ''
         # --- my.zellij: named session, terminal never lost ---
-        if [[ -o interactive && -z ''${ZELLIJ:-} && -z ''${MY_ZELLIJ_OFF:-} ]] && (( $+commands[zellij] )); then
+        # SSH is excluded on purpose: an ssh login lands in a plain shell.
+        # Autostarting zellij there used to attach the serialized "-ssh"
+        # session, which resurrects its last pane command on reattach
+        # (session_serialization) -- a leftover nvim pane trapped every
+        # login with no shell to quit to. A remote client also cannot
+        # shrink the local session: zellij sizes a session to its smallest
+        # attached client and 0.45 has no option to turn that off.
+        if [[ -o interactive && -z ''${ZELLIJ:-} && -z ''${MY_ZELLIJ_OFF:-} && -z ''${SSH_CONNECTION:-} ]] && (( $+commands[zellij] )); then
           _my_zellij_session=''${MY_ZELLIJ_SESSION:-${cfg.session}}
-          # zellij sizes a session to its SMALLEST attached client and 0.45 has
-          # no option to turn that off: a remote client gets its own session
-          # instead of shrinking the grid of the machine it connects to.
-          if [[ -n ''${SSH_CONNECTION:-} ]]; then
-            _my_zellij_session="''${_my_zellij_session}-ssh"
-          fi
           zellij attach --create "$_my_zellij_session"
           # zellij is gone (quit, detach, or an error): hand back a clean login
           # shell instead of dying with it. MY_ZELLIJ_OFF stops the hook from

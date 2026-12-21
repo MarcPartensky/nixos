@@ -21,9 +21,11 @@
   # so it runs inside marc's niri session and captures its outputs.
   services.sunshine = {
     enable = true;
-    # niri implements no wlr-export-dmabuf: the DRM/KMS capture path is the one
-    # that works here, and it needs the wrapper carrying cap_sys_admin.
-    capSysAdmin = true;
+    # No capSysAdmin wrapper: capture here is Wayland wlr-screencopy
+    # (wlgrab), which needs no capabilities. The wrapper's file capabilities
+    # put the loader in secure mode, which ignores LD_LIBRARY_PATH (below)
+    # and breaks NVENC's dlopen of libcuda/libnvidia-encode.
+    capSysAdmin = false;
     # openFirewall stays false (the module would open the ports on EVERY
     # interface): they are opened on tailscale0 only, further down.
     settings = {
@@ -42,6 +44,15 @@
       {name = "Desktop";}
     ];
   };
+
+  # NVENC dlopens libcuda/libnvidia-encode, which are not in Sunshine's
+  # RPATH: they live in the merged driver directory. (Hardware encode still
+  # loses the encoder probe on this hybrid setup: NVENC fails the cross-GPU
+  # frame scale from the Intel capture buffers and VAAPI opens the NVIDIA
+  # node, whose driver is decode-only. Software libx264 is the fallback.)
+  systemd.user.services.sunshine.serviceConfig.Environment = [
+    "LD_LIBRARY_PATH=/run/opengl-driver/lib"
+  ];
 
   # Sunshine ports, tailnet only: base port 47989 plus the offsets the module
   # itself uses (TCP -5, 0, 1, 21 and UDP 9, 10, 11, 13, 21).

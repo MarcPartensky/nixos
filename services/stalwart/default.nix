@@ -243,6 +243,7 @@
             email = [
               "marc@marcpartensky.com"
               "meetup@marcpartensky.com"
+              "meta@marcpartensky.com"
               "alexandre@marcpartensky.com"
               "alexbgt@marcpartensky.com"
               "anatole@marcpartensky.com"

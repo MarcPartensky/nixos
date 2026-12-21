@@ -94,10 +94,13 @@ in {
 
     qmp = lib.mkOption {
       type = lib.types.str;
-      default = "/tmp/winvm-qmp.sock";
+      default = "/var/lib/hermes/vms/winvm-qmp.sock";
       description = ''
-        QEMU monitor socket, created with 0777 so the hermes account can drive
-        the guest display (keystrokes, screenshots) while the window belongs to
+        QEMU monitor socket. It lives beside the disk on purpose: the
+        old /tmp default raced a stale socket owned by another account,
+        which the sticky bit refused to unlink and qemu exited at once.
+        Created with 0777 so the hermes account can drive the guest
+        display (keystrokes, screenshots) while the window belongs to
         marc's session.
       '';
     };

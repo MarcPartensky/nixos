@@ -13,6 +13,12 @@
       # dropouts, which was the original reason for "bredr".
       ControllerMode = "dual";
       Experimental = true;
+      # LE Audio (BAP): enables the kernel ISO socket experimental feature
+      # (BlueZ Experimental ISO socket, 6fbaf188-...).
+      # Required in addition to Experimental=true, it only enables D-Bus
+      # experimental interfaces. Without the ISO socket, no CIS can be
+      # created and LC3/LE Audio stays unavailable even on capable hardware.
+      KernelExperimental = "6fbaf188-05e0-496a-9885-d6ddfdb4e03e";
       FastConnectable = true;
       ClassicBondedOnly = false;
       # Essential for pairing with the Switch
@@ -43,7 +49,11 @@
       "bluez5.enable-sbc-xq" = true;
       "bluez5.enable-msbc" = true;
       "bluez5.enable-hw-volume" = true;
-      "bluez5.roles" = ["a2dp_sink" "a2dp_source" "hsp_hs" "hsp_ag" "hfp_hf" "hfp_ag"]; # bap_* removed
+      # bap_sink/bap_source = LE Audio (LC3). Removed 30/07/2026 together
+      # with a ControllerMode=bredr experiment, restored here: keep
+      # ControllerMode=dual (never "le" alone, it would cut BR/EDR audio
+      # devices), the ISO socket above is what unlocks LE Audio.
+      "bluez5.roles" = ["a2dp_sink" "a2dp_source" "bap_sink" "bap_source" "hsp_hs" "hsp_ag" "hfp_hf" "hfp_ag"];
     };
   };
   systemd.user.services.mpris-proxy = {

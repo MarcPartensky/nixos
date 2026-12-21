@@ -549,3 +549,23 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+
+  # Sunshine web UI admin passwords (laptop and deck hosts): generated for
+  # the first-run setup of each host, kept here as the durable copy. The
+  # hosts themselves only store the salted hash in their own state file.
+  - path_regex: secrets/sunshine\.yml$
+    key_groups:
+      - age:
+          - *mac
+          - *laptop
+          - *deck
+          - *tower
+
+  # btsh hub under a Bose address on tower (services/btsh-bose-hub): the
+  # Bluetooth public address presented by the tower hub, its advertised
+  # earbud name and the factory address to restore on stop. Written from
+  # tower with the PUBLIC age key alone. Tower only: the hub runs there.
+  - path_regex: secrets/bose-btsh\.yml$
+    key_groups:
+      - age:
+          - *tower

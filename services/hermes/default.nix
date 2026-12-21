@@ -70,10 +70,58 @@
           cp ${inputs.hermes-agent}/hermes_constants.py "$site/hermes_constants.py"
           chmod u+w "$site/hermes_constants.py"
           python3 ${./hermes-agent-managed-home.py} $out
-          # Hermes-local patch: MCP schema cache, SEE the file's docstring.
-          install -m 0644 ${./mcp-ttl-sitecustomize.py} "$site/sitecustomize.py"
+          # Hermes-local patches, each reached through `sitecustomize` (imported by
+          # `site` at interpreter startup, from this PYTHONPATH entry):
+          # - mcp_ttl_sitecustomize.py: MCP schema cache, SEE its docstring.
+          # - prompt_history_sitecustomize.py: prompt.history.* backport, SEE its
+          #   docstring. It ships session_prompt_history.py beside it.
+          # Anchors are checked HERE, at build time: a hermes-agent bump that moves
+          # these modules must break the build, not silently restore -32601.
+          install -m 0644 ${./mcp-ttl-sitecustomize.py} "$site/mcp_ttl_sitecustomize.py"
+          install -m 0644 ${./picker-overlap-sitecustomize.py} "$site/picker_overlap_sitecustomize.py"
+          install -m 0644 ${./prompt-history-sitecustomize.py} "$site/prompt_history_sitecustomize.py"
+          install -m 0644 ${./session_prompt_history.py} "$site/session_prompt_history.py"
+          install -m 0644 ${./sitecustomize.py} "$site/sitecustomize.py"
+          # The anchors the two hooks patch must still exist in the pinned input.
+          grep -q "stored_read_handlers" ${inputs.hermes-agent}/gateway/session_controls.py || {
+            echo "prompt-history patch: anchor 'stored_read_handlers' gone from gateway/session_controls.py" >&2
+            echo "(hermes-agent moved: update prompt-history-sitecustomize.py, or drop it)" >&2
+            exit 1
+          }
+          grep -q "def canonical_method" ${inputs.hermes-agent}/tui_gateway/contracts/registry.py || {
+            echo "prompt-history patch: canonical_method gone from tui_gateway/contracts/registry.py" >&2
+            exit 1
+          }
+          # The picker dedup picker-overlap-sitecustomize.py wraps: the function must still exist
+          # and still be the one the payload builders call. A bump that renames or inlines it has
+          # to break the build, not silently restore the gutted OpenRouter row.
+          grep -q "def _strip_aggregator_overlaps" ${inputs.hermes-agent}/hermes_cli/inventory.py || {
+            echo "picker-overlap patch: _strip_aggregator_overlaps gone from hermes_cli/inventory.py" >&2
+            echo "(hermes-agent moved: update picker-overlap-sitecustomize.py, or drop it)" >&2
+            exit 1
+          }
+          grep -q "user_models.update" ${inputs.hermes-agent}/hermes_cli/inventory.py || {
+            echo "picker-overlap patch: user_models.update gone from hermes_cli/inventory.py" >&2
+            exit 1
+          }
+          echo "prompt-history patch: anchors present in the pinned hermes-agent"
         ''
     );
+
+  # prompt.history.* backport (composer history of Hermes Mobile / Desktop):
+  # SEE prompt-history-sitecustomize.py, shipped through
+  # hermesConstantsManagedHome above (sitecustomize hook + session_prompt_history.py).
+  # DROP that file, its sitecustomize import and session_prompt_history.py once the
+  # hermes-agent input moves past upstream 9a9752fd.
+
+  # `site` imports the FIRST sitecustomize it finds on sys.path, and the Nix python
+  # ships its own in its site-packages -- which the package wrapper puts at the head of
+  # PYTHONPATH (it *appends* its own entries, so a value set on the unit stays first).
+  # Without this, sitecustomize.py above never runs and both interpreter hooks are dead
+  # code (measured 2026-12-14: the MCP schema-cache patch had never applied either).
+  # Every unit that runs a Hermes interpreter must set it, hence the option below.
+  hooksSitePackages = "${hermesConstantsManagedHome}/${config.services.hermes-agent.package.python.sitePackages}";
+
 
   # --- Peers that are off half the time -------------------------------------
   # The SSH forwards below (Hugues's PC, phone, laptop, Mac) die within a
@@ -250,6 +298,16 @@ in {
     type = lib.types.enum [ "sse" "http" ];
     default = "sse";
     description = "Transport of the `hermes-tools` MCP entry.";
+  };
+
+  # site-packages directory holding the Hermes-local interpreter hooks
+  # (sitecustomize.py: MCP schema cache + prompt.history backport). Read-only:
+  # units that run a Hermes interpreter must put it FIRST on PYTHONPATH, or `site`
+  # imports the Nix python's own sitecustomize and the hooks never run.
+  options.services.hermes.hooksSitePackages = lib.mkOption {
+    type = lib.types.str;
+    readOnly = true;
+    description = "Interpreter-hook site-packages to prepend to PYTHONPATH.";
   };
 
   # hermes no longer has direct access to nixos-rebuild: only the wrapper
@@ -430,7 +488,13 @@ in {
       environment.HERMES_LAZY_INSTALL_TARGET = "/var/lib/hermes/.hermes/lazy-python";
 
       # --- Matrix: @hermes bot (Element + mautrix bridges) ---
-      environment.MATRIX_HOMESERVER = "https://matrix.marcpartensky.com";
+      # Local listener, NOT the public URL: the detour through the public
+      # edge adds 503/504 windows that silently drop megolm key shares
+      # (m.room_key to-device). Verified 2026-12-19: 11 consecutive
+      # outbound sessions of the Hermes room never reached the Lightning
+      # device (live share lost, no server backup), while the earlier
+      # sessions all landed in backup. Same loopback as the bridges.
+      environment.MATRIX_HOMESERVER = "http://127.0.0.1:8008";
       environment.MATRIX_USER_ID = "@hermes:matrix.marcpartensky.com";
       # bridge rooms = E2EE encrypted (encryption.default=true on the mautrix-signal side)
       environment.MATRIX_E2EE_MODE = "required";
@@ -481,11 +545,19 @@ in {
       # -> PYTHONPATH without the package. package.python.pkgs follows the venv.
       # hermesConstantsManagedHome (let block above) carries the patched
       # hermes_constants.py: PYTHONPATH precedes the venv's site-packages, so this
-      # copy is the one imported at runtime.
+      # copy is the one imported at runtime. Same precedence makes
+      # hermesPromptHistory's `gateway` package the one the gateway imports.
       extraPythonPackages =
         with config.services.hermes-agent.package.python.pkgs;
         [ psycopg2 ]
-        ++ [ hermesConstantsManagedHome ];
+        ++ [
+          hermesConstantsManagedHome
+        ];
+
+      # See the binding above: the hooks only run if `site` finds OUR sitecustomize
+      # first, which the package wrapper cannot arrange (it appends PYTHONPATH). The
+      # units set it (hermes-agent/hermes-backend below, hermes-mobile-serve and the
+      # guests in their own modules) through services.hermes.hooksSitePackages.
 
       # pyproject dep groups resolved by uv INSIDE the sealed venv (no
       # PYTHONPATH):
@@ -839,6 +911,27 @@ in {
             };
           };
 
+          # --- mail-local: ordered LOCAL fallback chain for the mail triage job ---
+          # A pinned cron job never borrows fallback_providers (the scoped
+          # chain returns None for a pinned route), so "Inbox spam triage"
+          # gets its fallback list from this proxy instead:
+          # /var/lib/hermes/maillocal/proxy.py walks chain.json in order
+          # (laptop lfm3-1.7b first, then Hugues's PC models, then the other
+          # laptop models) and only fails the run when every local endpoint
+          # is down. No cloud endpoint exists in the chain, by design.
+          # One virtual model: mail-triage. 262144 = lfm3's served window,
+          # the largest the chain can actually hold.
+          maillocal = {
+            api = "http://127.0.0.1:18443/v1";
+            name = "maillocal";
+            transport = "chat_completions";
+            default_model = "mail-triage";
+            context_length = 262144;
+            models = {
+              "mail-triage".context_length = 262144;
+            };
+          };
+
           # (DeepSeek direct: NO custom provider here, the INTEGRATED
           # `deepseek` provider covers the case. It carries the upstream ProviderProfile which
           # emits `extra_body.thinking` explicitly and maps the effort to
@@ -886,39 +979,54 @@ in {
           };
         };
 
-        # --- Default model: DeepSeek Flash, served DIRECT ---
-        # marc's policy of 06/12/2026: deepseek-flash is the default on every
-        # session, at high effort (see reasoning_overrides below). Provider =
-        # the INTEGRATED `deepseek` slug (https://api.deepseek.com/v1).
-        # Meta's muse-ember-1.0 (xhigh) and the OpenRouter DeepSeek route stay
-        # available (picker / fallback chain) so neither an outage nor a quota
-        # issue cuts the agent.
-        # base_url declared EXPLICITLY (same silent-400 reason as before:
-        # a stale base_url with a foreign model name hits the fallback chain
-        # invisibly).
+        # --- Default model: Muse Ember 1.1 at max effort, via OpenRouter ---
+        # marc 16/12/2026: `meta/muse-ember-1.1` is the default on every
+        # session, at `max` effort (reasoning_overrides below). The route is
+        # OpenRouter on purpose: it is the only one that carries
+        # `reasoning_effort: "max"` VERBATIM. The INTEGRATED `meta-ai` profile
+        # clamps the effort onto META_AI_EFFORTS =
+        # minimal/low/medium/high/xhigh (plugins/model-providers/meta-ai), so
+        # `max` silently degrades to `xhigh` there. Same list price as Meta
+        # direct ($0.07/$0.35 per M) and the profile's privacy policy
+        # (plugin `openrouter-zdr`: provider.zdr + data_collection deny) still
+        # applies per request.
+        # Verified live 16/12/2026 in codex_responses: a real tool round trip
+        # works (read_file -> "tower") and the follow-up call reads the prompt
+        # cache (21 876 cached tokens over a 2-call turn).
+        # base_url declared EXPLICITLY (a stale base_url with a foreign model
+        # name hits the fallback chain invisibly), and api_mode too:
+        # `codex_responses` (/v1/responses) is what activates Muse's prompt
+        # caching -- the same two calls in chat_completions report 0 cached
+        # tokens.
         model = {
-          provider = "deepseek";
-          default = "deepseek-flash";
-          base_url = "https://api.deepseek.com/v1";
+          provider = "openrouter";
+          default = "meta/muse-ember-1.1";
+          base_url = "https://openrouter.ai/api/v1";
+          api_mode = "codex_responses";
           context_length = 1048576;
           supports_vision = true;
         };
 
-        # --- Fallback chain: OpenRouter (hardened route) then Nemotron ---
-        # The first fallback is the same model served by OpenRouter, pinned
-        # by `provider_routing.models` to the US endpoints without training
-        # (DeepInfra, River, CoreWeave...). It is this route that carries the
-        # privacy hardening of 24/11; it is the fallback, not the default.
-        # The `:free` Nemotron was replaced by its paid endpoint: the
-        # free endpoints are in the "retention + training" tier and the
-        # `data_collection = "deny"` filter rejects them (verified: HTTP 404
-        # "No endpoints found matching your data policy (Free model training)"),
-        # which made it dead code.
+        # --- Fallback chain: Meta direct, then DeepSeek direct, then Nemotron ---
+        # The primary is an aggregator route, so the chain must NOT depend on
+        # OpenRouter: entry 1 is the same model on the Meta API
+        # (`muse-ember-1.1`, Standard mode = no training; effort clamps to
+        # xhigh there), entry 2 is DeepSeek Flash on the DIRECT account
+        # (independent lab, its own quota), entry 3 keeps the big Nemotron
+        # route. The former OpenRouter DeepSeek entry was dropped: under an
+        # OpenRouter primary it was the same dependency twice.
         fallback_providers = [
           {
-            provider = "openrouter";
-            model = "deepseek/deepseek-v4.1-flash";
-            base_url = "https://openrouter.ai/api/v1";
+            provider = "meta-ai";
+            model = "muse-ember-1.1";
+            base_url = "https://api.meta.ai/v1";
+            context_length = 1048576;
+            supports_vision = true;
+          }
+          {
+            provider = "deepseek";
+            model = "deepseek-flash";
+            base_url = "https://api.deepseek.com/v1";
             context_length = 1048576;
             supports_vision = true;
           }
@@ -1012,6 +1120,13 @@ in {
         # `:free` variant is NOT listed on purpose: free endpoints reject
         # `data_collection: deny` (404 "No endpoints found matching your data
         # policy").
+        # Model kept: meta/muse-ember-1.1 -- Muse Ember 1.1 (1048576 ctx,
+        # tools + reasoning). Verified live on 16/12/2026 with this profile's
+        # policy (`provider.zdr: true` + `data_collection: deny` +
+        # `reasoning_effort: max`): HTTP 200, routed to a ZDR endpoint. The
+        # `:free` variant this entry used to name had disappeared from the live
+        # catalog, so the id was dropped by the intersection and the model was
+        # invisible in every picker (mobile included) while it looked listed.
         model_catalog.providers.openrouter.url =
           "file:///var/lib/hermes/.hermes/model-catalog-openrouter.json";
 
@@ -1030,6 +1145,15 @@ in {
             # minimal/low/medium/high/xhigh) : "max" est clampé à xhigh côté
             # provider, on pose donc xhigh explicitement.
             "muse-ember-1.0" = "xhigh";
+            # marc 16/12/2026: Muse Ember 1.1 (OpenRouter route, id
+            # `meta/muse-ember-1.1`), same top-effort policy as 1.0. The
+            # OpenRouter transport carries the widest OpenAI-compatible
+            # vocabulary (`max` included, see agent/reasoning_effort.py
+            # OPENAI_COMPAT_WIRE_EFFORTS), so the level goes out verbatim;
+            # verified live on this route with the profile's ZDR policy:
+            # `reasoning_effort: "max"` -> HTTP 200 with reasoning tokens.
+            "meta/muse-ember-1.1" = "max";
+            "muse-ember-1.1" = "max";
             # NanoGPT routes (provider `nanogpt`, 07/12/2026): same models,
             # same policy. The ids carry the vendor prefix, hence the extra
             # keys.
@@ -1246,8 +1370,8 @@ in {
         };
 
         # --- Per-Matrix-room model: channel_overrides policy ---
-        # Most rooms stay on the default (Muse Ember 1.0, direct `meta-ai`
-        # account; the fallbacks go through OpenRouter).
+        # Most rooms stay on the default (muse-ember-1.1 via OpenRouter since
+        # 16/12/2026; see the `model` block above).
         # The rooms below run on the Claude subscription (DirectSDK):
         # Opus 5 (O5), or Sonnet 5 at high effort for Zoe (S5 high, 1M).
         # Read by the gateway at startup (a restart is required after the switch).
@@ -1372,6 +1496,11 @@ in {
         # into $HERMES_HOME/scripts/ so the systemd timer below runs exactly the
         # file versioned here (no +x needed: it is started through python3).
         "scripts/refresh-openrouter-catalog.py" = ./scripts/refresh-openrouter-catalog.py;
+        # Matrix E2EE watchdog: detects megolm sessions of the Hermes room
+        # missing from the server key backup (dead olm ratchet toward one
+        # of @marc's devices, silent "successfully shared" in mautrix) and
+        # repairs by renegotiating the olm sessions. Timer below, 15 min.
+        "scripts/matrix-e2ee-watchdog.py" = ./scripts/matrix-e2ee-watchdog.py;
       };
     };
 
@@ -1668,6 +1797,20 @@ in {
     services.hermes-agent.mcpServers.phonerep = {
       command = "${pkgs.python3.withPackages (p: [ p.phonenumbers ])}/bin/python3";
       args = [ "/home/marc/git/phonerep-mcp/server.py" ];
+      timeout = 180;
+    };
+
+    # --- macrep MCP: device identification from a MAC address --------
+    # Same shape as iprep/phonerep (hand-written stdio server, python
+    # stdlib only, no key). Keyless sources: IEEE Registration Authority
+    # (oui.csv, cached on the host), macvendorlookup and api.macvendors.
+    # Returns the vendor assignment block plus the address flags; a
+    # locally administered (randomized) MAC is reported as not
+    # identifiable. MACADDRESS_IO_API_KEY is optional (macaddress.io
+    # source, omitted without a key).
+    services.hermes-agent.mcpServers.macrep = {
+      command = "${pkgs.python3}/bin/python3";
+      args = [ "/home/marc/git/macrep-mcp/server.py" ];
       timeout = 180;
     };
 
@@ -2052,12 +2195,18 @@ in {
         '';
       };
     };
+    # Interpreter hooks (see the let binding): exposed so the mobile and guest
+    # modules can prepend the same directory to their units' PYTHONPATH.
+    services.hermes.hooksSitePackages = hooksSitePackages;
+
     systemd.services.hermes-agent = {
       # A NixOS rebuild must not cut the gateway: its tasks live
       # inside it. restartIfChanged=false => switch-to-configuration updates
       # the unit file but does not restart the running process; the
       # new config applies at the next manual start.
       restartIfChanged = false;
+      # First on PYTHONPATH so `site` imports our sitecustomize (interpreter hooks).
+      environment.PYTHONPATH = hooksSitePackages;
       serviceConfig = {
         Slice = "hermes.slice";
         OOMScoreAdjust = -1000;
@@ -2070,6 +2219,9 @@ in {
     # The backend serves the desktop and the web terminal: same treatment.
     systemd.services.hermes-backend = {
       restartIfChanged = false;
+      # Same reason as hermes-agent: the interpreter hooks live in a directory that
+      # must precede the wrapper's PYTHONPATH entries.
+      environment.PYTHONPATH = hooksSitePackages;
       serviceConfig = {
         Slice = "hermes.slice";
         OOMScoreAdjust = -1000;
@@ -2108,6 +2260,38 @@ in {
         OnCalendar = "daily";
         Persistent = true;
         RandomizedDelaySec = "15m";
+      };
+    };
+
+    # --- Matrix E2EE watchdog (dead olm ratchet toward @marc's devices) ---
+    # Compares the recent @hermes megolm sessions of the Hermes room with
+    # the server key backup; a session missing >30 min after rotation was
+    # never imported by at least one device (broken olm share, logged as
+    # "successfully shared" by mautrix - the loss is silent by design).
+    # With --repair it resets all @marc olm sessions + the outbound
+    # megolm session and emits a probe through the gateway, which
+    # renegotiates fresh sessions. Output goes to the journal only; the
+    # user-visible alert is the probe message itself in the room.
+    systemd.services.hermes-matrix-e2ee-watchdog = {
+      description = "Matrix E2EE key-share watchdog for the Hermes room";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        User = "hermes";
+        Group = "hermes";
+        Environment = "HERMES_HOME=/var/lib/hermes/.hermes";
+        # psql/hermes are resolved by the watchdog itself (absolute paths):
+        # a systemd oneshot PATH does not carry the hermes profile.
+        ExecStart = "${pkgs.python3}/bin/python3 /var/lib/hermes/.hermes/scripts/matrix-e2ee-watchdog.py --repair";
+      };
+    };
+    systemd.timers.hermes-matrix-e2ee-watchdog = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*:0/15";
+        Persistent = true;
       };
     };
 

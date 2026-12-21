@@ -68,6 +68,112 @@
       platforms = ["aarch64-darwin"];
     };
   };
+  # Moonlight client for macOS: streams the Sunshine hosts (laptop, deck)
+  # over the tailnet. Extracted from the official .dmg, same pattern as
+  # Pangolin above. Update: bump version + hash.
+  moonlight = pkgs.stdenvNoCC.mkDerivation {
+    pname = "moonlight";
+    version = "6.2.0";
+    src = pkgs.fetchurl {
+      url = "https://github.com/moonlight-stream/moonlight-qt/releases/download/v6.2.0/Moonlight-6.2.0.dmg";
+      hash = "sha256-Q2F+UhDVOWj8+0pGUm0WJakFbG/pfnMWc8MRk9rndvw=";
+    };
+    # hdiutil, not undmg or 7z: undmg rejects this dmg layout and the
+    # pinned nixpkgs has no sevenzip/p7zip for darwin.
+    sourceRoot = ".";
+    unpackPhase = ''
+      mkdir -p dmg-mount
+      /usr/bin/hdiutil attach -nobrowse -readonly -mountpoint dmg-mount $src
+      cp -R dmg-mount/*.app .
+      /usr/bin/hdiutil detach dmg-mount
+    '';
+    installPhase = ''
+      mkdir -p $out/Applications
+      cp -R *.app $out/Applications/
+    '';
+    meta = {
+      description = "Moonlight client (game streaming from Sunshine hosts)";
+      homepage = "https://moonlight-stream.org";
+      platforms = pkgs.lib.platforms.darwin;
+    };
+  };
+  # Komai Matrix client: desktop-first fork of Nheko rebuilt on the Rust
+  # matrix-sdk, extracted from the official arm64 dmg, same pattern as
+  # Moonlight above. Update: bump version + hash.
+  komai = pkgs.stdenvNoCC.mkDerivation {
+    pname = "komai";
+    version = "2026.12.18.0";
+    src = pkgs.fetchurl {
+      url = "https://github.com/etkecc/komai/releases/download/v2026.12.18.0/komai-2026.12.18.0-macos-arm64.dmg";
+      hash = "sha256-z7fh/ByW6vdqL6Trwy2e4j+v+wMIiC/F88lEQ2couMk=";
+    };
+    sourceRoot = ".";
+    unpackPhase = ''
+      mkdir -p dmg-mount
+      /usr/bin/hdiutil attach -nobrowse -readonly -mountpoint dmg-mount $src
+      cp -R dmg-mount/*.app .
+      /usr/bin/hdiutil detach dmg-mount
+    '';
+    installPhase = ''
+      mkdir -p $out/Applications
+      cp -R *.app $out/Applications/
+    '';
+    meta = {
+      description = "Native Matrix client (fork of Nheko on the Rust matrix-sdk)";
+      homepage = "https://komai.chat";
+      platforms = ["aarch64-darwin"];
+    };
+  };
+  # Tesseract Matrix client: native shells on the matrix-rust-sdk, extracted
+  # from the official arm64 dmg, same pattern as Moonlight above. Update:
+  # bump version + hash. Note: needs a homeserver with Sliding Sync.
+  tesseract = pkgs.stdenvNoCC.mkDerivation {
+    pname = "tesseract";
+    version = "0.9.10";
+    src = pkgs.fetchurl {
+      url = "https://github.com/surakin/tesseract/releases/download/v0.9.10/Tesseract-0.9.10-arm64.dmg";
+      hash = "sha256-DLqHlBYzAzi8bp96K9Pl/3g2RvpHVpjnvn2bwtDeEg4=";
+    };
+    sourceRoot = ".";
+    unpackPhase = ''
+      mkdir -p dmg-mount
+      /usr/bin/hdiutil attach -nobrowse -readonly -mountpoint dmg-mount $src
+      cp -R dmg-mount/*.app .
+      /usr/bin/hdiutil detach dmg-mount
+    '';
+    installPhase = ''
+      mkdir -p $out/Applications
+      cp -R *.app $out/Applications/
+    '';
+    meta = {
+      description = "Native Matrix client on the matrix-rust-sdk";
+      homepage = "https://github.com/surakin/tesseract";
+      platforms = ["aarch64-darwin"];
+    };
+  };
+  # Mactrix Matrix client: native macOS (SwiftUI) on the matrix-rust-sdk,
+  # shipped as a zipped .app. bsdtar, not unzip: unzip breaks the .app code
+  # signature (same reason as OmniWM above). Update: bump version + hash.
+  mactrix = pkgs.stdenvNoCC.mkDerivation {
+    pname = "mactrix";
+    version = "0.7.0";
+    src = pkgs.fetchurl {
+      url = "https://github.com/viktorstrate/mactrix/releases/download/v0.7.0/Mactrix.app.zip";
+      hash = "sha256-dPl0wuDyXbK0t+Zfi9fitMIzbJIKwhcDvgzh3nTSIwk=";
+    };
+    sourceRoot = "Mactrix.app";
+    unpackCmd = "bsdtar -xf \"$curSrc\"";
+    nativeBuildInputs = [pkgs.libarchive];
+    installPhase = ''
+      mkdir -p $out/Applications/Mactrix.app
+      cp -R . $out/Applications/Mactrix.app
+    '';
+    meta = {
+      description = "Native macOS Matrix client (SwiftUI, matrix-rust-sdk)";
+      homepage = "https://github.com/viktorstrate/mactrix";
+      platforms = ["aarch64-darwin"];
+    };
+  };
 in {
   imports = [
     inputs.home-manager.darwinModules.home-manager
@@ -326,6 +432,46 @@ in {
       /usr/bin/pkill -x OmniWM 2>/dev/null || true
       /bin/rm -rf /Applications/OmniWM.app
       /bin/cp -R ${omniwm}/Applications/OmniWM.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Moonlight (streaming client for the Sunshine hosts) --------------
+    stamp=/Applications/.moonlight-nix-version
+    want="${moonlight.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x Moonlight 2>/dev/null || true
+      /bin/rm -rf /Applications/Moonlight.app
+      /bin/cp -R ${moonlight}/Applications/Moonlight.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Komai (Matrix client, Rust matrix-sdk core) ------------------------
+    stamp=/Applications/.komai-nix-version
+    want="${komai.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x komai 2>/dev/null || true
+      /bin/rm -rf /Applications/komai.app
+      /bin/cp -R ${komai}/Applications/komai.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Tesseract (Matrix client, matrix-rust-sdk) --------------------------
+    stamp=/Applications/.tesseract-nix-version
+    want="${tesseract.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x Tesseract 2>/dev/null || true
+      /bin/rm -rf /Applications/Tesseract.app
+      /bin/cp -R ${tesseract}/Applications/Tesseract.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Mactrix (native macOS Matrix client, matrix-rust-sdk) ----------------
+    stamp=/Applications/.mactrix-nix-version
+    want="${mactrix.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x Mactrix 2>/dev/null || true
+      /bin/rm -rf /Applications/Mactrix.app
+      /bin/cp -R ${mactrix}/Applications/Mactrix.app /Applications/
       /bin/echo "$want" > "$stamp"
     fi
 

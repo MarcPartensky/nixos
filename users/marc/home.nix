@@ -53,13 +53,14 @@
     ../../modules/home/gpg
     ../../modules/home/wofi
     ../../modules/home/dconf
-    ../../modules/home/ironbar
+    ../../modules/home/marcbar
     ../../modules/home/mako
     ../../modules/home/gammastep
     ../../modules/home/udiskie
     ../../modules/home/kodi
     ../../modules/home/mpv
     ../../modules/home/zen-browser
+    ../../modules/home/supersonic
 
     # Applications on tower's niri session: the Electron shell of Hermes and the
     # thClaws window on its served instance. Enabled by hostName below.
@@ -93,6 +94,11 @@
 
   my.chromiumHermes.enable = hostName != "tower";
 
+  # Supersonic (Navidrome/Octo client, same as on the Mac): laptop only, the
+  # tower home has no desktop session to play music in. The module seeds the
+  # config once (Octo on tower:5274, user aonsoku) and the Hermes theme.
+  my.supersonic.enable = hostName == "laptop";
+
   # Hermes Desktop (Electron shell) and thClaws (WebKitGTK window on its served
   # instance) as applications of the desktop session. Both render the shared
   # agent rather than a second copy of it: cf. the module headers.
@@ -100,6 +106,12 @@
   # one core for a chat UI), so it is enabled on the laptop too: tower keeps the
   # app installed for now, the laptop is where it is meant to run.
   my.hermesDesktop.enable = builtins.elem hostName ["tower" "laptop"];
+  # The laptop desktop is a fresh install: its registry is correct but it has
+  # no signed-in session (the "not signed in" loop of 20/12/2026), so its
+  # activation mints the native basic-provider sign-in declaratively
+  # (modules/home/hermes-desktop, `seedGatewaySession`). Tower and the Mac
+  # keep their interactive sessions untouched.
+  my.hermesDesktop.seedGatewaySession = hostName == "laptop";
   my.thclawsDesktop.enable = hostName == "tower";
 
   nixpkgs.config.electron.commandLineArgs =

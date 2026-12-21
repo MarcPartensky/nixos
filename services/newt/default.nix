@@ -276,6 +276,24 @@
       ];
     };
 
+    # Benchmark (Capi sub-app): the Agent Arena Pareto page, served by the
+    # `capi-benchmark` unit (services/capi-benchmark) from the Capi tree on
+    # 127.0.0.1:9184, exposed WITHOUT SSO: public benchmark numbers, nothing
+    # else of Capi is reachable through this port.
+    blueprint.proxy-resources.capi-benchmark = {
+      name = "capi-benchmark";
+      protocol = "http";
+      full-domain = "benchmark.marcpartensky.com";
+      auth.sso-enabled = false;
+      targets = [
+        {
+          hostname = "127.0.0.1";
+          port = 9184;
+          method = "http";
+        }
+      ];
+    };
+
     blueprint.proxy-resources.novnc-tower = {
       name = "vnc";
       protocol = "http";

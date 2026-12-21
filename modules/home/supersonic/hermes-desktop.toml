@@ -1,0 +1,50 @@
+# Hermes desktop look for Supersonic (Supersonic theme file v0.2).
+# Mirrors the Hermes desktop app skin on this Mac: one flat neutral grey
+# surface, rounded cards, a single Catppuccin Lavender accent (#b4befe), no
+# purple tint anywhere. Values come from the desktop skin (dark palette):
+#   bg #151515, card #1e1e1e, subtle #232323, hover #2a2a2a, active #303030,
+#   border #2f2f2f / #3d3d3d, text #e7e7e7, muted #9b9b9b.
+# Missing keys fall back to Fyne defaults, so this file stays safe to extend.
+[SupersonicTheme]
+Name = "Hermes Desktop"
+Version = "0.2"
+SupportsDark = true
+SupportsLight = false
+
+[DarkColors]
+# Surfaces
+PageBackground = "#151515"
+PageHeader = "#1a1a1a"
+ListHeader = "#1a1a1a"
+Background = "#1a1a1a"
+MenuBackground = "#1a1a1a"
+OverlayBackground = "#111111"
+
+# Text
+Foreground = "#e7e7e7"
+Placeholder = "#7a7a7a"
+Disabled = "#6e6e6e"
+
+# One accent: Catppuccin Lavender
+Primary = "#b4befe"
+Hyperlink = "#b4befe"
+Focus = "#b4befe"
+
+# Controls
+Button = "#232323"
+DisabledButton = "#1e1e1e"
+InputBackground = "#1e1e1e"
+InputBorder = "#2f2f2f"
+Hover = "#2a2a2a"
+Pressed = "#303030"
+Selection = "#303030"
+ScrollBar = "#3d3d3d"
+
+# Chrome
+Separator = "#2f2f2f"
+Shadow = "#000000"
+
+# Semantic
+Error = "#e0716b"
+Success = "#8fbf7f"
+Warning = "#d7b06a"

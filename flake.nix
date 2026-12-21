@@ -3,6 +3,12 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Pinned for services.pipewire/wireplumber only: PW 1.6.12 + WP 0.5.21
+    # create the HFP SCO nodes on a fresh SLC; the versions in the locked
+    # unstable input (PW 1.6.8) and in nixos-26.05 (1.6.6) do not (and
+    # 1.6.6 also breaks HFPHF NewConnection entirely). Drop once the
+    # locked unstable input carries >= PW 1.6.12 / WP 0.5.21.
+    pwfix.url = "github:NixOS/nixpkgs/0e38b80e89954d74990f056730ca713b6d95cdd6";
     home-manager = {
       url = "github:nix-community/home-manager/release-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -199,6 +205,18 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # arr: the phone-first front for Radarr (:8086) and Sonarr (:8006) of
+    # tower. Own repo at /home/marc/git/arr: Rust server proxying the two
+    # *arr v3 APIs (keys server-side) + static mobile front, published by
+    # its module (systemd unit on tower, loopback 9163, Pangolin resource
+    # in the module). The upstream UIs stay untouched for desktop work.
+    # follows nixpkgs: built once on the laptop builder, never on tower.
+    # Bump the deployed build with: nix flake update arr
+    arr = {
+      url = "path:/home/marc/git/arr";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # mcpdoc: every MCP server of tower, documented like a swagger, as an app of
     # its own (mcpdoc.marcpartensky.com) instead of a page inside capi. Own repo
     # at /home/marc/git/mcpdoc: Rust server + Vite front, published by its module
@@ -373,6 +391,8 @@
         sablier = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/sablier/package.nix {
           go = nixpkgs.legacyPackages.x86_64-linux.go_1_27;
         };
+        # marcbar (Rust/GTK4 layer-shell menu bar): `nix build .#marcbar`.
+        marcbar = import ./modules/home/marcbar/package.nix {pkgs = nixpkgs.legacyPackages.x86_64-linux;};
       };
 
     # Containers TAKEN OUT of the host conf (services/quadlets/containers.nix), read by

@@ -1,4 +1,17 @@
 {inputs, config, lib, pkgs, ...}: {
+  # Rust desktop backend, see the hermes-rust-serve import below.
+  services.hermes-rust-serve.enable = true;
+
+  # Leaner ZFS snapshot retention than the shared module (2/6/7/4/2): this
+  # 512G build host churns tens of GiB of build trees per day, and in
+  # Dec 2026 the long tiers pinned 170G of deleted trees on nixos/root
+  # (pool at 96%, 590M avail) until 81 snapshots were destroyed by hand.
+  # keep=0 disables a tier in zfstools: no creation, cleanup keeps none.
+  services.zfs.autoSnapshot.hourly = lib.mkForce 2;
+  services.zfs.autoSnapshot.daily = lib.mkForce 2;
+  services.zfs.autoSnapshot.weekly = lib.mkForce 1;
+  services.zfs.autoSnapshot.monthly = lib.mkForce 0;
+
   imports = [
     ../../hosts/laptop/disko.nix
 
@@ -39,6 +52,10 @@
     # Hermes fallback: state copy from tower, automatic failover, and
     # publication of the fallback gateway on the tailnet (cf. block below).
     ../../services/hermes-fallback
+    # Hermes Rust desktop backend (hermes-serve) on loopback: same unit
+    # as on tower, ready to receive the hermes-rust.intra backend by a
+    # one-line intra-hosts edit (modules/intra-hosts.nix).
+    ../../services/hermes-rust-serve
 
     # Immich machine learning on the 3060: tower has no GPU and the nixpkgs
     # package is CPU-only, so we recompile onnxruntime with CUDA here (see the
@@ -63,17 +80,33 @@
     ../../services/jellyfin-laptop
 
     # Windows 11 test VM (preinstalled qcow2, no NixOS guest): the machine is
-    # described here, `winvm` in the system profile launches it in the session
-    # with a native window, and the Bluetooth radio listed below is handed to
-    # the guest so BLE tests run inside Windows.
+    # described here and `winvm` in the system profile launches it in the
+    # session with a native window. The internal Bluetooth radio (Intel
+    # 8087:0aaa) IS passed through to the guest (usbDevices below): Marc
+    # wants the guest itself to accept a Bluetooth connection, so the host
+    # gives up hci0 while the VM runs. The host HFP SCO link tower <-> laptop
+    # therefore only works with the VM stopped; that is the passthrough
+    # working, not a Bluetooth outage.
     ../../modules/nixos/winvm
+    # qemu as hermes must open the laptop radio for the guest passthrough
+    # (8087:0aaa): udev 0666 + a oneshot service, same shape as the deck.
+    ./bt-passthrough.nix
   ];
 
   services.winvm = {
     enable = true;
     memory = 5120;
     cpus = 4;
+    # Headless like the deck and like the hand launcher this replaces
+    # (winvm.sh used -display none): the generated `winvm` must boot from
+    # an ssh session, where a gtk display cannot open.
+    display = "none";
     usbDevices = [{vendorId = "8087"; productId = "0aaa";}];
+    extraQemuArgs = [
+      "-audiodev" "none,id=audio1"
+      "-device" "intel-hda,id=audio1"
+      "-device" "hda-duplex,id=audio1-0,bus=audio1.0,audiodev=audio1"
+    ];
 
     # What lives INSIDE the guest is declared too (modules/nixos/winvm/guest.nix):
     # `winvm-provision` pushes it over ssh and the timer re-applies it, so
@@ -109,6 +142,14 @@
   # so `nixos-rebuild switch` never reaches it: install the browser itself
   # system-wide instead. Same core as the macOS side.
   my.chromiumHermesPolicies.browser.enable = true;
+
+  # Supersonic, the Navidrome/Octo music client (same client as on the Mac,
+  # modules/home/supersonic): installed system-wide for the same reason as
+  # the browser above, so the binary and its desktop entry survive even if
+  # the standalone home is not re-activated. The home module (laptop only)
+  # seeds ~/.config/supersonic once and installs the same package in
+  # marc's profile.
+  environment.systemPackages = [pkgs.supersonic];
 
   services.windmillFleet = {
     enable = true;
@@ -250,19 +291,52 @@
   # chooses the backend (ollama-cpu instead of ollama-cuda).
   services.ollama.package = lib.mkForce pkgs.ollama-cpu;
 
-  # Automatic store GC: this host had NONE, while it is the fleet's main
-  # builder, so its store grew until the pool sat at 97% (13 GiB free of 448)
-  # and every dataset answered AVAIL 0B. Same policy as tower, the deck and the
-  # VPS: a weekly GC that keeps two weeks of rollbacks. Expect the freed space
-  # to show up late rather than at the first run: while an auto snapshot still
-  # references a deleted store path, GC hands nothing back to the pool (see the
-  # USB SSD note below, and the tiers in modules/nixos/zfs).
+  # Automatic store GC, aligned with the VPS (anywhere) policy: daily at
+  # 06:30 (the laptop builds daily, unlike the weekly tower/deck cadence)
+  # with 14d of rollbacks kept. The older-than window alone is not enough
+  # here: 41 system generations were pinned by leftover gcroots/auto
+  # links (one per system-*-link, still valid symlinks, see below) plus
+  # the profile symlinks themselves, which kept every old closure live
+  # and left 10,304 dead paths / 167.8 GiB NAR unreachable by the weekly
+  # run (measured 18/12/2026). The pre-start hook below deletes system
+  # generations by number instead of age: on this NixOS the age form
+  # (--delete-generations <Nd>) silently matches nothing, so the hook
+  # lists generations and drops every number except the current one
+  # and the last 10 created at least 14 days ago (the 04/12 batch and
+  # newer stay), then drops auto roots whose target is gone. optimise
+  # runs right after GC.
+  # freed space still shows up late while an auto snapshot references a
+  # deleted store path (see modules/nixos/zfs for the lean laptop tiers).
   nix.gc = {
     automatic = true;
-    dates = "weekly";
+    dates = "6:30";
     options = "--delete-older-than 14d";
   };
-  nix.optimise.automatic = true;
+  nix.optimise = {
+    automatic = true;
+    dates = ["06:45"];
+  };
+  systemd.services.nix-gc.serviceConfig.ExecStartPre = lib.mkForce (pkgs.writeShellScript "nix-gc-prune-old-generations" ''
+    # By number, not by age: --delete-generations <Nd> matched nothing
+    # on this Nix (2.34.8), the number form works. Keep the current
+    # generation and the last 10 created at least 14 days ago.
+    current=$(basename "$(readlink /nix/var/nix/profiles/system)" | sed 's/^system-//; s/-link$//')
+    nix-env -p /nix/var/nix/profiles/system --list-generations 2>/dev/null | while read -r num date time mark; do
+      [ -n "$num" ] || continue
+      [ "$num" = "$current" ] && continue
+      created=$(date -d "$date $time" +%s 2>/dev/null) || continue
+      [ $(( $(date +%s) - created )) -gt 1209600 ] || continue
+      nix-env -p /nix/var/nix/profiles/system --delete-generations "$num" 2>/dev/null || true
+    done
+    for link in /nix/var/nix/gcroots/auto/*; do
+      [ -L "$link" ] || continue
+      target=$(readlink "$link")
+      case "$target" in
+        /nix/var/nix/profiles/system-*-link)
+          [ -e "$target" ] || rm -f "$link" ;;
+      esac
+    done
+  '');
 
   # ========================================================================
   # USB SSD (Crucial X9 4 TB, exfat, /dev/sdb1): the LLM models live there.
@@ -301,39 +375,12 @@
     };
   };
 
-  # The Windows test VM runs as user hermes and has no network of its own to
-  # fall back on: to stay reachable it needs a real radio. QEMU can only give
-  # it one by claiming the internal USB Bluetooth adapter with `usb-host`, and
-  # /dev/bus/usb nodes are root:root by default. Hand that single device to the
-  # hermes group (0660) so the VM can run a btsh BLE node; nothing is paired on
-  # this host and bluetoothd is unused headless, so losing the adapter while
-  # the VM runs costs nothing. Ids: 8087:0aaa Intel 9460/9560 Jefferson Peak.
-  services.udev.extraRules = ''
-    SUBSYSTEM=="usb", ATTR{idVendor}=="8087", ATTR{idProduct}=="0aaa", MODE="0660", GROUP="hermes"
-  '';
-
-  # One-shot: apply the new USB rule to devices already enumerated (the rule
-  # itself is declarative above; a switch restarts systemd-udevd but does not
-  # re-trigger existing devices).
-  # Immediate application of the USB rule (tmpfiles runs as root, outside the
-  # activation sandbox, and re-runs on every switch).
-  systemd.services.hermes-bt-perms = {
-    description = "Hand the Intel Bluetooth USB node to the hermes group";
-    wantedBy = [ "multi-user.target" ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-    };
-    script = ''
-      for d in /sys/bus/usb/devices/*; do
-        [ -r "$d/idVendor" ] || continue
-        [ "$(cat "$d/idVendor")" = "8087" ] || continue
-        [ "$(cat "$d/idProduct")" = "0aaa" ] || continue
-        node="/dev/bus/usb/$(printf %03d "$(cat "$d/busnum")")/$(printf %03d "$(cat "$d/devnum")")"
-        chgrp hermes "$node" && chmod 0660 "$node"
-      done
-    '';
-  };
+  # The internal Bluetooth radio stays on the host: bluetoothd owns it, it
+  # keeps its own MAC BD address (B0:A4:60:8B:38:F4), and it pairs
+  # independently from tower (44:AF:28:F4:AA:23). It must never be claimed
+  # by the Windows VM with usb-host: that unregisters hci0 on the host and
+  # kills the HFP SCO link to tower. The radio is therefore bound to btusb
+  # and no udev rule hands its USB node to the VM user.
 
   # Agent control of this machine's compositor. The socket is the security
   # boundary: niri actions can spawn processes as marc, so only the hermes
@@ -341,9 +388,12 @@
   # Usage from tower: NIRI_SOCKET=/run/hermes-niri/niri.sock niri msg -j windows
   my.niriIpcBridge.enable = true;
 
-  system.activationScripts.hermesBtTrigger.text = ''
-    ${pkgs.udev}/bin/udevadm control --reload-rules 2>/dev/null || true
-    ${pkgs.udev}/bin/udevadm trigger --action=change --subsystem-match=usb 2>/dev/null || true
-    sleep 1
-  '';
+  # HFP-IP test link: SSH through the tunnel needs minutes to complete
+  # kex/auth at ~100 bit/s effective, far past the 120 s default grace
+  # (sshd killed the connection mid-handshake, EXEC-67). 600 s here
+  # only; tower keeps the hardened default.
+  services.openssh.settings.LoginGraceTime = "600";
+
+  # No Bluetooth udev trigger on activation: the radio is host-owned and
+  # already enumerated; re-triggering USB here would disturb a live SCO link.
 }

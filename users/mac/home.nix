@@ -299,18 +299,9 @@
   # devShell of the `winnie` flake, these commands only call it.
   my.winnie.enable = true;
 
-  # Windows test VM of the laptop (services.winvm on laptop, guest content
-  # declared in modules/nixos/winvm/guest.nix). The guest's sshd is forwarded on
-  # the laptop's loopback only, so the laptop is the jump host; the key is this
-  # Mac's own, listed in services.winvm.guest.authorizedKeys.
-  # `ssh winvm` gives the Windows shell (PowerShell, key auth only).
-  programs.ssh.settings.winvm = {
-    HostName = "127.0.0.1";
-    Port = 2222;
-    User = "hermes";
-    ProxyJump = "laptop";
-    ServerAliveInterval = 30;
-  };
+  # `ssh winvm` (Windows test VM of the laptop) is declared in
+  # modules/home/ssh: the guest is its own tailnet node, so the alias takes
+  # the mesh path (fallback: `winvmjump` through the laptop's loopback).
 
   # Window on that guest: Alacritty -> zellij session `win` -> ssh winvm. The pane
   # loops, so a dropped link (Mac asleep, guest rebooted) reconnects instead of
@@ -358,4 +349,32 @@
   # address, which works from any network without the rack ProxyJump. The
   # former tower=10.100.0.3 (wg1 via rack, ~85 KB/s) and deck=192.168.1.67
   # (LAN-only) overrides were removed on 2026-11-24.
+
+  # Matrix clients on marc's own homeserver (@marc:matrix.marcpartensky.com).
+  # Tesseract reads provisioning.json first (upstream docs/PROVISIONING.md):
+  # the homeserver shows as the login field placeholder and the username is
+  # prefilled. (nix-darwin's system.defaults only accepts its built-in
+  # domains, so the per-user file, which Tesseract checks first, is the
+  # declarative source.) Password + device verification stay interactive on
+  # first launch: no declarative config can create a proper E2EE device,
+  # and a token minted without one cannot decrypt.
+  home.file."Library/Application Support/Tesseract/provisioning.json".text = builtins.toJSON {
+    default_homeserver = "https://matrix.marcpartensky.com";
+    default_username = "marc";
+  };
+
+  # Komai: default profile config in its YAML settings (upstream docs
+  # recommend home-manager for exactly this). Partial files are completed
+  # with defaults on first launch, so only durable non-secret keys belong
+  # here. Komai has no default-homeserver setting and writes session.yml
+  # only after a real login, so the server is entered once at first login
+  # (a full MXID triggers .well-known auto-detection). Path: Qt
+  # GenericConfigLocation on macOS is ~/Library/Preferences and Komai
+  # appends komai/profiles/<id>/.
+  home.file."Library/Preferences/komai/profiles/default/config.yml".text = ''
+    meta:
+      settings_schema_version: 3
+    secrets:
+      provider: secret_service
+  '';
 }

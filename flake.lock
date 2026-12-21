@@ -58,6 +58,23 @@
         "type": "github"
       }
     },
+    "arr": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797367372,
+        "narHash": "sha256-udDp2+HB/ANhMyIwtx5grredJmyKmoIlQSLpEMAuWY8=",
+        "path": "/home/marc/git/arr",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/arr",
+        "type": "path"
+      }
+    },
     "backtest": {
       "inputs": {
         "flake-utils": "flake-utils",
@@ -667,8 +684,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1796989269,
-        "narHash": "sha256-UQk35r+yLeMIb9L6wOH9OiYDEh+1jMgj96An0jWpmwk=",
+        "lastModified": 1797804788,
+        "narHash": "sha256-aoQmniLBd3jxzpyPiPSYAljdaQl0RZOHpUItuLbR2LY=",
         "path": "/home/marc/git/mcpdoc",
         "type": "path"
       },
@@ -1279,6 +1296,22 @@
         "type": "github"
       }
     },
+    "pwfix": {
+      "locked": {
+        "lastModified": 1797333387,
+        "narHash": "sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
+        "type": "github"
+      }
+    },
     "pyproject-build-systems": {
       "inputs": {
         "nixpkgs": [
@@ -1608,6 +1641,7 @@
         "agenix": "agenix",
         "anki-mcp": "anki-mcp",
         "ankimcp": "ankimcp",
+        "arr": "arr",
         "backtest": "backtest",
         "capi": "capi",
         "catppuccin": "catppuccin",
@@ -1636,6 +1670,7 @@
         "nur": "nur",
         "option-pricer": "option-pricer",
         "portfolio-optimizer": "portfolio-optimizer",
+        "pwfix": "pwfix",
         "pyproject-nix": "pyproject-nix_8",
         "sops": "sops",
         "sopswarden": "sopswarden",
@@ -2015,8 +2050,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1797100402,
-        "narHash": "sha256-OFMQTrI1Wn0mWCXw+aUi8+ZxKxFnIPeoOPXKuyG1KAg=",
+        "lastModified": 1797701534,
+        "narHash": "sha256-QeOR1DEFJycOHlD+IS1LIbFNhn3CeL/gFPnfnnQlZFw=",
         "path": "/home/marc/git/usage",
         "type": "path"
       },

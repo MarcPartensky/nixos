@@ -714,6 +714,72 @@ async fn finish_passkey_registration(
     Ok(())
 }
 
+/// A one-time registration code for a signed-in user, returned to this
+/// process only: it is the proof `RegisterPasskey` asks for when the caller
+/// is not the user. Minting it server-side from the session identity is what
+/// lets a signed-in browser register a new passkey without an email round
+/// trip — and without the code ever reaching the page.
+async fn create_passkey_registration_code(app: &App, user_id: &str) -> Result<(String, String), ApiError> {
+    let token = app.token().ok_or(ApiError {
+        status: 500,
+        message: "login client token missing".into(),
+        error_id: "CONFIG".into(),
+    })?;
+    let v = api_json(
+        app,
+        reqwest::Method::POST,
+        &format!("{}/v2/users/{}/passkeys/registration_link", app.cfg.zitadel.api, user_id),
+        Some((&token, serde_json::json!({ "returnCode": {} }))),
+    )
+    .await?;
+    let code_id = v.pointer("/code/id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let code = v.pointer("/code/code").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    if code_id.is_empty() || code.is_empty() {
+        return Err(ApiError { status: 502, message: "no registration code".into(), error_id: "PARSE".into() });
+    }
+    Ok((code_id, code))
+}
+
+/// Every passkey enrolled for a user, normalized to `{id, name, state}`.
+/// ZITADEL allows several passkeys per user; there is no cap to enforce here.
+async fn list_passkeys(app: &App, user_id: &str) -> Result<Vec<Value>, ApiError> {
+    let token = app.token().ok_or(ApiError {
+        status: 500,
+        message: "login client token missing".into(),
+        error_id: "CONFIG".into(),
+    })?;
+    let v = api_json(
+        app,
+        reqwest::Method::POST,
+        &format!("{}/v2/users/{}/passkeys/_search", app.cfg.zitadel.api, user_id),
+        Some((&token, serde_json::json!({}))),
+    )
+    .await?;
+    let rows = v.get("result").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    Ok(rows
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "id": row.get("id").and_then(|x| x.as_str()).unwrap_or_default(),
+                "name": row.get("name").and_then(|x| x.as_str()).unwrap_or_default(),
+                "state": row.get("state").and_then(|x| x.as_str()).unwrap_or_default(),
+            })
+        })
+        .filter(|row| !row["id"].as_str().unwrap_or_default().is_empty())
+        .collect())
+}
+
+async fn remove_passkey(app: &App, user_id: &str, passkey_id: &str) -> Result<(), ApiError> {
+    api_json(
+        app,
+        reqwest::Method::DELETE,
+        &format!("{}/v2/users/{}/passkeys/{}", app.cfg.zitadel.api, user_id, passkey_id),
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
 /// One JSON call to ZITADEL with the instance Host header and the login client
 /// token; any non-2xx becomes an `ApiError` carrying ZITADEL's own message.
 async fn api_json(
@@ -728,6 +794,9 @@ async fn api_json(
         .header(header::HOST, &app.cfg.zitadel.host_header);
     if let Some((token, body)) = body {
         req = req.bearer_auth(token).json(&body);
+    } else if let Some(token) = app.token() {
+        // Bodyless calls (passkey removal) authenticate with the same PAT.
+        req = req.bearer_auth(token);
     }
     let res = req
         .send()
@@ -894,6 +963,22 @@ async fn icon() -> impl IntoResponse {
     )
 }
 
+/// `GET /.well-known/assetlinks.json`: the Digital Asset Links statement that
+/// binds the capi Android app (`com.marcpartensky.capi`, signed by the
+/// long-lived capi key) to this domain. Android checks it before the app's
+/// WebView may create or use a passkey for this relying party in-app; without
+/// it the WebView has no `PublicKeyCredential` and the enrollment can only
+/// happen in a real browser.
+async fn assetlinks() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        r#"[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.marcpartensky.capi","sha256_cert_fingerprints":["A1:34:D1:B1:60:1C:B0:EA:A4:48:74:32:36:D2:E5:84:71:B4:85:EB:3B:DB:74:CF:AD:54:8B:08:3E:97:0C:E2"]}}]"#,
+    )
+}
+
 /// `GET /whoami`: the login name behind this browser's SSO cookie, so an app of
 /// the infra can greet the person instead of the device.
 ///
@@ -930,6 +1015,26 @@ async fn whoami(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     res
 }
 
+/// CORS headers for the cross-subdomain JSON answers (`/whoami`,
+/// `/passkeys/list`): the origin is echoed only for a door of this infra,
+/// never a wildcard, because the call carries credentials.
+fn cors_json(headers: &HeaderMap, value: Value) -> Response {
+    let mut res = Json(value).into_response();
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    if let Some(origin) = origin.filter(|o| allowed_origin(o)) {
+        if let Ok(value) = HeaderValue::from_str(origin) {
+            let h = res.headers_mut();
+            h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
+            );
+            h.insert(header::VARY, HeaderValue::from_static("Origin"));
+        }
+    }
+    res
+}
+
 /// Any door of marc's infra, plus a loopback port for the render tests. A
 /// third-party site gets no CORS header, and its request would carry no cookie
 /// anyway (SameSite=Lax).
@@ -944,14 +1049,24 @@ fn allowed_origin(origin: &str) -> bool {
         || host == "127.0.0.1"
 }
 
-/// The account behind a stored session: `loginName` from the session's own
-/// factors. The login client may read the sessions it created, which is exactly
-/// what this needs.
-async fn session_login_name(app: &App, session: &Session) -> Option<String> {
+/// The signed-in account behind a stored session: who ZITADEL verified, in
+/// the session's own factors. The user id is what the passkey management
+/// endpoints need; a page never supplies it, it is read off the cookie here.
+struct SessionIdentity {
+    user_id: String,
+    login: String,
+    display: String,
+}
+
+fn cookie_session(headers: &HeaderMap) -> Option<Session> {
+    cookie_value(headers, COOKIE_NAME).and_then(|c| split_session_cookie(&c))
+}
+
+async fn session_identity(app: &App, session: &Session) -> Option<SessionIdentity> {
     let token = match app.token() {
         Some(token) => token,
         None => {
-            warn!("whoami has no login client token");
+            warn!("session identity has no login client token");
             return None;
         }
     };
@@ -969,31 +1084,41 @@ async fn session_login_name(app: &App, session: &Session) -> Option<String> {
     {
         Ok(res) => res,
         Err(e) => {
-            warn!(error = %e, "whoami cannot reach the session API");
+            warn!(error = %e, "session identity cannot reach the session API");
             return None;
         }
     };
     let status = res.status();
     let text = res.text().await.unwrap_or_default();
     if !status.is_success() {
-        warn!(%status, body = %text, "whoami session read refused");
+        warn!(%status, body = %text, "session identity read refused");
         return None;
     }
     let v: Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => {
-            warn!(error = %e, body = %text, "whoami session body is not JSON");
+            warn!(error = %e, body = %text, "session identity body is not JSON");
             return None;
         }
     };
-    let login = v
-        .pointer("/session/factors/user/loginName")
-        .and_then(|x| x.as_str())
-        .map(|s| s.to_string());
-    if login.is_none() {
-        warn!(body = %text, "whoami session has no login name");
+    let user = v.pointer("/session/factors/user")?;
+    let identity = SessionIdentity {
+        user_id: user.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+        login: user.get("loginName").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+        display: user.get("displayName").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+    };
+    if identity.user_id.is_empty() || identity.login.is_empty() {
+        warn!(body = %text, "session has no verified user");
+        return None;
     }
-    login
+    Some(identity)
+}
+
+/// The account behind a stored session: `loginName` from the session's own
+/// factors. The login client may read the sessions it created, which is exactly
+/// what this needs.
+async fn session_login_name(app: &App, session: &Session) -> Option<String> {
+    session_identity(app, session).await.map(|identity| identity.login)
 }
 
 /// Landing page when no auth request is given.
@@ -1335,6 +1460,210 @@ async fn register_finish(
     }
 }
 
+/// The signed-in identity behind this request's cookie, if any. Every
+/// passkey management handler goes through here: the user id comes from the
+/// session ZITADEL verified, never from the request body.
+async fn request_identity(app: &App, headers: &HeaderMap) -> Option<SessionIdentity> {
+    let session = cookie_session(headers)?;
+    session_identity(app, &session).await
+}
+
+#[derive(Debug, Deserialize)]
+struct PasskeysAuthForm {
+    login_name: String,
+    password: String,
+}
+
+/// `POST /passkeys/auth`: password sign-in scoped to this page. It mints the
+/// same `zaccount_session` cookie as `/login`, so a browser that lands here
+/// signed out can manage its passkeys without going through an app first.
+async fn passkeys_auth(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Form(form): Form<PasskeysAuthForm>,
+) -> Response {
+    let l = lang_for(&app, &headers).await;
+    match authenticate(&app, &form.login_name, &form.password).await {
+        Ok(session) => {
+            let mut res = redirect("/passkeys");
+            set_session_cookie(&mut res, &session);
+            res
+        }
+        Err(e) => {
+            warn!(status = e.status, id = %e.error_id, message = %e.message, "passkeys page sign-in refused");
+            Html(view::passkeys_page(
+                l,
+                &app.cfg.brand,
+                &app.cfg.home_url,
+                None,
+                &[],
+                Some(view::Message::Error(view::bad_credentials(l))),
+            ))
+            .into_response()
+        }
+    }
+}
+
+/// `GET /passkeys`: the management page — every enrolled passkey, add another
+/// (several are allowed), remove one. Signed out, it shows the password form.
+async fn passkeys_page_handler(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Response {
+    let l = lang_for(&app, &headers).await;
+    let Some(identity) = request_identity(&app, &headers).await else {
+        return Html(view::passkeys_page(
+            l,
+            &app.cfg.brand,
+            &app.cfg.home_url,
+            None,
+            &[],
+            None,
+        ))
+        .into_response();
+    };
+    let passkeys = match list_passkeys(&app, &identity.user_id).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            error!(status = e.status, id = %e.error_id, message = %e.message, "passkeys list failed");
+            Vec::new()
+        }
+    };
+    Html(view::passkeys_page(
+        l,
+        &app.cfg.brand,
+        &app.cfg.home_url,
+        Some((identity.login.clone(), identity.display.clone())),
+        &passkeys,
+        None,
+    ))
+    .into_response()
+}
+
+/// `GET /passkeys/list`: the same list as JSON, for the launcher's account
+/// menu (another subdomain, credentials included). Never an error status: a
+/// signed-out browser answers `authenticated: false`, like `/whoami`.
+async fn passkeys_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Some(identity) = request_identity(&app, &headers).await else {
+        return cors_json(
+            &headers,
+            serde_json::json!({ "authenticated": false, "login": "", "passkeys": [] }),
+        );
+    };
+    let (passkeys, error) = match list_passkeys(&app, &identity.user_id).await {
+        Ok(rows) => (rows, String::new()),
+        Err(e) => {
+            error!(status = e.status, id = %e.error_id, message = %e.message, "passkeys list failed");
+            (Vec::new(), e.message)
+        }
+    };
+    cors_json(
+        &headers,
+        serde_json::json!({
+            "authenticated": true,
+            "login": identity.login,
+            "display": identity.display,
+            "passkeys": passkeys,
+            "error": error,
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PasskeyRemoveForm {
+    passkey_id: String,
+}
+
+async fn passkeys_remove(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Form(form): Form<PasskeyRemoveForm>,
+) -> Response {
+    let Some(identity) = request_identity(&app, &headers).await else {
+        return Json(serde_json::json!({ "status": "out" })).into_response();
+    };
+    if form.passkey_id.trim().is_empty() {
+        return Json(serde_json::json!({ "status": "error" })).into_response();
+    }
+    match remove_passkey(&app, &identity.user_id, form.passkey_id.trim()).await {
+        Ok(()) => {
+            info!(passkey = %form.passkey_id, "passkey: removed");
+            Json(serde_json::json!({ "status": "ok" })).into_response()
+        }
+        Err(e) => {
+            warn!(status = e.status, id = %e.error_id, message = %e.message, "passkey removal refused");
+            Json(serde_json::json!({ "status": "error" })).into_response()
+        }
+    }
+}
+
+/// `POST /passkeys/register/begin`: start enrolling one more passkey for the
+/// signed-in account. The registration code is minted and consumed inside
+/// this process; the page only ever sees the creation options.
+async fn passkeys_register_begin(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(identity) = request_identity(&app, &headers).await else {
+        return Json(serde_json::json!({ "status": "out" })).into_response();
+    };
+    let started = async {
+        let (code_id, code) = create_passkey_registration_code(&app, &identity.user_id).await?;
+        begin_passkey_registration(&app, &identity.user_id, &code_id, &code).await
+    }
+    .await;
+    match started {
+        Ok((passkey_id, options)) => {
+            info!(passkey = %passkey_id, "passkey: registration started (signed-in)");
+            Json(serde_json::json!({
+                "status": "ok",
+                "passkeyId": passkey_id,
+                "options": options,
+            }))
+            .into_response()
+        }
+        Err(e) => {
+            warn!(status = e.status, id = %e.error_id, message = %e.message, "passkey registration refused");
+            Json(serde_json::json!({ "status": "error" })).into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PasskeyRegisterSessionFinishForm {
+    passkey_id: String,
+    name: String,
+    credential: String,
+}
+
+async fn passkeys_register_finish(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Form(form): Form<PasskeyRegisterSessionFinishForm>,
+) -> Response {
+    let Some(identity) = request_identity(&app, &headers).await else {
+        return Json(serde_json::json!({ "status": "out" })).into_response();
+    };
+    let name = form.name.trim();
+    let name = if name.is_empty() { "Passkey" } else { name };
+    let credential: Value = match serde_json::from_str(&form.credential) {
+        Ok(v) => v,
+        Err(_) => return Json(serde_json::json!({ "status": "error" })).into_response(),
+    };
+    match finish_passkey_registration(&app, &identity.user_id, &form.passkey_id, name, &credential).await {
+        Ok(()) => {
+            info!(passkey = %form.passkey_id, "passkey: registered (signed-in)");
+            Json(serde_json::json!({ "status": "ok" })).into_response()
+        }
+        Err(e) => {
+            warn!(status = e.status, id = %e.error_id, message = %e.message, "passkey verification refused");
+            Json(serde_json::json!({ "status": "error" })).into_response()
+        }
+    }
+}
+
 /// Clears the remembered session, so the next visit asks for a password again.
 ///
 /// Dropping the cookie is not enough on its own: the ZITADEL session behind it
@@ -1465,8 +1794,21 @@ async fn main() -> anyhow_like::Result<()> {
         .route("/passkey/register", get(register_page))
         .route("/passkey/register/begin", post(register_begin))
         .route("/passkey/register/finish", post(register_finish))
+        // Passkey management for a signed-in browser: list, add several,
+        // remove. The user id is read from the session cookie server-side.
+        .route("/passkeys", get(passkeys_page_handler))
+        .route("/passkeys/list", get(passkeys_list))
+        .route("/passkeys/auth", post(passkeys_auth))
+        .route("/passkeys/remove", post(passkeys_remove))
+        .route("/passkeys/register/begin", post(passkeys_register_begin))
+        .route("/passkeys/register/finish", post(passkeys_register_finish))
         .route("/healthz", get(healthz))
         .route("/icon.svg", get(icon))
+        // Digital Asset Links: binds the capi Android app to this domain, the
+        // association Android requires before its WebView may run WebAuthn
+        // (passkey creation and sign-in) for this relying party from inside
+        // the app. The package and fingerprint are the shipped capi signer.
+        .route("/.well-known/assetlinks.json", get(assetlinks))
         // Who the caller is, for the apps that greet them (see `whoami`).
         .route("/whoami", get(whoami))
         .with_state(app);
@@ -1492,6 +1834,7 @@ fn random_key() -> Vec<u8> {
 
 mod view {
     use super::Brand;
+    use serde_json::Value;
 
     pub enum Message {
         Error(&'static str),
@@ -1992,6 +2335,316 @@ const PK = {
   // unrequested prompt there is noise (and the policy may block it anyway).
   const standalone = (function () { try { return window.top === window.self; } catch (e) { return false; } })();
   if (standalone && remembered()) setTimeout(signIn, 250);
+})();
+"#;
+
+    /// Passkey management page (`/passkeys`): every passkey enrolled for the
+    /// signed-in account, add another one (ZITADEL allows several per user),
+    /// remove one. Signed out, the same page offers the password form that
+    /// mints the session cookie it then manages under.
+    pub fn passkeys_page(
+        l: &str,
+        brand: &Brand,
+        home: &str,
+        identity: Option<(String, String)>,
+        passkeys: &[Value],
+        message: Option<Message>,
+    ) -> String {
+        let fr = l == "fr";
+        let (title, sub_out, id_label, pw_label, submit, home_label) = if fr {
+            (
+                "Passkeys",
+                "Connecte-toi pour gérer les passkeys de ton compte. Plusieurs passkeys sont possibles : une par appareil.",
+                "Identifiant ou adresse mail",
+                "Mot de passe",
+                "Se connecter",
+                "Retour à l'accueil",
+            )
+        } else {
+            (
+                "Passkeys",
+                "Sign in to manage this account's passkeys. Several passkeys are allowed: one per device.",
+                "Username or email",
+                "Password",
+                "Sign in",
+                "Back to the home page",
+            )
+        };
+        let msg_html = match &message {
+            Some(Message::Error(m)) => {
+                format!(r#"<div class="msg error" role="alert">{}</div>"#, esc(m))
+            }
+            Some(Message::Info(m)) => {
+                format!(r#"<div class="msg info" role="status">{}</div>"#, esc(m))
+            }
+            None => String::new(),
+        };
+        let body = match &identity {
+            None => format!(
+                r#"<p class="sub">{sub_out}</p>
+    <form method="post" action="/passkeys/auth" autocomplete="on">
+      <div class="field">
+        <label for="login_name">{id_label}</label>
+        <input id="login_name" name="login_name" type="text" autocomplete="username webauthn"
+               autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">{pw_label}</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit">{submit}</button>
+    </form>"#,
+                sub_out = sub_out,
+                id_label = id_label,
+                pw_label = pw_label,
+                submit = submit,
+            ),
+            Some((login, display)) => {
+                let who = if display.trim().is_empty() { login.as_str() } else { display.as_str() };
+                let (signed_in, name_label, add_label, hint, empty_label, remove_label, confirm_label) = if fr {
+                    (
+                        "Connecté",
+                        "Nom de cet appareil (optionnel)",
+                        "Ajouter une passkey sur cet appareil",
+                        "Chaque appareil peut avoir sa passkey : ajoute-en une ici, puis une autre sur l'autre.",
+                        "Aucune passkey pour l'instant. Ajoute-en une ci-dessous.",
+                        "Retirer",
+                        "Confirmer le retrait",
+                    )
+                } else {
+                    (
+                        "Signed in",
+                        "Name of this device (optional)",
+                        "Add a passkey on this device",
+                        "Every device can carry its own passkey: add one here, then another on the other.",
+                        "No passkey yet. Add one below.",
+                        "Remove",
+                        "Confirm removal",
+                    )
+                };
+                let mut rows = String::new();
+                for row in passkeys {
+                    let id = row.get("id").and_then(|x| x.as_str()).unwrap_or_default();
+                    if id.is_empty() {
+                        continue;
+                    }
+                    let name = row.get("name").and_then(|x| x.as_str()).unwrap_or_default();
+                    let name = if name.trim().is_empty() { "Passkey" } else { name };
+                    let state = row.get("state").and_then(|x| x.as_str()).unwrap_or_default();
+                    let short: String = id.chars().take(10).collect();
+                    rows.push_str(&format!(
+                        r#"<li class="pk-row" data-id="{id}">
+      <span class="pk-name">{name}</span>
+      <span class="pk-meta mono">{short}…{state}</span>
+      <button type="button" class="secondary pk-remove" data-remove="{id}" data-label="{remove_label}" data-confirm="{confirm_label}">{remove_label}</button>
+    </li>"#,
+                        id = esc(id),
+                        name = esc(name),
+                        short = esc(&short),
+                        state = esc(state),
+                        remove_label = remove_label,
+                        confirm_label = confirm_label,
+                    ));
+                }
+                format!(
+                    r#"<p class="sub">{signed_in} : <strong>{who}</strong></p>
+    {msg_html}
+    <div id="pk-note" class="msg info" role="status" hidden></div>
+    <ul id="pk-list" class="pk-list">{rows}</ul>
+    <p id="pk-empty" class="sub"{empty_hidden}>{empty_label}</p>
+    <div class="sep"></div>
+    <div class="field">
+      <label for="pk_name">{name_label}</label>
+      <input id="pk_name" type="text" maxlength="60" autocomplete="off" spellcheck="false"
+             placeholder="MacBook Touch ID, Pixel, YubiKey…">
+    </div>
+    <button type="button" id="pk-add" class="passkey">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2a5 5 0 0 0-5 5v2"/><path d="M17 9V7A5 5 0 0 0 12 2"/>
+        <path d="M3 11h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><circle cx="12" cy="16" r="2"/>
+      </svg>
+      <span>{add_label}</span>
+    </button>
+    <p class="hint">{hint}</p>"#,
+                    signed_in = signed_in,
+                    who = esc(who),
+                    msg_html = msg_html,
+                    rows = rows,
+                    empty_hidden = if passkeys.is_empty() { "" } else { " hidden" },
+                    empty_label = empty_label,
+                    name_label = name_label,
+                    add_label = add_label,
+                    hint = hint,
+                )
+            }
+        };
+        let script = if identity.is_some() { MANAGE_BODY } else { "" };
+        format!(
+            r##"<!doctype html>
+<html lang="{l}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<title>{title} · {brand_title}</title>
+<style>
+{style}
+{extra_style}
+</style>
+</head>
+<body>
+  <main class="card">
+    <img class="logo" src="/icon.svg" width="44" height="44" alt="">
+    <h1>{title}</h1>
+    {body}
+    <div class="foot"><a class="alt" href="{home}">{home_label}</a></div>
+  </main>
+  {viewport_script}
+  <script>{helpers}</script>
+  <script>{script}</script>
+</body>
+</html>"##,
+            l = l,
+            style = STYLE,
+            extra_style = r#"
+  .card { max-width: 540px; }
+  .pk-list { list-style:none; margin:0 0 6px; padding:0; }
+  .pk-row { display:flex; align-items:center; gap:10px; padding:10px 12px; margin-bottom:8px;
+    background:rgba(180,190,254,.07); border:1px solid rgba(69,71,90,.85); border-radius:9px; }
+  .pk-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:600; }
+  .pk-meta { font-size:11px; color:var(--overlay); white-space:nowrap; }
+  .pk-remove { width:auto; height:34px; margin:0; padding:0 12px; flex:none; font-size:12.5px; }
+  .pk-remove.arm { background:var(--red); color:#11111b; border-color:var(--red); }
+  .pk-remove:disabled { opacity:.55; }
+  .hint { margin:12px 0 0; font-size:12px; line-height:1.45; color:var(--overlay); text-align:center; }
+  #pk-note { margin:0 0 14px; }
+"#,
+            title = title,
+            brand_title = esc(&brand.title),
+            body = body,
+            home = esc(home),
+            home_label = home_label,
+            viewport_script = format!("<script>{}</script>", VIEWPORT_BODY),
+            helpers = PK_HELPERS,
+            script = script,
+        )
+    }
+
+    /// Management script for `/passkeys` (signed-in only): add a passkey on
+    /// this device, remove one with a two-tap confirm, refresh the list in
+    /// place. The ceremony again runs on this origin: the credential is
+    /// bound to this relying-party domain.
+    const MANAGE_BODY: &str = r#"
+(function () {
+  const listEl = document.getElementById('pk-list');
+  const emptyEl = document.getElementById('pk-empty');
+  const nameEl = document.getElementById('pk_name');
+  const addBtn = document.getElementById('pk-add');
+  const note = document.getElementById('pk-note');
+  if (!listEl) return;
+  function say(msg, kind) {
+    note.textContent = msg || '';
+    note.className = 'msg ' + (kind || 'info');
+    note.hidden = !msg;
+  }
+  function rowFor(pk) {
+    const li = document.createElement('li');
+    li.className = 'pk-row';
+    li.dataset.id = pk.id;
+    const name = document.createElement('span');
+    name.className = 'pk-name';
+    name.textContent = (pk.name || '').trim() || 'Passkey';
+    const meta = document.createElement('span');
+    meta.className = 'pk-meta mono';
+    meta.textContent = String(pk.id || '').slice(0, 10) + '…' + (pk.state || '');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary pk-remove';
+    btn.dataset.remove = pk.id;
+    btn.dataset.label = PK.t('Remove', 'Retirer');
+    btn.dataset.confirm = PK.t('Confirm removal', 'Confirmer le retrait');
+    btn.textContent = btn.dataset.label;
+    li.append(name, meta, btn);
+    return li;
+  }
+  function paint(rows) {
+    listEl.replaceChildren(...rows.map(rowFor));
+    if (emptyEl) emptyEl.hidden = rows.length > 0;
+  }
+  async function refresh() {
+    const r = await fetch('/passkeys/list', { credentials: 'same-origin', cache: 'no-store' });
+    const body = await r.json().catch(() => null);
+    if (!body || !body.authenticated) { location.reload(); return; }
+    paint(Array.isArray(body.passkeys) ? body.passkeys : []);
+  }
+  // Remove: first tap arms the button, second tap deletes. No modal.
+  listEl.addEventListener('click', async function (e) {
+    const btn = e.target.closest('[data-remove]');
+    if (!btn || btn.disabled) return;
+    if (!btn.classList.contains('arm')) {
+      btn.classList.add('arm');
+      btn.textContent = btn.dataset.confirm || btn.textContent;
+      setTimeout(function () {
+        btn.classList.remove('arm');
+        btn.textContent = btn.dataset.label || btn.textContent;
+      }, 4000);
+      return;
+    }
+    btn.disabled = true;
+    say(PK.t('Removing…', 'Retrait…'), 'info');
+    try {
+      const done = await PK.post('/passkeys/remove', { passkeyId: btn.dataset.remove });
+      if (done.status === 'ok') { say(PK.t('Passkey removed.', 'Passkey retirée.'), 'info'); await refresh(); }
+      else if (done.status === 'out') { location.reload(); }
+      else { say(PK.t('Removal refused.', 'Retrait refusé.'), 'error'); btn.disabled = false; }
+    } catch (err) {
+      say(PK.t('Removal refused.', 'Retrait refusé.'), 'error');
+      btn.disabled = false;
+    }
+  });
+  addBtn.addEventListener('click', async function () {
+    if (!window.PublicKeyCredential) {
+      say(PK.t('This browser cannot create passkeys. Try Chrome or Safari on this device.',
+               'Ce navigateur ne crée pas de passkeys. Essaie Chrome ou Safari sur cet appareil.'), 'error');
+      return;
+    }
+    addBtn.disabled = true;
+    say(PK.t('Waiting for the authenticator…', 'En attente de l\'authentificateur…'), 'info');
+    try {
+      const begin = await PK.post('/passkeys/register/begin', {});
+      if (begin.status === 'out') { location.reload(); return; }
+      if (begin.status !== 'ok') {
+        say(PK.t('Could not start the registration.', 'Impossible de démarrer l\'enregistrement.'), 'error');
+        return;
+      }
+      const cred = await navigator.credentials.create({ publicKey: PK.creation(begin.options) });
+      say(PK.t('Verifying…', 'Vérification…'), 'info');
+      const done = await PK.post('/passkeys/register/finish', {
+        passkeyId: begin.passkeyId,
+        name: (nameEl.value || '').trim(),
+        credential: JSON.stringify(PK.attestation(cred))
+      });
+      if (done.status === 'out') { location.reload(); return; }
+      if (done.status !== 'ok') {
+        say(PK.t('ZITADEL refused this passkey.', 'ZITADEL a refusé cette passkey.'), 'error');
+        return;
+      }
+      nameEl.value = '';
+      say(PK.t('Passkey added on this device.', 'Passkey ajoutée sur cet appareil.'), 'info');
+      await refresh();
+    } catch (e) {
+      if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) {
+        say(PK.t('Cancelled.', 'Annulé.'), 'info');
+      } else {
+        say(PK.t('Passkey error: ', 'Erreur passkey : ') + (e && e.message ? e.message : e), 'error');
+      }
+    } finally {
+      addBtn.disabled = false;
+    }
+  });
 })();
 "#;
 

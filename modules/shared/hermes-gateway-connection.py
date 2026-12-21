@@ -33,6 +33,21 @@ is the browser sign-in path: the gate on this gateway is engaged
 NOT accepted, only the session cookie. Sign in once per device; the cookie
 refreshes for 30 days.
 
+``--native-signin-env-file`` (oauth only): keep that sign-in declaratively.
+A fresh Linux install has a correct registry but NO
+``gateway-connection-tokens.json`` at all, and the app then loops on "you are
+not signed in" although DNS/TLS to the intra gateway are fine (measured on
+the laptop, 20/12/2026). When the token store holds no usable entry for this
+connection id -- or only an expired access token whose refresh is refused --
+the script runs the gateway's own native PKCE flow with the ``basic``
+provider (authorize on ``--public-url``, password-login, code, token, one
+refresh to register the rotation) and writes the resulting pair. The
+authorize step MUST use the public host: the intra door 302s there without
+setting the PKCE cookie, so the pending flow would lose its state. When a
+valid entry exists the script does nothing: the app owns its sliding
+refresh. Never copy another machine's token store instead: its refresh
+rotates, and two apps sharing one refresh disconnect each other.
+
 Usage: hermes-gateway-connection.py --store PATH --url URL [--label NAME]
        [--id ID] [--auth-mode oauth|token] [--dry-run]
        [--prune] [--profiles PATH ...] [--extra PATH ...]
@@ -46,9 +61,17 @@ exists and never created. ``--profiles`` is an ``active-profile.json`` whose
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import http.cookiejar
 import json
 import os
+import secrets
 import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 LOCAL_ID = "local"
@@ -73,12 +96,14 @@ def load(path: Path) -> tuple[dict, bool]:
     return doc, True
 
 
-def ensure(doc: dict, *, url: str, label: str, entry_id: str, auth_mode: str) -> bool:
+def ensure(doc: dict, *, url: str, label: str, entry_id: str, auth_mode: str,
+           set_primary: bool = True, token: str = "") -> bool:
     connections = doc["connections"]
     # The local entry is app-managed but mandatory; keep the app's own label.
     if not any(c.get("kind") == "local" for c in connections if isinstance(c, dict)):
         connections.insert(0, {"id": LOCAL_ID, "kind": "local", "label": DEFAULT_LOCAL_LABEL})
     target = normalize_url(url).lower()
+    created = False
     match = next(
         (
             c
@@ -98,16 +123,23 @@ def ensure(doc: dict, *, url: str, label: str, entry_id: str, auth_mode: str) ->
         match = {"id": entry_id, "kind": "remote", "label": label,
                  "url": normalize_url(url), "authMode": auth_mode}
         connections.append(match)
+        created = True
     wanted = {"label": label, "url": normalize_url(url), "authMode": auth_mode}
-    changed = False
+    if token:
+        # Token-kind session tokens live on the registry entry itself, as a
+        # secret envelope (the Desktop re-encrypts it on save when the OS
+        # keychain is available; plain is accepted on read).
+        wanted["token"] = {"encoding": "plain", "value": token}
+    changed = created
     for key, value in wanted.items():
         if match.get(key) != value:
             match[key] = value
             changed = True
-    for key, value in (("primary", match["id"]), ("launchMode", "primary")):
-        if doc.get(key) != value:
-            doc[key] = value
-            changed = True
+    if set_primary:
+        for key, value in (("primary", match["id"]), ("launchMode", "primary")):
+            if doc.get(key) != value:
+                doc[key] = value
+                changed = True
     return changed
 
 
@@ -131,14 +163,16 @@ def store(path: Path, doc: dict, *, existed: bool) -> None:
         raise
 
 
-def prune_foreign(doc: dict, *, url: str) -> list[str]:
+def prune_foreign(doc: dict, *, url: str, keep_urls: list[str] | None = None) -> list[str]:
     """Drop every connection that is neither ``local`` nor the target URL.
 
     Returns the removed ids. The app spawns one remote ``hermes serve
     --isolated`` per connection it remembers, so anything else here is a second
     agent (and the window may sit on it instead of the gateway).
     """
-    target = normalize_url(url).lower()
+    targets = {normalize_url(url).lower()} | {
+        normalize_url(u).lower() for u in (keep_urls or [])
+    }
     kept: list = []
     removed: list[str] = []
     for entry in doc["connections"]:
@@ -146,7 +180,7 @@ def prune_foreign(doc: dict, *, url: str) -> list[str]:
             continue
         same = (
             entry.get("kind") in ("remote", "cloud")
-            and normalize_url(str(entry.get("url", ""))).lower() == target
+            and normalize_url(str(entry.get("url", ""))).lower() in targets
         )
         if entry.get("kind") == "local" or same:
             kept.append(entry)
@@ -203,6 +237,220 @@ def prune_profiles(path: Path, live_ids: set[str], *, dry_run: bool = False) -> 
     return orphans
 
 
+def load_token_env(path: Path) -> str:
+    """Read HERMES_SERVE_TOKEN from a KEY=VALUE env file (never logged)."""
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("HERMES_SERVE_TOKEN="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    raise ValueError(f"{path} has no HERMES_SERVE_TOKEN")
+
+
+def seed_token_store(store_path: Path, entry_id: str, token: str, url: str) -> None:
+    """Write tokens[entry_id].accessToken in gateway-connection-tokens.json.
+
+    The Desktop refuses to connect a token-auth machine until a token is
+    saved for it (fleet-roster), so the registry entry alone is not enough.
+    """
+    if store_path.exists():
+        doc = json.loads(store_path.read_text())
+        if not isinstance(doc, dict):
+            raise ValueError(f"{store_path} is not a JSON object")
+    else:
+        doc = {"version": 1, "revision": 0, "tokens": {}, "unbound": {}, "undecrypted": {}}
+    tokens = doc.setdefault("tokens", {})
+    entry = tokens.get(entry_id)
+    if not isinstance(entry, dict):
+        entry = {
+            "refreshToken": "",
+            "expiresAt": 4102444800000,
+            "provider": "",
+            "userId": "",
+            "baseUrl": url,
+        }
+        tokens[entry_id] = entry
+    entry["accessToken"] = token
+    if isinstance(doc.get("revision"), int):
+        doc["revision"] += 1
+    store(store_path, doc, existed=store_path.exists())
+
+
+def load_basic_auth_env(path: Path) -> tuple[str, str]:
+    """(username, password) from a KEY=VALUE env file (never logged).
+
+    Accepts the gateway's `HERMES_DASHBOARD_BASIC_AUTH_*` names (the merged
+    `hermes_env` sops secret) and the bare `BASIC_AUTH_*` ones.
+    """
+    values: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    for names in (
+        ("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"),
+        ("BASIC_AUTH_USERNAME", "BASIC_AUTH_PASSWORD"),
+    ):
+        username, password = values.get(names[0], ""), values.get(names[1], "")
+        if username and password:
+            return username, password
+    raise ValueError(f"{path} holds no basic-auth username/password")
+
+
+def _native_request(opener, method: str, url: str, body: dict | None = None,
+                    headers: dict | None = None) -> tuple[int, object]:
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    if body is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with opener.open(request, timeout=20) as response:
+            raw = response.read().decode(errors="replace")
+            status = response.status
+    except urllib.error.HTTPError as error:
+        raw = error.read().decode(errors="replace")
+        status = error.code
+    try:
+        return status, json.loads(raw) if raw else None
+    except ValueError:
+        return status, None
+
+
+def write_native_entry(token_store: Path, entry_id: str, payload: dict,
+                       *, base_url: str, user_id: str) -> None:
+    """Store one native sign-in pair in gateway-connection-tokens.json."""
+    if token_store.exists():
+        doc = json.loads(token_store.read_text())
+        if not isinstance(doc, dict):
+            raise ValueError(f"{token_store} is not a JSON object")
+    else:
+        doc = {"version": 1, "revision": 0, "tokens": {}, "unbound": {}, "undecrypted": {}}
+    tokens = doc.setdefault("tokens", {})
+    if not isinstance(tokens, dict):
+        raise ValueError(f"{token_store} has no tokens object")
+    tokens[entry_id] = {
+        "accessToken": payload["access_token"],
+        "refreshToken": payload.get("refresh_token", ""),
+        "expiresAt": int(payload["expires_at"]),
+        "provider": payload.get("provider", "basic"),
+        "userId": payload.get("user_id") or user_id,
+        "baseUrl": normalize_url(base_url),
+    }
+    store(token_store, doc, existed=token_store.exists())
+
+
+def native_signin(env_file: Path, *, public_url: str, gateway_url: str,
+                  entry_id: str, token_store: Path, dry_run: bool = False) -> int:
+    """Keep a native (basic provider) sign-in for this connection id.
+
+    No-op when the token store already holds a live entry (the app rotates
+    it itself); refreshes an expired one once; otherwise runs the gateway's
+    native PKCE password flow and stores the fresh pair. Returns 0 on
+    success/skip, 1 when the sign-in could not be established -- activation
+    wraps the call in `|| true`, the next activation retries.
+    """
+    username = password = ""
+    existing: dict = {}
+    try:
+        if token_store.exists():
+            doc = json.loads(token_store.read_text())
+            if isinstance(doc, dict) and isinstance(doc.get("tokens"), dict):
+                entry = doc["tokens"].get(entry_id)
+                if isinstance(entry, dict):
+                    existing = entry
+    except (OSError, ValueError):
+        existing = {}
+    expires_at = existing.get("expiresAt")
+    if (existing.get("accessToken") and existing.get("refreshToken")
+            and isinstance(expires_at, int) and expires_at > int(time.time()) + 60):
+        print(f"hermes-connection: token store already signed in for {entry_id} "
+              f"(provider {existing.get('provider', '?')})")
+        return 0
+    if dry_run:
+        print(f"hermes-connection: would sign in natively for {entry_id} "
+              f"via {normalize_url(public_url)}")
+        return 0
+    try:
+        username, password = load_basic_auth_env(env_file)
+    except (OSError, ValueError) as error:
+        print(f"hermes-connection: native sign-in skipped ({error})")
+        return 1
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener.addheaders = [("User-Agent", "hermes-gateway-connection")]
+    public = normalize_url(public_url)
+    gateway = normalize_url(gateway_url)
+    try:
+        # An expired access token with a live refresh: rotate it in place.
+        refresh_old = existing.get("refreshToken") or ""
+        if refresh_old:
+            status, payload = _native_request(
+                opener, "POST", f"{gateway}/auth/native/refresh",
+                {"refresh_token": refresh_old,
+                 "provider": existing.get("provider") or "basic"})
+            if status == 200 and isinstance(payload, dict) and payload.get("access_token"):
+                write_native_entry(token_store, entry_id, payload, base_url=gateway,
+                                   user_id=str(existing.get("userId", username)))
+                print(f"hermes-connection: refreshed native sign-in for {entry_id}")
+                return 0
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        state = secrets.token_urlsafe(24)
+        query = urllib.parse.urlencode({
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "redirect_uri": "http://127.0.0.1:8765/callback",
+            "state": state,
+            "provider": "basic",
+        })
+        status, _ = _native_request(opener, "GET", f"{public}/auth/native/authorize?{query}")
+        if status != 200:
+            print(f"hermes-connection: native authorize returned HTTP {status}")
+            return 1
+        status, payload = _native_request(
+            opener, "POST", f"{public}/auth/password-login",
+            {"provider": "basic", "username": username, "password": password})
+        if status != 200 or not isinstance(payload, dict) or not payload.get("next"):
+            print(f"hermes-connection: password-login returned HTTP {status}")
+            return 1
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(payload["next"]).query)
+        code = params.get("code", [""])[0]
+        if not code or params.get("state", [""])[0] != state:
+            print("hermes-connection: native callback missing code/state")
+            return 1
+        status, payload = _native_request(
+            opener, "POST", f"{gateway}/auth/native/token",
+            {"code": code, "code_verifier": verifier})
+        if status != 200 or not isinstance(payload, dict) or not payload.get("access_token"):
+            print(f"hermes-connection: native token exchange returned HTTP {status}")
+            return 1
+        # The bearer must work alone on the intra door, and one refresh
+        # registers the rotation with the gateway before the app sees it.
+        status, me = _native_request(
+            opener, "GET", f"{gateway}/api/auth/me",
+            headers={"Authorization": f"Bearer {payload['access_token']}"})
+        if status != 200:
+            print(f"hermes-connection: native bearer refused by {gateway} (HTTP {status})")
+            return 1
+        user_id = str(me.get("user_id", username)) if isinstance(me, dict) else username
+        if payload.get("refresh_token"):
+            status, refreshed = _native_request(
+                opener, "POST", f"{gateway}/auth/native/refresh",
+                {"refresh_token": payload["refresh_token"],
+                 "provider": payload.get("provider", "basic")})
+            if status == 200 and isinstance(refreshed, dict) and refreshed.get("access_token"):
+                payload = refreshed
+        write_native_entry(token_store, entry_id, payload, base_url=gateway,
+                           user_id=user_id)
+        print(f"hermes-connection: signed in natively for {entry_id} "
+              f"(provider {payload.get('provider', 'basic')})")
+        return 0
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+        print(f"hermes-connection: native sign-in failed ({type(error).__name__})")
+        return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", required=True)
@@ -211,6 +459,18 @@ def main() -> int:
     parser.add_argument("--id", default="hermes-intra")
     parser.add_argument("--auth-mode", default="oauth", choices=("oauth", "token"))
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--no-primary",
+        action="store_true",
+        help="seed this connection without taking over primary/launchMode",
+    )
+    parser.add_argument(
+        "--keep-url",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="extra URL that --prune must keep (repeatable)",
+    )
     parser.add_argument(
         "--prune",
         action="store_true",
@@ -231,6 +491,33 @@ def main() -> int:
         metavar="PATH",
         help="second registry to prune when it exists (repeatable, never created)",
     )
+    parser.add_argument(
+        "--token-env-file",
+        default="",
+        metavar="PATH",
+        help="env file holding HERMES_SERVE_TOKEN; also seeds the Desktop "
+        "session-token store for this connection id",
+    )
+    parser.add_argument(
+        "--token-store",
+        default="",
+        metavar="PATH",
+        help="gateway-connection-tokens.json path (default: sibling of --store)",
+    )
+    parser.add_argument(
+        "--native-signin-env-file",
+        default="",
+        metavar="PATH",
+        help="env file holding the gateway basic-auth credentials; keeps a "
+        "native sign-in for this connection (oauth mode only)",
+    )
+    parser.add_argument(
+        "--public-url",
+        default="",
+        metavar="URL",
+        help="public gateway URL the native authorize step must run on "
+        "(the intra door 302s there without setting the PKCE cookie)",
+    )
     args = parser.parse_args()
 
     path = Path(os.path.expanduser(args.store))
@@ -242,11 +529,58 @@ def main() -> int:
         # every connection marc created in the UI.
         print(f"hermes-connection: {path} unreadable ({error}); left untouched")
         return 1
-    changed = ensure(doc, url=args.url, label=args.label, entry_id=args.id, auth_mode=args.auth_mode)
+    session_token = ""
+    if args.token_env_file:
+        try:
+            session_token = load_token_env(Path(os.path.expanduser(args.token_env_file)))
+        except (OSError, ValueError) as error:
+            print(f"hermes-connection: token store left untouched ({error})")
+            return 1
+    changed = ensure(doc, url=args.url, label=args.label, entry_id=args.id, auth_mode=args.auth_mode,
+                   set_primary=not args.no_primary, token=session_token)
+    if args.token_env_file and args.auth_mode != "token" and not args.dry_run:
+        token_store = (
+            Path(os.path.expanduser(args.token_store))
+            if args.token_store
+            else path.parent / "gateway-connection-tokens.json"
+        )
+        try:
+            seed_token_store(token_store, args.id, session_token, args.url)
+        except (OSError, ValueError) as error:
+            print(f"hermes-connection: token store left untouched ({error})")
+            return 1
+    if args.native_signin_env_file and args.auth_mode != "token" and not args.no_primary:
+        token_store = (
+            Path(os.path.expanduser(args.token_store))
+            if args.token_store
+            else path.parent / "gateway-connection-tokens.json"
+        )
+        # The token store is keyed by the FINAL registry id (ensure may have
+        # suffixed it on a collision): resolve it by URL like the app does.
+        resolved_id = next(
+            (
+                str(c.get("id", args.id))
+                for c in doc["connections"]
+                if isinstance(c, dict)
+                and normalize_url(str(c.get("url", ""))).lower()
+                == normalize_url(args.url).lower()
+            ),
+            args.id,
+        )
+        rc = native_signin(
+            Path(os.path.expanduser(args.native_signin_env_file)),
+            public_url=args.public_url or args.url,
+            gateway_url=args.url,
+            entry_id=resolved_id,
+            token_store=token_store,
+            dry_run=args.dry_run,
+        )
+        if rc != 0:
+            return rc
     removed: list[str] = []
     extras: list[tuple[Path, dict, bool, list[str]]] = []
     if args.prune:
-        removed = prune_foreign(doc, url=args.url)
+        removed = prune_foreign(doc, url=args.url, keep_urls=args.keep_url)
         for raw_path in args.extra:
             extra_path = Path(os.path.expanduser(raw_path))
             if extra_path == path:
@@ -265,7 +599,7 @@ def main() -> int:
                 entry_id=args.id,
                 auth_mode=args.auth_mode,
             )
-            extra_removed = prune_foreign(extra_doc, url=args.url)
+            extra_removed = prune_foreign(extra_doc, url=args.url, keep_urls=args.keep_url)
             if extra_removed or extra_changed:
                 extras.append((extra_path, extra_doc, extra_existed, extra_removed))
                 removed.extend(extra_removed)

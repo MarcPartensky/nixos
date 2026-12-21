@@ -47,6 +47,11 @@
   # state cookie there and the callback lands on the public host, which reads as
   # "log me in again". The tile opens the public domain.
   aivault = "http://100.64.0.4:9167";
+  # Arr (services.arr, own repo /home/marc/git/arr): the phone front for
+  # Radarr and Sonarr. Public door arr.marcpartensky.com is behind the
+  # Pangolin SSO; this twin is the loopback name the capi radarr/sonarr
+  # tiles frame (no SSO hop on the mesh).
+  arr = "http://127.0.0.1:9163";
   beef = "http://127.0.0.1:3010";                    # beef (browser exploit lab)
   # Bookshelf (services/bookshelf, k3s pod, on demand): the maintained Readarr
   # revival. Public door books.marcpartensky.com goes through Sablier; this
@@ -91,6 +96,11 @@
   # pod, and it is the base the `hermes_gateway` adapter appends /v1/runs to.
   hermes-api = "http://127.0.0.1:8642";
   hermes-mobile = "http://127.0.0.1:9129";           # hermes mobile
+  # Hermes Rust desktop backend (hermes-serve, services/hermes-rust-serve):
+  # the Rust rebuild surface every Hermes Desktop seeds as `tower-rust`.
+  # Loopback behind this proxy; moving the backend to another mesh node
+  # (e.g. the laptop at 100.64.0.4) is this one line, no Desktop change.
+  hermes-rust = "http://127.0.0.1:9128";              # hermes-serve Rust
   # Homarr (services/dashboards/homarr.nix): k3s pod, on demand (Sablier group
   # `homarr`). The port is published by the portmap CNI, not a host listener.
   homarr = "http://127.0.0.1:7615";
@@ -139,8 +149,10 @@
   # with no round trip through the public edge.
   pangolin = "http://100.64.0.1:3002";
   # Paperclip (agent orchestration, services/paperclip). `paperclip` is also the
-  # short name of the Sablier door (frontedServices.paperclip).
-  paperclip = "http://127.0.0.1:3100";
+  # short name of the Sablier door (frontedServices.paperclip). Browser doors
+  # land on the nginx theme front (3102); the app on 3100 stays direct for
+  # loopback API callers.
+  paperclip = "http://127.0.0.1:3102";
   # Presence dashboard (services/presence, port 9143). Public name is behind
   # the Pangolin SSO gate; the twin serves the same page with no login hop, so
   # the capi tile can frame it on the mesh (entryTailnet).

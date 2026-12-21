@@ -137,8 +137,12 @@ in
         # locally by gotify-pont-provision (services/gotify-matrix).
         "MESH_DASHBOARD_GOTIFY_URL=https://gotify.marcpartensky.com"
         "MESH_DASHBOARD_GOTIFY_TOKEN_FILE=${gotifyTokenPath}"
-        # Cycles a node must miss before "offline" is published (anti-flap).
+        # Cycles a node must miss before "offline" can be published (anti-flap),
+        # and how long it must stay unreachable: 2 min tolerates the short
+        # flaps the mesh shows (a node back within about a minute pushes no
+        # offline/back-online pair of notifications).
         "MESH_DASHBOARD_DOWN_CONFIRM=2"
+        "MESH_DASHBOARD_DOWN_FOR=120"
         # The machine list, single source of the cards (roles, and the link
         # between a card and its tunnel alias). Passed as a file: JSON does
         # not survive systemd's Environment= parsing (quotes stripped).

@@ -40,6 +40,16 @@ let
       echo "chromium-hermes: skipping, this unit is for ${browserCfg.user}"
       exit 0
     fi
+    if [ -z "''${DISPLAY:-}" ] && [ -z "''${WAYLAND_DISPLAY:-}" ]; then
+      # No graphical session to talk to (e.g. the Deck in Game Mode, where
+      # the user manager has no DISPLAY): Chromium dies at ozone init after
+      # writing a fresh 4 MiB BrowserMetrics file, and Restart=on-failure
+      # turned that into a new metrics file every 5 s until the disk filled
+      # (2026-12-15, 179 GB). Exiting 0 makes systemd leave the unit alone
+      # until a desktop session (Plasma on the Deck) provides a display.
+      echo "chromium-hermes: skipping, no DISPLAY or WAYLAND_DISPLAY in this session"
+      exit 0
+    fi
     exec ${core.launcher}/bin/chromium-hermes
   '';
 in {

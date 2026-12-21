@@ -9,7 +9,7 @@
   stateDir = "/var/lib/bt-sink";
   recDir = "${stateDir}/rec";
   # marc has no hardcoded uid: the relay derives its runtime dir via id -u
-  binPath = lib.makeBinPath [pkgs.bluez pkgs.pipewire pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.systemd];
+  binPath = lib.makeBinPath [pkgs.bluez pkgs.pipewire pkgs.alsa-utils pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.systemd];
 
   # Root part: Bluetooth identity (Class of Device + name) and relay control.
   # Called via sudo only, cf. security.sudo.extraRules further down.
@@ -28,11 +28,15 @@
     }
     status() {
       echo "adapter   : $ADAPTER"
-      echo "class     : 0x$(printf '%06x' "$(get_class)")  (0x240418 = headset, 0x240414 = speaker)"
+      echo "class     : 0x$(printf '%06x' "$(get_class)")  (0x240404 = earbuds/wearable headset, 0x240418 = headphones)"
       echo "name      : $(get_alias)"
       echo "discoverable : $(busctl --system get-property org.bluez $PATH_OBJ org.bluez.Adapter1 Discoverable | cut -d' ' -f2)"
       echo "mode      : $(cat "$STATE/mode" 2>/dev/null || echo play)  (play | silent | replace:<file>)"
-      echo "relay     : $(systemctl is-active bt-sink-relay 2>/dev/null || true)  /  agent : $(systemctl is-active bt-sink-agent 2>/dev/null || true)"
+      echo "relay     : $(systemctl is-active bt-sink-relay 2>/dev/null || true)  /  agent : $(systemctl is-active bt-sink-agent 2>/dev/null || true)  /  hfp-relay : $(systemctl is-active bt-sink-hfp-relay 2>/dev/null || true)"
+      ${lib.optionalString cfg.hfpModem.enable ''
+        echo "hfp-modem : $(systemctl is-active bt-sink-hfp-modem 2>/dev/null || true)  (btsh hfpip_server --backend pw, 127.0.0.1:2230)"
+      ''}
+      echo "hfp-mode  : $(cat "$STATE/hfp-mode" 2>/dev/null || echo play)  (play | silent | replace:<file>)"
       echo "captures  : $(find "$STATE/rec" -name '*.raw' 2>/dev/null | wc -l) file(s) in $STATE/rec"
     }
 
@@ -43,6 +47,27 @@
           get_class > "$STATE/orig.class"
           get_alias > "$STATE/orig.alias"
         fi
+        # Public-address disguise (optional): if the tower sops secret
+        # exists, present its address. The AX200 only accepts a public
+        # address change while powered off; the mgmt index changes with
+        # the address, hence -i $ADAPTER everywhere and the retry loop.
+        if [ -s /run/secrets/bose_btsh_mac ]; then
+          if [ ! -f "$STATE/orig.addr" ]; then
+            hciconfig "$ADAPTER" 2>/dev/null | awk '/BD Address/{print $3}' > "$STATE/orig.addr" || true
+          fi
+          want=$(tr -d '\n' < /run/secrets/bose_btsh_mac)
+          btmgmt -i "$ADAPTER" power off || true
+          sleep 1
+          btmgmt -i "$ADAPTER" public-addr "$want" || true
+          cur=""
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            btmgmt -i "$ADAPTER" power on || true
+            sleep 1
+            cur=$(btmgmt info </dev/null 2>/dev/null | awk -v a="$ADAPTER:" '$0 ~ "^" a {f=1; next} f && /addr/ {print $2; exit}')
+            [ "$cur" = "$want" ] && break
+          done
+          echo "address applied: $cur (want $want)"
+        fi
         hciconfig "$ADAPTER" class ${cfg.class} 2>&1 | sed 's/^/hciconfig: /' || true
         sleep 1
         echo "class applied: 0x$(printf '%06x' "$(get_class)")"
@@ -50,7 +75,25 @@
         busctl --system set-property org.bluez $PATH_OBJ org.bluez.Adapter1 DiscoverableTimeout u 0
         busctl --system set-property org.bluez $PATH_OBJ org.bluez.Adapter1 Discoverable b true
         [ -s "$STATE/mode" ] || echo play > "$STATE/mode"
-        systemctl start bt-sink-agent bt-sink-relay
+        # The direct HFP modem owns the SCO in hfpModem mode; the HFP
+        # voice relay would compete for the same SCO link, so skip it.
+        systemctl start bt-sink-agent bt-sink-relay bt-sink-leadv${lib.optionalString (!cfg.hfpModem.enable) " bt-sink-hfp-relay"}${lib.optionalString cfg.hfpModem.enable " bt-sink-hfp-modem"}
+        # bluetoothd reverts HCI class changes to the class it loaded
+        # when the adapter (re)appeared; after an address change that is
+        # the firmware default, not main.conf. If our class did not
+        # stick, restart bluetoothd (re-reads main.conf Class), reapply
+        # and restart our units so they re-register.
+        want_class=$(printf %s "${cfg.class}" | sed 's/^0x0*/0x/')
+        cur_class=$(get_class | sed 's/^0x0*/0x/')
+        if [ "$cur_class" != "$want_class" ]; then
+          echo "class $cur_class did not stick, restarting bluetoothd..."
+          systemctl restart bluetooth.service || true
+          sleep 2
+          hciconfig "$ADAPTER" class ${cfg.class} 2>&1 | sed 's/^/hciconfig: /' || true
+          systemctl restart bt-sink-agent bt-sink-relay bt-sink-leadv${lib.optionalString (!cfg.hfpModem.enable) " bt-sink-hfp-relay"}${lib.optionalString cfg.hfpModem.enable " bt-sink-hfp-modem"} || true
+          sleep 2
+          busctl --system set-property org.bluez $PATH_OBJ org.bluez.Adapter1 Discoverable b true || true
+        fi
         status
         ;;
       off)
@@ -60,8 +103,22 @@
         fi
         busctl --system set-property org.bluez $PATH_OBJ org.bluez.Adapter1 Discoverable b false || true
         busctl --system set-property org.bluez $PATH_OBJ org.bluez.Adapter1 DiscoverableTimeout u 180 || true
-        systemctl stop bt-sink-relay bt-sink-agent || true
-        rm -f "$STATE/orig.class" "$STATE/orig.alias"
+        systemctl stop bt-sink-relay bt-sink-hfp-relay bt-sink-agent bt-sink-leadv${lib.optionalString cfg.hfpModem.enable " bt-sink-hfp-modem"} || true
+        if [ -s /run/secrets/tower_bt_addr ] && [ -f "$STATE/orig.addr" ]; then
+          want=$(tr -d '\n' < /run/secrets/tower_bt_addr)
+          btmgmt -i "$ADAPTER" power off || true
+          sleep 1
+          btmgmt -i "$ADAPTER" public-addr "$want" || true
+          cur=""
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            btmgmt -i "$ADAPTER" power on || true
+            sleep 1
+            cur=$(btmgmt info </dev/null 2>/dev/null | awk -v a="$ADAPTER:" '$0 ~ "^" a {f=1; next} f && /addr/ {print $2; exit}')
+            [ "$cur" = "$want" ] && break
+          done
+          echo "address restored: $cur (want $want)"
+        fi
+        rm -f "$STATE/orig.class" "$STATE/orig.alias" "$STATE/orig.addr"
         status
         ;;
       mode)
@@ -69,9 +126,14 @@
         echo "''${*:-play}" > "$STATE/mode"
         echo "mode = $(cat "$STATE/mode")"
         ;;
+      hfpmode)
+        shift
+        echo "''${*:-play}" > "$STATE/hfp-mode"
+        echo "hfp-mode = $(cat "$STATE/hfp-mode")"
+        ;;
       status) status ;;
       *)
-        echo "usage: bt-sink-root [on|off|status|mode <play|silent|replace:/path/file>]" >&2
+        echo "usage: bt-sink-root [on|off|status|mode <play|silent|replace:/path/file>|hfpmode <play|silent|replace:/path/file>]" >&2
         exit 2
         ;;
     esac
@@ -89,6 +151,12 @@
     fi
     STATE=${stateDir}
 
+    # Hardware output stage our direct ALSA playback needs, independent of
+    # any PipeWire/ACP state: Master + Line Out on, sane level.
+    CARDNUM=$(printf '%s' "${cfg.hardwarePlaybackDevice}" | sed -e 's/hw://' -e 's/,.*//')
+    amixer -c "$CARDNUM" sset Master 70% on >/dev/null 2>&1 || true
+    amixer -c "$CARDNUM" sset 'Line Out' on >/dev/null 2>&1 || true
+
     log() { echo "bt-sink-relay: $*"; }
 
     seen="init"
@@ -103,7 +171,17 @@
         log "bluez nodes: ''${all:-none}"
         seen="$all"
       fi
-      node=$(echo "$all" | tr ' ' '\n' | grep '^bluez_input' | head -n1)
+      # Real SCO/A2DP nodes use underscores (bluez_input.<MAC_underscores>.0);
+      # the colon-named bluez_input.<MAC:colons> is a loopback helper that
+      # carries silence. Prefer the underscore nodes, A2DP sink node
+      # (bluez_output.*) included, and only fall back to the loopback.
+      node=$(echo "$all" | tr ' ' '\n' | grep '^bluez_input' | grep -v ':' | head -n1)
+      if [ -z "$node" ]; then
+        node=$(echo "$all" | tr ' ' '\n' | grep '^bluez_output' | grep -v ':' | head -n1)
+      fi
+      if [ -z "$node" ]; then
+        node=$(echo "$all" | tr ' ' '\n' | grep '^bluez_input' | head -n1)
+      fi
       if [ -z "$node" ]; then
         sleep 2
         continue
@@ -133,15 +211,118 @@
             kill "$pid" 2>/dev/null
           else
             log "replacement file unreadable: $file, play mode"
-            pw-record --target="$node" --rate 48000 --channels 2 --format s16 - | tee -a "$out" | pw-play --rate 48000 --channels 2 --format s16 -
+            pw-record --target="$node" --rate 48000 --channels 2 --format s16 - | tee -a "$out" | aplay -D ${cfg.hardwarePlaybackDevice} -q -f S16_LE -r 48000 -c 2 -
           fi
           ;;
         *)
-          pw-record --target="$node" --rate 48000 --channels 2 --format s16 - | tee -a "$out" | pw-play --rate 48000 --channels 2 --format s16 -
+          pw-record --target="$node" --rate 48000 --channels 2 --format s16 - | tee -a "$out" | aplay -D ${cfg.hardwarePlaybackDevice} -q -f S16_LE -r 48000 -c 2 -
           ;;
       esac
 
       log "stream finished, $(stat -c %s "$out" 2>/dev/null || echo 0) bytes in $out"
+      sleep 1
+    done
+  '';
+
+  # HFP relay: duplex voice on the handsfree pair, same shape as the A2DP
+  # relay above. An HFP peer is two PipeWire nodes belonging to one device:
+  # bluez_output.* is the sink we speak into (our voice up the SCO uplink),
+  # bluez_input.* the source we record (the gateway's voice down). Both
+  # carry an hfp profile and exist only while the SCO link is open. Modes
+  # live in their own state file because the replace file is 16 kHz mono,
+  # where the A2DP relay's is 48 kHz stereo.
+  hfpRelay = pkgs.writeShellScriptBin "bt-sink-hfp-relay" ''
+    set -u
+    export PATH=${binPath}:$PATH
+    if [ ! -S "''${XDG_RUNTIME_DIR:-/nonexistent}/pipewire-0" ]; then
+      export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    fi
+    STATE=${stateDir}
+
+    log() { echo "bt-sink-hfp-relay: $*"; }
+
+    while :; do
+      if ! dump=$(pw-dump 2>/dev/null); then
+        log "pw-dump unavailable (XDG_RUNTIME_DIR=''${XDG_RUNTIME_DIR:-empty})"
+        sleep 5
+        continue
+      fi
+      # An hfp profile in the graph plus an input/output sibling pair is
+      # the handsfree device; A2DP-only peers have no input sibling.
+      if ! printf '%s' "$dump" | grep -q '"api\.bluez5\.profile": "hfp'; then
+        sleep 2
+        continue
+      fi
+      node_in=$(printf '%s' "$dump" | grep -o '"node.name": "bluez_input[^"]*"' | sed -e 's/.*: "//' -e 's/"$//' | grep -v ':' | head -n1)
+      if [ -z "$node_in" ]; then
+        node_in=$(printf '%s' "$dump" | grep -o '"node.name": "bluez_input[^"]*"' | sed -e 's/.*: "//' -e 's/"$//' | head -n1)
+      fi
+      if [ -z "$node_in" ]; then
+        sleep 2
+        continue
+      fi
+      node_out=$(printf '%s' "$node_in" | sed 's/^bluez_input/bluez_output/')
+      if ! printf '%s' "$dump" | grep -q "\"node.name\": \"$node_out\""; then
+        log "hfp source $node_in without its sink sibling, waiting"
+        sleep 2
+        continue
+      fi
+
+      mode=$(cat "$STATE/hfp-mode" 2>/dev/null || echo play)
+      stamp=$(date +%Y%m%dT%H%M%S)
+      in_out="$STATE/rec/$stamp-hfp-in-16k-mono-s16.raw"
+      mic_out="$STATE/rec/$stamp-hfp-mic-16k-mono-s16.raw"
+      log "call on in=$node_in out=$node_out mode=$mode captures=$in_out $mic_out"
+
+      pids=""
+      # Downlink: record every call, and in play mode push it to the
+      # user's default output (the speakers). A second pw-record on the
+      # same source is a second listener, PipeWire allows it.
+      pw-record --target="$node_in" --rate 16000 --channels 1 --format s16 "$in_out" &
+      pids="$pids $!"
+      case "$mode" in
+        play)
+          pw-record --target="$node_in" --rate 16000 --channels 1 --format s16 - \
+            | pw-play --rate 16000 --channels 1 --format s16 - &
+          pids="$pids $!"
+          pw-record --rate 16000 --channels 1 --format s16 - \
+            | tee -a "$mic_out" \
+            | pw-play --target="$node_out" --rate 16000 --channels 1 --format s16 - &
+          pids="$pids $!"
+          ;;
+        silent)
+          pw-record --rate 16000 --channels 1 --format s16 "$mic_out" &
+          pids="$pids $!"
+          ;;
+        replace:*)
+          file="''${mode#replace:}"
+          if [ -r "$file" ]; then
+            (
+              while :; do
+                pw-play --rate 16000 --channels 1 --format s16 "$file" || sleep 1
+                sleep 0.2
+              done
+            ) | pw-play --target="$node_out" --rate 16000 --channels 1 --format s16 - &
+            pids="$pids $!"
+          else
+            log "replacement file unreadable: $file, uplink stays silent"
+            pw-play --target="$node_out" --rate 16000 --channels 1 --format s16 /dev/zero &
+            pids="$pids $!"
+          fi
+          ;;
+        *)
+          log "unknown hfp-mode $mode, uplink stays silent"
+          pw-play --target="$node_out" --rate 16000 --channels 1 --format s16 /dev/zero &
+          pids="$pids $!"
+          ;;
+      esac
+
+      # The first pipeline to end means the SCO link closed (or a node
+      # vanished): stop the rest and re-scan for the next call.
+      wait -n $pids 2>/dev/null || sleep 2
+      kill $pids 2>/dev/null
+      wait $pids 2>/dev/null
+      log "call finished, in=$(stat -c %s "$in_out" 2>/dev/null || echo 0) mic=$(stat -c %s "$mic_out" 2>/dev/null || echo 0) bytes"
       sleep 1
     done
   '';
@@ -161,6 +342,10 @@
       mode)
         shift
         "$SUDO" -n "$R" mode "$*"
+        ;;
+      hfp-mode)
+        shift
+        "$SUDO" -n "$R" hfpmode "$*"
         ;;
       status)
         "$R" status
@@ -189,6 +374,12 @@
       mode silent              the stream is only recorded
       mode replace:/path.raw   the received stream is recorded, and it is this file
                                that plays through the speakers
+      hfp-mode play            call audio plays on the speakers, the local mic
+                               goes up the SCO uplink (default)
+      hfp-mode silent          the call is only recorded, nothing is sent back
+      hfp-mode replace:/path.raw
+                               the call is recorded, this 16 kHz mono file is
+                               sent up the SCO uplink instead of the mic
       list                     available captures
       play                     replays the last capture
     EOF
@@ -198,7 +389,7 @@
   '';
 in {
   options.services.btSink = {
-    enable = lib.mkEnableOption "fake Bluetooth headset (A2DP receiver)";
+    enable = lib.mkEnableOption "fake Bluetooth headset (A2DP receiver, HFP duplex voice relay)";
     user = lib.mkOption {
       type = lib.types.str;
       default = "marc";
@@ -215,8 +406,16 @@ in {
     };
     class = lib.mkOption {
       type = lib.types.str;
-      default = "0x240418";
-      description = "Class of Device (0x240418 headset, 0x240414 speaker).";
+      default = "0x240404";
+      description = "Class of Device (0x240404 earbuds/wearable headset, 0x240418 headphones).";
+    };
+    hardwarePlaybackDevice = lib.mkOption {
+      type = lib.types.str;
+      default = "hw:1,0";
+      description = "ALSA device the relay plays captured streams to directly, bypassing PipeWire sinks (WirePlumber/ACP route muting on the analog card made the default sink unusable).";
+    };
+    hfpModem = {
+      enable = lib.mkEnableOption "btsh hfpip modem (SCO voice feeds the btsh hub instead of the speakers)";
     };
   };
 
@@ -227,6 +426,7 @@ in {
       "d ${stateDir} 0755 root root -"
       "d ${recDir} 0755 ${cfg.user} users -"
       "f ${stateDir}/mode 0664 root ${cfg.user} -"
+      "f ${stateDir}/hfp-mode 0664 root ${cfg.user} -"
     ];
 
     systemd.services.bt-sink-relay = {
@@ -242,6 +442,19 @@ in {
       };
     };
 
+    systemd.services.bt-sink-hfp-relay = {
+      description = "HFP voice relay (duplex SCO call: speakers + mic + capture, 16 kHz mono)";
+      after = ["bluetooth.service"];
+      # started on demand by bt-sink on, not at boot
+      wantedBy = [];
+      serviceConfig = {
+        User = cfg.user;
+        ExecStart = "${hfpRelay}/bin/bt-sink-hfp-relay";
+        Restart = "always";
+        RestartSec = 3;
+      };
+    };
+
     # Interaction-free pairing agent (Just Works): without a registered agent,
     # bluetoothd refuses a pairing initiated by the phone.
     systemd.services.bt-sink-agent = {
@@ -249,7 +462,68 @@ in {
       after = ["bluetooth.service"];
       wantedBy = [];
       serviceConfig = {
+        # bluetoothd reloads the firmware class whenever the adapter
+        # (re)appears; re-assert ours on every agent start (root via
+        # the systemd '+' prefix, hciconfig needs CAP_NET_ADMIN).
+        ExecStartPre = "+${lib.getBin pkgs.bluez}/bin/hciconfig ${cfg.adapter} class ${cfg.class}";
         ExecStart = "${pkgs.bluez-tools}/bin/bt-agent --capability=NoInputNoOutput";
+        Restart = "always";
+        RestartSec = 3;
+      };
+    };
+
+    # btsh hfpip modem: the SCO voice link becomes the btsh data pipe
+    # (the phone runs the hfp transport against this server). Takes
+    # over the SCO nodes from bt-sink-hfp-relay: keep hfpmode silent.
+    systemd.services.bt-sink-hfp-modem = lib.mkIf cfg.hfpModem.enable {
+      description = "btsh hfpip modem (HFP SCO voice to btsh hub data link)";
+      after = ["bluetooth.service"];
+      # started on demand by bt-sink on, not at boot
+      wantedBy = [];
+      serviceConfig = {
+        User = cfg.user;
+        ExecStart = "${
+          pkgs.writeShellScriptBin "bt-sink-hfp-modem" ''
+            export PATH=${binPath}
+            export PYTHONPATH=/home/marc/git/btsh/client
+            exec ${pkgs.python3}/bin/python3 -m btsh.hfpip_server \
+              --backend direct --peer B0:A4:60:8B:38:F4 --no-pair \
+              --listen 127.0.0.1:2230 \
+              --target-host 127.0.0.1 --target-port 22
+          ''
+        }/bin/bt-sink-hfp-modem";
+        Restart = "on-failure";
+        RestartSec = 3;
+      };
+    };
+
+    # Named LE advertisement (earbud appearance): the macOS nearby
+    # scan only lists LE advertisers carrying a name, so BR inquiry
+    # alone never surfaces the disguise there. The Mac's old
+    # "tower" entry points at the factory address and stays dead.
+    systemd.services.bt-sink-leadv = {
+      description = "LE advertisement for bt-sink disguise (named peripheral, earbud appearance)";
+      after = ["bluetooth.service"];
+      # started on demand by bt-sink on, not at boot
+      wantedBy = [];
+      serviceConfig = {
+        ExecStartPre = [ "${lib.getBin pkgs.bluez}/bin/btmgmt appearance 0x0941"
+        # Kernel advertising instance: complete local name embedded
+        # in the advertising data (flags + name AD structures), the
+        # appearance rides in the scan response (-a). The D-Bus
+        # LEAdvertisement1 route was dropped: bluetoothd rejects our
+        # property set ("Failed to parse advertisement") and the
+        # synchronous registration deadlocks before the main loop.
+          "${pkgs.writeShellScript "bt-sink-leadv-add" ''
+          name="${cfg.alias}"
+          name_hex=$(printf %s "$name" | od -An -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')
+          len_hex=$(printf '%02X' "$(printf %s "$name" | wc -c)")
+          lenplus=$((0x$len_hex + 1))
+          len_hex=$(printf '%02X' "$lenplus")
+          exec ${lib.getBin pkgs.bluez}/bin/btmgmt add-adv -c -d "020106''${len_hex}09''${name_hex}" -a 1
+        ''}" ];
+        ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
+        ExecStop = "-${lib.getBin pkgs.bluez}/bin/btmgmt rm-adv 1";
         Restart = "always";
         RestartSec = 3;
       };

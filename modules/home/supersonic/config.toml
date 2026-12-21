@@ -1,0 +1,56 @@
+# Supersonic config (Linux, laptop), seeded by Nix (see default.nix).
+# The server is Octo on tower, reached over the tailnet by its MagicDNS
+# name: port 5274 is Octo's Subsonic API (blended radio, generated
+# playlists), not Navidrome's own 4533. The dedicated non-admin client
+# account is "aonsoku" (same as on the Mac); its password is NOT in this
+# file: Supersonic stores it in the gnome-keyring secret service
+# (service "supersonic", account = the server UUID below).
+# This file is owned by the app once it exists: the nix module re-seeds
+# it only when missing.
+[Application]
+WindowWidth = 1280
+WindowHeight = 860
+StartupPage = "Albums"
+Language = "fr"
+EnablePasswordStorage = true
+EnableOSMediaPlayerAPIs = true
+EnableLrcLib = true
+ShowSidebar = true
+# No queue restore on launch: otherwise the app resumes playing by itself.
+SavePlayQueue = false
+# Nix manages updates declaratively; avoids the startup modal when a newer
+# upstream release exists (0.22.1 seen 2026-12-20 while nixpkgs ships 0.21.1).
+EnableAutoUpdateChecker = false
+SaveQueueToServer = false
+
+[[Servers]]
+ServerType = "Subsonic"
+Hostname = "http://tower:5274"
+Username = "aonsoku"
+ID = "ce162e42-77fe-4b82-8cfa-32fb9a8e0457"
+Nickname = "Octo (tower, tailnet)"
+Default = true
+
+[Theme]
+ThemeFile = "hermes-desktop.toml"
+Appearance = "Dark"
+UseRoundedImageCorners = true
+
+[Scrobbling]
+Enabled = true
+ThresholdTimeSeconds = 240
+ThresholdPercent = 50
+
+[Transcoding]
+ForceRawFile = false
+RequestTranscode = false
+
+[LocalPlayback]
+AudioDeviceName = "auto"
+AudioExclusive = false
+InMemoryCacheSizeMB = 50
+Volume = 100
+
+[ReplayGain]
+Mode = "None"
+PreventClipping = true

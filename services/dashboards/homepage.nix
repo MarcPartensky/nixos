@@ -86,6 +86,15 @@ in {
               href = "https://jellyfin.marcpartensky.com";
               description = "Movies and series";
               icon = "jellyfin.png";
+              # HTTP probe on the local backend only: the public domain
+              # sits behind the Sablier door (a probe there would wake the
+              # pod every 30 s) and a frontend probe would only prove the
+              # Pangolin edge answers. 127.0.0.1:8096 is the hostNetwork
+              # NodePort, so the dot is red exactly when the pod is down.
+              # `siteMonitor`, not `ping`: Homepage's `ping` is an ICMP
+              # probe reduced to `new URL(h).hostname`, which would call
+              # 127.0.0.1 alive whatever listens on the port.
+              siteMonitor = "http://127.0.0.1:8096/System/Info/Public";
             };
           }
           {
@@ -135,6 +144,11 @@ in {
               href = "https://feishin.marcpartensky.com";
               description = "Music client";
               icon = "feishin.png";
+              # Local HTTP probe only, same reason as Jellyfin above: the
+              # public domain is behind Pangolin SSO, so a probe there
+              # never proves the container is up. 127.0.0.1:8101 is the
+              # quadlet loopback publish.
+              siteMonitor = "http://127.0.0.1:8101/";
             };
           }
           {

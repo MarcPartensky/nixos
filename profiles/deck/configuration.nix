@@ -4,7 +4,95 @@
   inputs,
   config,
   ...
-}: {
+}:
+let
+  # capi on the Deck: it is a web app, so "installing" it is a Steam shortcut
+  # that opens the browser on the catalogue, in app mode (no tabs, no address
+  # bar) and in its OWN profile — the agent browser (chromium-hermes) owns
+  # $HOME/.chromium-hermes-agent and the CDP port, two instances must not share
+  # a profile.
+  #
+  # The pad: miam (a capi sub-app) reads the Deck's controller through the Web
+  # Gamepad API (web/src/gamepad.js). That only works while Steam Input passes
+  # a real controller through; if the shortcut keeps Steam's keyboard/mouse
+  # template, the same pad drives miam's keyboard controls instead. Both play,
+  # so no launch flag is needed here.
+  capiBrowser = pkgs.writeShellScriptBin "capi" ''
+    exec ${pkgs.ungoogled-chromium}/bin/ungoogled-chromium \
+      --app=https://capi.marcpartensky.com/ \
+      --user-data-dir="$HOME/.local/share/capi-browser" \
+      --ozone-platform-hint=auto \
+      --start-fullscreen \
+      --no-first-run \
+      --no-default-browser-check \
+      "$@"
+  '';
+
+  # Root disk maintenance for the hermes agent, declared here so the agent
+  # never receives a general sudo right on the Deck: one fixed script in the
+  # store, two subcommands only. The agent account cannot read marc's 0700
+  # folders and cannot write to his Steam library, while the internal NVMe
+  # filled to 99% (2026-12-15) with abandoned Steam downloads and folders
+  # only marc can read.
+  hermesDeckSpace = pkgs.writeShellApplication {
+    name = "hermes-deck-space";
+    runtimeInputs = with pkgs; [ coreutils findutils ];
+    text = ''
+      set -u
+      base="/home/marc/.local/share/Steam/steamapps/downloading"
+      case "''${1:-}" in
+        audit)
+          # Read-only: sizes of marc's home, biggest first (root reads the
+          # 0700 folders the agent account cannot).
+          du -x -h --max-depth=2 /home/marc 2>/dev/null | sort -hr | head -n 80 || true
+          ;;
+        start-sunshine)
+          # Start (or restart) the marc user unit that activation does not
+          # retro-start when the graphical session is already up.
+          ${pkgs.systemd}/bin/systemctl --user -M marc@ restart sunshine.service
+          ;;
+        purge-stale-downloads)
+          # Delete per-app download folders untouched for over 7 days.
+          # Recent or merely paused downloads are kept.
+          for d in "$base"/*/; do
+            [ -d "$d" ] || continue
+            id="$(basename "$d")"
+            case "$id" in
+              *[!0-9]*|"") continue ;;
+            esac
+            if [ -n "$(find "$d" -mmin -10080 -print -quit 2>/dev/null)" ]; then
+              echo "keep (touched within 7 days): $id"
+              continue
+            fi
+            echo "delete stale download $id ($(du -sh "$d" | cut -f1)): $d"
+            rm -rf -- "$d"
+          done
+          ;;
+        browser-metrics)
+          # Inspection of the agent Chromium profile telemetry folder (the
+          # 179 GB unknown on the internal NVMe, 2026-12-15).
+          d="/home/marc/.chromium-hermes-agent/BrowserMetrics"
+          echo "files: $(find "$d" -type f | wc -l)"
+          du -h --max-depth=2 "$d"
+          find "$d" -type f -printf '%s bytes  %TY-%Tm-%Td\n' | sort -rn | head -n 20
+          ;;
+        purge-browser-metrics)
+          # Chromium telemetry files only, not modified in the last hour;
+          # a running browser's active metrics file keeps being touched
+          # and is therefore kept.
+          d="/home/marc/.chromium-hermes-agent/BrowserMetrics"
+          find "$d" -type f -name 'BrowserMetrics*' -mmin +60 -print -delete
+          echo "remaining: $(du -sh "$d")"
+          ;;
+        *)
+          echo "usage: hermes-deck-space audit|start-sunshine|purge-stale-downloads|browser-metrics|purge-browser-metrics" >&2
+          exit 2
+          ;;
+      esac
+    '';
+  };
+in
+{
   imports = [
     inputs.steam-config-nix.nixosModules.default
 
@@ -48,9 +136,27 @@
     ../../services/windmill
     ../../modules/nixos/panel-idle-off
     ./switch-emu.nix
+
+    # Windows 11 test VM (same module as the laptop, see the block at the
+    # bottom of this file): `winvm` launcher + declared guest content.
+    ../../modules/nixos/winvm
   ];
 
   my.chromiumHermesPolicies.enable = true;
+
+  # Guard against a stale deck checkout silently producing a tail-less
+  # generation: on 2026-12-15 generations built from the deck's own
+  # /home/marc/git/nixos clone (2026-10-11, deck profile predating the
+  # tailscale import) won the boot default, so after the next reboot
+  # there was no tailscaled unit at all and the deck vanished from the
+  # mesh. If services/tailscale is ever dropped from the imports above,
+  # fail the eval instead of shipping a deck with no tailnet node.
+  assertions = [
+    {
+      assertion = config.services.tailscale.enable;
+      message = "deck must join the tailnet: the services/tailscale import is missing or disabled in profiles/deck";
+    }
+  ];
 
   # marc's home profile is standalone on this host (HM=marc@deck just home),
   # so `nixos-rebuild switch` never reaches it: install the browser itself
@@ -79,16 +185,15 @@
   jovian.steam.desktopSession = lib.mkForce "plasma";
 
   environment.systemPackages = with pkgs; [
+    hermesDeckSpace
     home-manager
     just
     git
     neovim
     htop
     neovim
-    # Windows VM: qemu + UEFI firmware, and exFAT tools for the microSD that
-    # carries the guest image (the NVMe has no room for it).
-    qemu_kvm
-    OVMF
+    # exFAT tools for microSD cards. qemu/OVMF for the Windows VM come from
+    # the winvm module below (services.winvm), not from here.
     exfatprogs
     (makeDesktopItem {
       name = "return-to-gaming-mode";
@@ -108,6 +213,18 @@
     configurationLimit = 5;
   };
   boot.loader.efi.canTouchEfiVariables = true;
+
+  # Compressed swap in RAM (same as tower): the deck profile had no swap at
+  # all (single ext4 root, no swapDevices), so a parallel cargo build hit the
+  # OOM killer as soon as rustc outgrew the ~14 GB usable (16 GB unified minus
+  # the GPU reservation). 25% of RAM as zstd zram, top priority, is the
+  # overflow valve for hermes-rust builds, not extra working memory.
+  zramSwap = {
+    enable = true;
+    memoryPercent = 25;
+    algorithm = "zstd";
+    priority = 110;
+  };
 
   nix.settings.experimental-features = ["nix-command" "flakes"];
   nix.gc = {
@@ -191,6 +308,25 @@
   # 25/11/2026). Same rule as profiles/common for the laptop.
   nix.settings.trusted-users = [ "root" "hermes" ];
 
+  # The agent may run the fixed disk-maintenance script above as root, and
+  # nothing else: the script lives in the store (root-owned, read-only) and
+  # accepts only its two declared subcommands.
+  security.sudo.extraRules = [
+    {
+      users = [ "hermes" ];
+      commands = [
+        {
+          command = "/run/current-system/sw/bin/hermes-deck-space";
+          options = [ "NOPASSWD" ];
+        }
+        {
+          command = "/nix/store/*-hermes-deck-space/bin/hermes-deck-space";
+          options = [ "NOPASSWD" ];
+        }
+      ];
+    }
+  ];
+
   # hermes no longer has nixos-rebuild directly: the nixos-rebuild-gated module sets
   # the wrapper that refuses --impure and serializes rebuilds (import below,
   # at the top of this file).
@@ -255,6 +391,9 @@
       "Dolphin".target = pkgs.dolphin-emu;
       "Ryubing".target = pkgs.ryubing;
       "Eden".target = pkgs.eden;
+      # capi (the superapp shell) and with it miam: a browser tile, not a native
+      # port. See the `let` at the top of this file for the profile split.
+      "capi".target = capiBrowser;
       # The "Mario Kart 8 Deluxe" tile lives in switch-emu.nix: it goes
       # through the mk8dx script, which picks the dump present in ~/Games/switch.
     };
@@ -332,17 +471,65 @@
   # only, which is how the other deck services are exposed.
   networking.firewall.allowedTCPPorts = [ 11434 ];
 
+# Sunshine host: stream what the Deck renders (gamescope session, Steam UI
+# and games) to the Mac over the tailnet. Same shape as the laptop
+# (hosts/laptop/gaming.nix): capSysAdmin for the DRM/KMS capture of the
+# gamescope output, VAAPI encode on the AMD APU selected automatically.
+# No cmd: the "Desktop" entry captures the session as-is, Steam included.
+services.sunshine = {
+  enable = true;
+  capSysAdmin = true;
+  settings = {
+    sunshine_name = "deck";
+    # Force VAAPI on the AMD APU: the Vulkan HEVC encoder (RADV VANGOGH)
+    # emits an invalid bitstream (client: "Error parsing NAL unit #4"),
+    # proven by an end-to-end Moonlight stream test.
+    encoder = "vaapi";
+    # HEVC VAAPI stalls the session (control ping timeout ~15 s in, session
+    # slot wedged BUSY afterwards) while H.264 VAAPI holds a full 45 s
+    # end-to-end Moonlight stream: advertise H.264 only.
+    hevc_mode = 1;
+    # The pairing PIN is typed in the web UI (47990): reachable from the Mac
+    # over the tailnet, which is not "lan" for Sunshine's origin check.
+    origin_web_ui_allowed = "wan";
+  };
+  applications.apps = [
+    {name = "Desktop";}
+  ];
+};
+
+# Sunshine ports, tailnet only: base port 47989 plus the offsets the module
+# itself uses (TCP -5, 0, 1, 21 and UDP 9, 10, 11, 13, 21).
+# Avahi stays on tailscale0 too: advertised on the LAN, Moonlight on the Mac
+# resolves the deck hostname to its LAN address, which the tailscale0-only
+# rules above then drop.
+services.avahi.interfaces = [ "tailscale0" ];
+
+# No WiFi doze while streaming: with powersave on, the brcmfmac radio sleeps
+# through beacons (20k missed) and the tailnet RTT spikes to ~300 ms, which
+# drops audio blocks and times out Sunshine's control stream within seconds.
+networking.networkmanager.wifi.powersave = false;
+
+networking.firewall.interfaces.tailscale0.allowedTCPPorts = [47984 47989 47990 48010];
+networking.firewall.interfaces.tailscale0.allowedUDPPorts = [47998 47999 48000 48002 48010];
+
+
   # ========================================================================
   # WINDOWS GUEST (btsh node): Bluetooth passthrough for qemu
   # ========================================================================
-  # The guest runs on the Deck only to own the radio: the Deck's Bluetooth chip
+  # The guest runs on the Deck to own the radio: the Deck's Bluetooth chip
   # is a USB device (AzureWave 13d3:3553), so qemu hands it to the guest with
   # usb-host and the guest does the BLE work itself, next to the hub.
-  # The image does NOT live here: the 1 TB microSD that was meant to hold it is
-  # dead (writes fail with EIO inside the first MiB, read-back mismatched,
-  # "lost async page write" in the kernel log), and the NVMe has 8 GB free
-  # against a 32 GB image. The disk reaches the guest over NBD from the laptop,
-  # which costs bandwidth but no local storage.
+  # The host loses hci0 while the VM runs: that is the passthrough working,
+  # not a Bluetooth outage.
+  #
+  # The image lives locally now (/var/lib/hermes/vms/win11.qcow2, the module
+  # default): the microSD stays dead, but the old constraints are gone -
+  # the NVMe measured 171 GB free (2026-12-18) against a 21 GB real image
+  # (48 GB virtual), where the ad-hoc NBD-from-laptop launcher
+  # (/var/lib/hermes/vm/winvm.sh) was written when the NVMe had 8 GB free.
+  # Same declaration as the laptop (profiles/laptop/configuration.nix):
+  # services.winvm below, guest content pushed by winvm-provision's timer.
   systemd.services."bt-passthrough" = {
     description = "Give hermes write access to the Bluetooth USB radio for qemu";
     wantedBy = [ "multi-user.target" ];
@@ -371,6 +558,68 @@
     SUBSYSTEM=="usb", ATTR{idVendor}=="13d3", ATTR{idProduct}=="3553", MODE="0666"
   '';
 
+  # /var/lib/hermes/.ssh on the Deck is root:root 0700 (measured 2026-12-18):
+  # hermes cannot read its own keypair there, so winvm-provision (User=hermes,
+  # below) could never ssh to the guest. Activation runs as root at every
+  # switch and hands the directory and the files in it back to hermes.
+  # Same treatment for /var/lib/hermes/.hermes itself (root-owned on the
+  # Deck): it must be writable by hermes to hold the tailnet preauth key
+  # file the guest module reads. The directory only, never recursive.
+  system.activationScripts.hermesSshDir = lib.stringAfter ["users"] ''
+    mkdir -p /var/lib/hermes/.ssh
+    chown hermes:hermes /var/lib/hermes/.ssh
+    chmod 0700 /var/lib/hermes/.ssh
+    find /var/lib/hermes/.ssh -maxdepth 1 -type f -exec chown hermes:hermes {} + 2>/dev/null || true
+    chown hermes:hermes /var/lib/hermes/.hermes
+  '';
+
+  # The VM itself: same shape as the laptop profile (5120 MiB / 4 vCPU, same
+  # guest accounts and keys), adapted to this host:
+  #   - usbDevices: the Deck radio (13d3:3553) IS passed through, unlike the
+  #     laptop where the host keeps its radio. The udev rule above (0666)
+  #     is what lets a hermes-run qemu open it; the module's uaccess tag
+  #     alone would only grant the seat user (marc).
+  #   - display = "none": agent-driven headless, like the laptop's current
+  #     run and the Deck's previous ad-hoc run. No GTK window to steal the
+  #     gamescope/Plasma session.
+  #   - audio endpoints via a silent audiodev (intel-hda): enough for the
+  #     guest's internal SCO routing, same as the laptop's BT run.
+  #   - guest.authorizedKeys mirrors the laptop list plus hermes@deck
+  #     (keypair generated on the Deck after the .ssh fix above; it did not
+  #     exist before, the directory was empty). The guest does not know the
+  #     Deck key yet: it gets pushed in once from tower (whose key is
+  #     already in the guest, the bootstrap host), then the Deck-local
+  #     timer converges on this exact list. Until the push, the timer
+  #     no-ops with --if-up. The disk, OVMF_VARS and the two secret files
+  #     (admin password, tailnet preauth key) are copied from the laptop,
+  #     never declared here.
+  services.winvm = {
+    enable = true;
+    memory = 5120;
+    cpus = 4;
+    display = "none";
+    usbDevices = [{vendorId = "13d3"; productId = "3553";}];
+    extraQemuArgs = [
+      "-audiodev" "none,id=audio1"
+      "-device" "intel-hda,id=audio1"
+      "-device" "hda-duplex,id=audio1-0,bus=audio1.0,audiodev=audio1"
+    ];
+
+    guest = {
+      enable = true;
+      authorizedKeys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ/WrL39Q4ZBLiQTwBkG2RYX96d91TRfvsIFG1usbKx2 hermes@deck"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower hermes@tower winvm"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMTNk2eJYoD87QP/Ajg6iCX/EwYCjVVvoTfTAFqh2qnW hermes@laptop"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
+      ];
+      shellUser = "marc";
+      shellUserKeys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower hermes@tower winvm"
+      ];
+    };
+  };
 
   networking.hostName = "deck";
   system.stateVersion = "26.05";

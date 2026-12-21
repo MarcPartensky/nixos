@@ -297,8 +297,12 @@ in {
         Metadata__YearFromOriginalRelease = "true";
         Metadata__ReleaseDetailsLookup = "true";
         Metadata__ReplayGain = "true";
-        # No animated art: Supersonic and aonsoku cannot play it.
-        Metadata__AnimatedArt = "off";
+        # No animated art: Supersonic and aonsoku cannot play it. Upstream also
+        # accepts "false"/"none" for off (AnimatedArtMode::parse), but "off"
+        # must never go back here: remarshal emits it bare (`value: off`), the
+        # k8s YAML parser reads a bool, and k3s rejected the whole Octo
+        # manifest (EnvVar.value must be a string), leaving octo at 0 replicas.
+        Metadata__AnimatedArt = "none";
         Metadata__FetchLyrics = "true";
         Metadata__LyricsBesideDownloads = "true";
         # lrclib and lyricsovh only: kugou/netease are unofficial APIs.

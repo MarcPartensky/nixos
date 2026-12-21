@@ -60,15 +60,20 @@ server {
     proxy_read_timeout 15s;
   }
 
-  # ── Navidrome through the app's OWN origin ───────────────────────────────────
+  # ── Octo through the app's OWN origin ──────────────────────────────────────
   # The seed points the SPA at `${location.origin}/nd`, so the library, the cover
   # art and the audio streams all stay on the door that served the page: no
   # CORS, no third-party host, and no dependence on which paths the Pangolin gate
-  # on navidrome.marcpartensky.com happens to whitelist. On the tailnet it also
+  # on octo.marcpartensky.com happens to whitelist. On the tailnet it also
   # keeps the traffic inside the mesh instead of going out to the VPS and back.
   # Same trust model as /nd-auth: whoever loads the page reads the credential.
+  # 5274 is Octo, not Navidrome (4533): Octo proxies Navidrome and serves the
+  # same library, but its getSimilarSongs2 is the blended radio (YouTube Music,
+  # ListenBrainz, Last.fm) and its generated playlists exist only there.
+  # Navidrome's own similar songs are same-artist filler, which is the whole
+  # reason this client runs on Octo.
   location /nd/ {
-    proxy_pass http://host.containers.internal:4533/;
+    proxy_pass http://host.containers.internal:5274/;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

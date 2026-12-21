@@ -1,0 +1,59 @@
+/* Hermes desktop theme, injected in front of Paperclip by nginx (see
+   services/paperclip/default.nix). Reference palette: the Claude Code
+   neutrals of the Hermes desktop skin, Catppuccin lavender kept for accent
+   roles only (focus ring, selection, sidebar primary). Neutral surfaces
+   only: never tint the sidebar or bubbles with the accent, and never fall
+   back to the purple Catppuccin Mocha base (#1e1e2e / #181825). */
+
+.dark {
+  --background: #151515;
+  --foreground: #e7e7e7;
+  --card: #1e1e1e;
+  --card-foreground: #e7e7e7;
+  --popover: #1e1e1e;
+  --popover-foreground: #e7e7e7;
+  --primary: #e7e7e7;
+  --primary-foreground: #151515;
+  --secondary: #232323;
+  --secondary-foreground: #e7e7e7;
+  --muted: #232323;
+  --muted-alt: #1e1e1e;
+  --muted-highlight: #2a2a2a;
+  --muted-foreground: #9b9b9b;
+  --accent: #2a2a2a;
+  --accent-foreground: #e7e7e7;
+  --destructive: #e0716b;
+  --destructive-foreground: #151515;
+  --border: #2f2f2f;
+  --input: #3d3d3d;
+  --ring: #b4befe;
+  --background-alt: #1a1a1a;
+  --sidebar: #1a1a1a;
+  --sidebar-foreground: #e7e7e7;
+  --sidebar-primary: #b4befe;
+  --sidebar-primary-foreground: #151515;
+  --sidebar-accent: #303030;
+  --sidebar-accent-foreground: #e7e7e7;
+  --sidebar-border: #2f2f2f;
+  --sidebar-ring: #b4befe;
+  --chart-1: #b4befe;
+  --chart-2: #8fbf7f;
+  --chart-3: #d7b06a;
+  --chart-4: #e0716b;
+  --chart-5: #9b9b9b;
+}
+
+.dark ::selection {
+  background: #b4befe;
+  color: #151515;
+}
+
+/* Light mode: upstream light surfaces stay, only the sidebar step and the
+   accent roles take the Hermes desktop light values (Latte lavender). */
+:root:not(.dark) {
+  --sidebar: #f4f4f4;
+  --sidebar-primary: #7287fd;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #7287fd;
+  --ring: #7287fd;
+}

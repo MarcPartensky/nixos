@@ -80,11 +80,39 @@ in {
   # look like the public one here. The map rewrites an Origin only when it is one
   # of our two mesh doors; anything else is passed through untouched and the WS
   # guard refuses it as before.
+  # The gate answers an unauthenticated page load with `302 /login?next=...`,
+  # and `/login` is the provider CHOOSER: a password form plus a "Sign in with
+  # Self-Hosted OIDC" button. That screen is what marc does not want on the way
+  # in (13/12/2026): every door - the capi tile, a bookmark, a fresh browser -
+  # should start the OIDC round trip directly, and the Zitadel session already
+  # in the browser makes it silent.
+  #
+  # The gateway has that behaviour (`dashboard_auth/middleware._auto_sso_response`)
+  # but only when a SINGLE interactive provider is registered, and the password
+  # provider stays on purpose (marc's fallback door), so the hop is made here.
+  #
+  # Only the gate's own bounce is rewritten, never a bare `/login`: the SPA's
+  # "Signed out" link and a hand-typed URL must land on the chooser, or signing
+  # out would sign the browser straight back in (the IdP session is still
+  # there). A `next=` is the marker of the gate's bounce, and the `chooser=1`
+  # query keeps a reachable way to the password form from anywhere.
   services.nginx.appendHttpConfig = ''
     map $http_origin $hermes_webapp_origin {
       default                                  $http_origin;
       "https://hermes"                         "https://hermes.marcpartensky.com";
       "https://hermes.intra.marcpartensky.com" "https://hermes.marcpartensky.com";
+    }
+
+    # `/login?next=...` (the gate's bounce) -> start the OIDC sign-in.
+    map "$uri$args" $hermes_webapp_login_auto {
+      default        0;
+      ~^/loginnext=  1;
+    }
+    # `next` is carried over as the RAW query string, so the encoded deep link
+    # the gate built survives untouched.
+    map $args $hermes_webapp_login_query {
+      ""      "";
+      default "&$args";
     }
   '';
 
@@ -110,6 +138,16 @@ in {
     extraConfig = ''
       if ($host != hermes.marcpartensky.com) {
         rewrite ^/auth/(login|native/authorize)$ https://hermes.marcpartensky.com$request_uri? redirect;
+      }
+
+      # Unauthenticated page load: skip the chooser and start the OIDC provider
+      # directly (the trigger and its two exceptions are documented with the
+      # maps in `appendHttpConfig`). The URL is absolute on purpose: a relative
+      # `return` is absolutized by nginx with the listener's port
+      # (`http://host:9124/...`), and the sign-in must happen on the public
+      # hostname the Zitadel redirect_uri is registered for.
+      if ($hermes_webapp_login_auto) {
+        return 302 https://hermes.marcpartensky.com/auth/login?provider=self-hosted$hermes_webapp_login_query;
       }
     '';
     locations."/" = {

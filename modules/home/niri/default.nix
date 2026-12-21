@@ -253,6 +253,11 @@ in {
       ];
 
       overview.zoom = 0.2;
+
+      # NOTE: frosted-glass blur for the ironbar layer is phase 2. The
+      # pinned niri-flake submodule for layer-rules has no
+      # `background-effect` option yet (niri 26.04 accepts it in raw
+      # KDL), so the bar relies on its translucent CSS background.
       input.mouse.natural-scroll = true;
       input.focus-follows-mouse.enable = true;
 

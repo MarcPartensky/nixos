@@ -98,9 +98,11 @@
     # Two files replace/extend what the image ships:
     #  - default.conf.template: injects <script src="/seed.js"> into <head>,
     #    adds the /nd-auth proxy (navidrome /auth/login) and the /nd/ proxy
-    #    (Navidrome's Subsonic API on the app's own origin, so the library, the
-    #    covers and the audio never leave the door that served the page), and
-    #    serves a no-op service worker instead of the broken upstream one;
+    #    (Octo's Subsonic API on 5274, which proxies Navidrome and adds the
+    #    blended radio plus generated playlists; on the app's own origin, so
+    #    the library, the covers and the audio never leave the door that
+    #    served the page), and serves a no-op service worker instead of the
+    #    broken upstream one;
     #  - seed.js.template: rendered to conf.d/seed.js by the image entrypoint,
     #    seeds the localStorage store the SPA needs to boot logged in.
     # Both are documented in the files themselves.

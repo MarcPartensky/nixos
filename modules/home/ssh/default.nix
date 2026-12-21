@@ -99,6 +99,16 @@
         Port = 2222;
         ProxyJump = "laptop";
       };
+      # HFP voice-modem tunnel (hfp-ip): tower is the HFP AG, the Windows VM
+      # is the HF over a real SCO/eSCO voice call; SSH bytes ride a 4-FSK
+      # modem in the call audio. The tower-side server listens on
+      # 127.0.0.1:2230 and forwards into the guest sshd (user hermes).
+      # Works only from tower itself (loopback listener).
+      "hfp-test" = {
+        HostName = "127.0.0.1";
+        User = "hermes";
+        Port = 2230;
+      };
 
       # --- Bootstrap and fallbacks ------------------------------------------
       # Public entry point of the VPS: still works when tailscaled is down.

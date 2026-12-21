@@ -193,6 +193,9 @@ in {
   # shared with the VPS instance so both resolvers answer identically (the
   # client races them and keeps the first answer).
 
+  # Rust desktop backend, see the hermes-rust-serve import below.
+  services.hermes-rust-serve.enable = true;
+
   imports = [
     # Shared tailnet DNS policy (blocklists + short names) for this AdGuard
     # instance and the one on the VPS.
@@ -200,6 +203,9 @@ in {
     # Element Desktop (Matrix client), homeserver https://matrix (tailnet).
     # Palette of Hermes Desktop on the Mac: Catppuccin Mocha, mauve accent.
     ../../modules/nixos/element-desktop
+    # Fake Bluetooth headset (HFP): `bt-sink on` presents tower as
+    # "JBL Tune Buds 3" (alias + headset class + Harman address).
+    ../../modules/nixos/bt-sink
     # Niri IPC bridge: hermes gets the compositor socket of marc's session
     # (bridge to /run/hermes-niri/niri.sock, see the module: no chmod of
     # /run/user/1000, which would expose the whole session).
@@ -244,10 +250,22 @@ in {
     ../../services/system-health-guard
     # Hermes voice bridge (8999) + Pangolin resource voice.marcpartensky.com.
     ../../services/hermes-voice
+    # Guest Hermes agents (anna, yves): own OS user and HERMES_HOME each,
+    # hermes serve on loopback behind nginx, mobile app only. Basic-auth
+    # credentials in /var/lib/hermes/guests/<name>/mobile-serve.env.
+    ../../services/hermes-guests
+    # Hermes Rust desktop backend (hermes-serve) on loopback behind
+    # hermes-rust.intra.marcpartensky.com (modules/intra-hosts.nix).
+    ../../services/hermes-rust-serve
     # Aster (openally.ai): Android device control for Hermes through MCP.
     # The Node bridge stays on the tailnet (unauthenticated upstream API);
     # the phone connects to ws://<tailnet-ip>:5987.
     ../../services/aster
+    # btsh-bose-hub (GATT server under a Bose/JBL LE identity) REMOVED
+    # 20/12/2026: marc wants HFP, not GATT. Tower now presents itself as
+    # a classic fake headset via services.btSink (see below): alias
+    # "JBL Tune Buds 3", headset CoD, public address from the same
+    # secrets/bose-btsh.yml applied by `bt-sink on`.
     ../../services/jupyterhub
     ../../services/monero-miner
     # Local Nix binary cache (atticd, disk storage): avoids recompiling
@@ -386,11 +404,73 @@ in {
     # the `kube` input of the flake; systemd unit on tower, loopback 9153.
     inputs.kube.nixosModules.default
     inputs.mcpdoc.nixosModules.default
+    # Arr (arr.marcpartensky.com): the phone front for Radarr and Sonarr.
+    # Own repo /home/marc/git/arr, imported by the `arr` input of the flake;
+    # systemd unit on tower, loopback 9163.
+    inputs.arr.nixosModules.default
     # Vault Share (vault-share.marcpartensky.com): the Vaultwarden sharing page
     # for the Hermes account. Own repo /home/marc/git/vault-share, imported by
     # the `vault-share` input of the flake; systemd unit on tower, loopback 9162.
     inputs.vault-share.nixosModules.default
   ];
+
+  # Fake Bluetooth headset identity (HFP, 20/12/2026): `bt-sink on`
+  # presents tower as "JBL Tune Buds 3" (Harman public address from
+  # secrets/bose-btsh.yml, headset CoD below, A2DP sink + HFP duplex
+  # relay to marc's PipeWire session, Just-Works pairing agent).
+  # Replaces the removed btsh-bose-hub GATT service.
+  services.btSink = {
+    enable = true;
+    alias = "JBL Tune Buds 3";
+    class = "0x240404";
+    # SCO voice feeds the btsh hub (hfpip modem) instead of the relay
+    hfpModem.enable = true;
+  };
+  # Earbuds-shaped PipeWire Bluetooth surface on every user session:
+  # A2DP sink only with an SBC/AAC/aptX codec set (no LDAC, no A2DP
+  # source), HFP AG for the btsh modem. Without this a stray session
+  # (e.g. hermes) re-registers the full car-kit endpoint set.
+  environment.etc."wireplumber/wireplumber.conf.d/51-btsink.conf".text = ''
+    monitor.bluez.properties = {
+      "bluez5.roles" = "[\"a2dp_sink\", \"hfp_ag\"]"
+      "bluez5.headset-roles" = "[\"hfp_ag\"]"
+      "bluez5.codecs" = "[\"sbc\",\"aac\",\"aptx\",\"aptx_hd\"]"
+    }
+    wireplumber.settings = {
+      "device.restore-routes" = false
+      "device.routes.mute-on-alsa-playback-removed" = false
+      "device.routes.mute-on-bluetooth-playback-removed" = false
+      "device.routes.default-sink-volume" = 0.4
+      "device.routes.default-source-volume" = 0.4
+    }
+    # The analog card is played by the bt-sink relay over direct ALSA;
+    # keep WirePlumber/ACP away from it (route apply kept muting it).
+    monitor.alsa.rules = [
+      {
+        matches = [ { device.name = "alsa_card.pci-0000_04_00.6" } ]
+        actions = { update-props = { "device.disabled" = true } }
+      }
+    ]
+  '';
+  # WirePlumber must run the systemwide profile on tower: the default
+  # "main" profile gates monitor.bluez on monitor.bluez.seat-monitoring,
+  # which requires an active logind seat. marc's session here has no seat
+  # (headless server), so the Bluetooth monitor never started and no
+  # A2DP/HFP endpoints were ever registered with bluetoothd — silently
+  # (proven live 2026-12-20: `-p main-systemwide` registers the endpoints
+  # within a second, the default profile never does).
+  systemd.user.services.wireplumber.serviceConfig.ExecStart =
+    lib.mkForce [ "" "${config.services.pipewire.wireplumber.package}/bin/wireplumber -p main-systemwide" ];
+  sops.secrets.bose_btsh_mac = {
+    sopsFile = ../../secrets/bose-btsh.yml;
+  };
+  sops.secrets.tower_bt_addr = {
+    sopsFile = ../../secrets/bose-btsh.yml;
+  };
+  # bluetoothd reverts external CoD changes to its configured class:
+  # align main.conf on the headset class so hciconfig (bt-sink on) and
+  # bluetoothd agree. Overrides the shared module's 0x000540.
+  hardware.bluetooth.settings.General.Class = lib.mkForce "0x240404";
 
   # hermes drives marc's desktop through niri
   # (`NIRI_SOCKET=/run/hermes-niri/niri.sock niri msg ...`): socket-activated
@@ -439,8 +519,18 @@ in {
   # capi tile frames.
   services.kube.enable = true;
 
-  # mcpdoc: the MCP servers of tower, documented (own repo /home/marc/git/mcpdoc)
+  # mcpdoc: the MCP servers of tower, documented (own repo /home/marc/git/mcpdoc).
+  # hermes.enable: a second instance on 9155 serves the Hermes view (memory,
+  # skills, cron, profiles) and the public door targets it, so the personal
+  # data stays behind the SSO gate; the tailnet twin (9154) documents MCP only.
   services.mcpdoc.enable = true;
+  services.mcpdoc.hermes.enable = true;
+
+  # Arr (arr.marcpartensky.com): the phone front for Radarr (:8086) and
+  # Sonarr (:8006): library, catalogue add, missing search, download queue
+  # over their v3 APIs. Public door behind the Pangolin SSO; the tailnet
+  # twin is what the capi radarr/sonarr tiles frame.
+  services.arr.enable = true;
 
   # Vault Share (vault-share.marcpartensky.com): every item of the Vaultwarden
   # vault on one page, with one tap to move the selected cipher into an
@@ -513,6 +603,11 @@ in {
   # between two APK builds still reaches the outage screen: no APK rebuild, no
   # `just maintenance-assets` by hand.
   services.capi.screenkeeper.enable = true;
+
+  # Benchmark sub-app on its own public domain, without SSO
+  # (benchmark.marcpartensky.com -> 127.0.0.1:9184, services/capi-benchmark).
+  # The Capi tile keeps its own entry; this only adds the public door.
+  services.capi-benchmark.enable = true;
 
 
   # marc's presence (Rust): devices, location, forecast, CPU reservation.
@@ -1350,6 +1445,7 @@ in {
 
   # User lingering for the KasmVNC systemd user service
   users.users.marc.linger = true;
+  users.users.marc.extraGroups = [ "audio" ];
 
   # ========================================================================
   # WAYDROID - Android LineageOS in a container (test).
@@ -1692,6 +1788,8 @@ in {
       "partiful"
       # Outlook (MSA mailbox), declared just above; read-only REST v2.0 client.
       "outlook"
+      # MAC address lookup (services/hermes/default.nix, mcpServers.macrep).
+      "macrep"
     ];
     # Ghost entries measured on 2026-11-21: declared nowhere in the
     # conf (modules commented out in services/default.nix), but still in

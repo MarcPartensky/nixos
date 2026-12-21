@@ -15,8 +15,9 @@ is persisted to disk to survive a service restart.
 
 Gotify notifications published in the Matrix room via the Gotify <-> Matrix bridge
 (services/gotify-matrix): a node that JOINS the mesh, one that stops answering
-(DOWN_CONFIRM consecutive failed cycles) and its return, plus a message at
-startup. The token comes from the file provisioned by gotify-pont-provision;
+for DOWN_FOR seconds (and DOWN_CONFIRM consecutive failed cycles) and its
+return, plus a message at startup. The token comes from the file provisioned
+by gotify-pont-provision;
 without it the service still measures, and the journal says so.
 """
 
@@ -61,9 +62,14 @@ PING_INTERVAL = 20.0    # period of the latency measurer
 PING_TIMEOUT = "2s"
 # A single failed cycle is NOT an outage: the mesh flaps (measured 09/12/2026,
 # three nodes went offline and back within 25 s = one cycle, which would have
-# pushed six pointless alerts). "offline" is only published once the node has
-# missed this many checks in a row; the page, itself, follows every measurement.
+# pushed six pointless alerts; again 18/12/2026, mac and capi-wasm-tower-canyon
+# flapping with real outages of about a minute). "offline" is only published
+# once the node has been continuously unreachable for DOWN_FOR seconds AND
+# missed DOWN_CONFIRM checks in a row; the page, itself, follows every
+# measurement. A duration, not just a cycle count, so the tolerance stays
+# 2 minutes even if PING_INTERVAL changes.
 DOWN_CONFIRM = int(os.environ.get("MESH_DASHBOARD_DOWN_CONFIRM", "2"))
+DOWN_FOR = float(os.environ.get("MESH_DASHBOARD_DOWN_FOR", "120"))
 # A node absent from the peer list is "gone" at the first cycle that misses it.
 # Beyond this age (seconds of not being checked), it is archaeology - a node
 # purged from the controller while the dashboard was down - not an event worth
@@ -212,8 +218,9 @@ def _track(key: str, label: str, online: bool, checked_at: float, info: str = ""
     """Updates a node's history and publishes the CONFIRMED transitions.
 
     Three events reach Gotify, hence the Matrix room: a node never seen before
-    ("joined the tailnet"), a node that misses DOWN_CONFIRM checks in a row
-    ("offline"), and its return ("back online"). `hist["online"]` follows the
+    ("joined the tailnet"), a node continuously unreachable for DOWN_FOR
+    seconds over DOWN_CONFIRM checks ("offline"), and its return
+    ("back online"). `hist["online"]` follows the
     raw measurement so the page stays honest; only the notification is
     debounced, and `hist["notified"]` remembers what was already published.
     """
@@ -226,12 +233,15 @@ def _track(key: str, label: str, online: bool, checked_at: float, info: str = ""
         hist["last_check"] = checked_at
         hist["cycles"] = int(hist.get("cycles") or 0) + 1
         hist["gone"] = False
+        # Start of the current outage, captured before an online check
+        # clears it: the snapshot below must keep it for the notifications.
+        outage_since = hist.get("down_since")
         if online:
             hist["last_online"] = checked_at
             hist["down_since"] = None
             hist["down_streak"] = 0
         else:
-            if previous is True or "down_since" not in hist:
+            if previous is True or not hist.get("down_since"):
                 hist["down_since"] = hist.get("down_since") or checked_at
             hist["down_streak"] = int(hist.get("down_streak") or 0) + 1
         hist["online"] = online
@@ -241,6 +251,7 @@ def _track(key: str, label: str, online: bool, checked_at: float, info: str = ""
             # tailnet instead of announcing every node as "just joined".
             hist["notified"] = "online" if online else "offline"
         snap = dict(hist)
+        snap["outage_since"] = outage_since if online else hist.get("down_since")
 
     if first_pass:
         return snap
@@ -264,7 +275,7 @@ def _track(key: str, label: str, online: bool, checked_at: float, info: str = ""
         return snap
 
     if online and notified == "offline":
-        down = snap.get("down_since")
+        down = snap.get("outage_since")
         suffix = ""
         if down:
             mins = (checked_at - float(down)) / 60
@@ -272,12 +283,16 @@ def _track(key: str, label: str, online: bool, checked_at: float, info: str = ""
         notify(f"mesh: {label} back online", f"{label} ({key}) responds to the mesh again{suffix}.", 5)
         _remember("online")
     elif not online and notified == "online" and streak >= DOWN_CONFIRM:
-        notify(
-            f"mesh: {label} offline",
-            f"{label} ({key}) no longer answers on the mesh ({streak} failed checks in a row).",
-            8,
-        )
-        _remember("offline")
+        down = snap.get("outage_since")
+        down_for = (checked_at - float(down)) if down else 0.0
+        if down_for >= DOWN_FOR:
+            notify(
+                f"mesh: {label} offline",
+                f"{label} ({key}) no longer answers on the mesh "
+                f"({down_for / 60:.1f} min, {streak} failed checks in a row).",
+                8,
+            )
+            _remember("offline")
     return snap
 
 

@@ -68,6 +68,23 @@
   voiceSettingsScript = pkgs.writeText "hermes-voice-settings.py"
     (builtins.readFile ./voice-settings.py);
 
+  # The upstream module builds its OWN units on an overridden package
+  # (nix/moduleCommon.nix: effectivePackage = package.override with
+  # services.hermes-agent.extraPythonPackages/extraDependencyGroups); that wrapper
+  # prepends each extra's site-packages to PYTHONPATH. The units defined in THIS
+  # file launched ${config.services.hermes-agent.package}/bin/hermes, the RAW
+  # package, so they silently ran without any Hermes-local Python patch of
+  # services/hermes/default.nix: no psycopg2, no managed-home fix, no MCP cache
+  # hook, and no prompt.history.* backport (the phone got "-32601 unknown method:
+  # prompt.history.add" and showed it as a chat error, 14/12/2026). Same override
+  # as the module, so those patches now reach this backend too.
+  hermesPackage = config.services.hermes-agent.package.override (prev: {
+    extraPythonPackages =
+      (prev.extraPythonPackages or [ ]) ++ config.services.hermes-agent.extraPythonPackages;
+    extraDependencyGroups =
+      (prev.extraDependencyGroups or [ ]) ++ config.services.hermes-agent.extraDependencyGroups;
+  });
+
   # Default profile: /var/lib/hermes/.hermes (Nix-managed config, .managed
   # marker written by the NixOS activation, so config writes from the
   # app are refused as from the dashboard).
@@ -121,6 +138,10 @@ in {
       Environment = [
         "HERMES_HOME=${profileDir}"
         "HERMES_REAL_HOME=/var/lib/hermes"
+        # First on PYTHONPATH so `site` imports our sitecustomize: the interpreter
+        # hooks (MCP schema cache, prompt.history backport) live there. The package
+        # wrapper appends its own entries, so this value stays ahead of them.
+        "PYTHONPATH=${config.services.hermes.hooksSitePackages}"
       ];
 
       # .env = provider keys of the default profile; the second entry is the sops
@@ -138,7 +159,7 @@ in {
       # the Sablier page instead of the backend). --isolated is what lets the
       # two coexist on the same host and the same state.db: a dedicated server
       # scoped to the default profile, not a second host owner.
-      ExecStart = "${config.services.hermes-agent.package}/bin/hermes serve --port ${toString backendPort} --host 127.0.0.1 --isolated";
+      ExecStart = "${hermesPackage}/bin/hermes serve --port ${toString backendPort} --host 127.0.0.1 --isolated";
 
       Restart = "on-failure";
       RestartSec = 5;

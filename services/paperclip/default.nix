@@ -7,9 +7,13 @@
 # built here and the app is not part of the system closure.
 #
 # Chain: Pangolin (paperclip.marcpartensky.com, SSO Zitadel) -> newt (site
-# tower) -> 127.0.0.1:9080 (Sablier front, services/sablier) -> 127.0.0.1:3100
-# (this container). From the tailnet: https://paperclip (intra proxy, same
-# container, same door).
+# tower) -> 127.0.0.1:9080 (Sablier front, services/sablier) -> 127.0.0.1:3102
+# (nginx theme front below) -> 127.0.0.1:3100 (this container). From the
+# tailnet: https://paperclip (intra proxy, same theme front, same door).
+# Loopback callers that must keep their own process identity (the hermes-tools
+# MCP module, the agents' API callbacks) keep talking to 3100 directly: the
+# local_trusted board classification reads the peer process ancestry, and a
+# proxy in between would mask an agent run behind the proxy's own ancestry.
 #
 # Choices worth knowing:
 #
@@ -65,6 +69,8 @@ let
 
   domain = "paperclip.marcpartensky.com";
   port = 3100;
+  # nginx theme front (below): browsers land here, the app stays on `port`.
+  themePort = 3102;
 
   # Pinned to the multi-arch INDEX digest of the image published from release
   # v2026.1202.0 (ghcr.io/paperclipai/paperclip). `latest` moves under our feet
@@ -353,24 +359,79 @@ in
       };
     };
 
+    # ---- theme front (Hermes desktop palette) -----------------------------
+    # Same pattern as the AdGuard theme front (modules/nixos/nginx/
+    # adguard-theme): no file of the image is modified, an upstream rebuild
+    # cannot break the theme as long as the HTML keeps a </head> and the
+    # shadcn-style tokens keep their names. The injected stylesheet only
+    # redefines the tokens on .dark (and the accent roles in light mode);
+    # every var() the app derives from them (color-mix tiles, hovers) follows.
+    # Both browser doors point HERE (Sablier target below, intra-hosts.nix);
+    # 3100 stays direct for loopback API callers, see the header.
+    services.nginx.commonHttpConfig = lib.mkDefault ''
+      map $http_upgrade $connection_upgrade {
+        default upgrade;
+        "" close;
+      }
+    '';
+
+    services.nginx.virtualHosts."paperclip-theme" = {
+      # TLS terminated upstream: nginx only serves local HTTP.
+      listen = [
+        {
+          addr = "127.0.0.1";
+          port = themePort;
+          ssl = false;
+        }
+      ];
+      locations = {
+        "/" = {
+          proxyPass = "http://127.0.0.1:${toString port}";
+          extraConfig = ''
+            # sub_filter works on text: refuse upstream compression,
+            # otherwise nothing is replaced and the theme is silently absent.
+            proxy_set_header Accept-Encoding "";
+            # Live-events websocket + unbuffered streaming responses.
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_buffering off;
+            sub_filter_types text/html;
+            sub_filter_once on;
+            sub_filter '</head>' '<link rel="stylesheet" href="/__hermes-desktop.css"></head>';
+          '';
+        };
+
+        # Served by nginx, not by the app: no file of the image is touched.
+        "= /__hermes-desktop.css" = {
+          alias = ./hermes-desktop.css;
+          extraConfig = ''
+            default_type text/css;
+            add_header Cache-Control "max-age=600";
+          '';
+        };
+      };
+    };
+
     # ---- sablier door -------------------------------------------------------
     services.sablier.enable = lib.mkDefault true;
 
     # kubernetes provider (services/sablier): the group is the door Deployment
-    # declared above, and the front forwards to the app on 127.0.0.1:3100 once
+    # declared above, and the front forwards to the theme front (3102) once
     # the door reports ready. Same waiting page, same Pangolin target (the
     # intra proxy on 9080) as the podman door it replaces.
     services.sablier.kubernetesFrontedServices.paperclip = {
       displayName = "Paperclip";
       publicHost = domain;
       intraName = "paperclip";
-      target = "http://127.0.0.1:${toString port}";
+      target = "http://127.0.0.1:${toString themePort}";
       sessionDuration = "15m";
     };
 
     # ---- Pangolin -----------------------------------------------------------
     # Target = the Sablier front, not the container: it serves the waiting page,
-    # opens the door, then proxies to 127.0.0.1:3100. Healthcheck on /ping, which
+    # opens the door, then proxies to the theme front (127.0.0.1:3102, which
+    # forwards to the app on 3100). Healthcheck on /ping, which
     # Traefik answers before any router, so the probe does NOT wake the door.
     services.newt.blueprint.proxy-resources.paperclip = {
       name = "paperclip";

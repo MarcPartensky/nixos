@@ -150,6 +150,28 @@ in {
           OfferToSaveLogins = false;
           DisableTelemetry = true;
           DisableFirefoxAccounts = false;
+
+          # The tailnet internal CA. Firefox/Zen on Linux NEVER reads the OS
+          # trust store: Certificates.ImportEnterpriseRoots (and the
+          # security.enterprise_roots.enabled pref it drives) exists on Windows
+          # and macOS only, Mozilla WONTFIX bug 1600509. So the OS bundle built
+          # by modules/nixos/intra-ca-trust.nix (/etc/ssl/certs/ca-certificates.crt
+          # = Mozilla roots + Marc Intra Root CA) is invisible to Zen, and the
+          # short internal names that CA signs (https://capi, https://vault, ...)
+          # die on SEC_ERROR_UNKNOWN_ISSUER while curl and the rest of the system
+          # accept them. The documented Linux answer is to load the system
+          # PKCS#11 trust module: p11-kit-trust.so reads the same OS bundle and
+          # exposes every certificate in it as a trusted CA, i.e. exactly the set
+          # curl trusts. Certificates.Install is deliberately NOT used: it imports
+          # the file into the profile NSS DB with empty trust flags ",," and that
+          # untrusted duplicate shadows the module's trusted copy, so NSS keeps
+          # reporting SEC_ERROR_UNTRUSTED_ISSUER. The module is referenced through
+          # the flake, never a bare store path, so it stays in the closure instead
+          # of being garbage-collected under the profile's feet.
+          SecurityDevices = {
+            "p11-kit-trust" = "${pkgs.p11-kit}/lib/pkcs11/p11-kit-trust.so";
+          };
+
           ExtensionSettings = builtins.listToAttrs (map makeExtensionPolicy extensionList);
           Extensions = {
             Locked = [

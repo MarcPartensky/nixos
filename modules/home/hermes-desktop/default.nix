@@ -21,6 +21,15 @@
 #     the app remembers) and the window may land on it instead of the gateway --
 #     which is exactly the "desktop cannot reach the gateway" symptom seen on
 #     12/12/2026, with two backends alive (pid 4148129, 943570).
+#   - the SESSION (gateway-connection-tokens.json) is separate app state: a
+#     fresh install has a correct registry but no signed-in session and loops
+#     on "not signed in" (laptop, 20/12/2026). `seedGatewaySession` keeps it
+#     declaratively: at activation the shared script runs the gateway's own
+#     native PKCE sign-in (basic provider, credentials from the `hermes_env`
+#     sops key the system already renders) only when no live entry exists.
+#     The running app caches its tokens in memory, so after the FIRST
+#     sign-in on a machine whose app is already up, restart the app once;
+#     later activations are no-ops (the app owns its sliding refresh).
 # HERMES_DESKTOP_HERMES is the SYSTEM binary: it carries the managed-home fixer
 # of services/hermes/default.nix, which the hermes build inside the upstream
 # package does not have (upstream chmods the parent of a credential file to
@@ -41,7 +50,8 @@ let
     "${config.xdg.configHome}/Hermes/active-profile.json"
     "--extra"
     "${config.xdg.configHome}/Hermes/connections.json"
-  ];
+  ]
+  ++ lib.optionals cfg.seedRustConnection [ "--keep-url" cfg.rustUrl ];
 in
 {
   options.my.hermesDesktop = {
@@ -92,6 +102,57 @@ in
       '';
     };
 
+    gatewayPublicUrl = lib.mkOption {
+      type = lib.types.str;
+      default = "https://hermes.marcpartensky.com";
+      description = ''
+        Public door of the same gateway, used ONLY as the authorize host of
+        the native sign-in (`seedGatewaySession`): the intra door answers
+        /auth/native/authorize with a 302 here WITHOUT setting the PKCE
+        cookie, so a flow started intra loses its state (measured
+        20/12/2026). Tokens are exchanged and used against `gatewayUrl`.
+      '';
+    };
+
+    seedGatewaySession = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Keep a native sign-in for `gatewayUrl` in
+        gateway-connection-tokens.json, minted at activation by the shared
+        script (basic provider, credentials from the `hermes_env` sops key).
+        Off by default: machines with an interactive session (tower, Mac)
+        keep it. Enable on a fresh Linux install, which has no
+        gateway-connection-tokens.json and loops on "not signed in" although
+        the registry above is already correct.
+      '';
+    };
+
+    rustUrl = lib.mkOption {
+      type = lib.types.str;
+      default = "https://hermes-rust.intra.marcpartensky.com";
+      description = ''
+        The Hermes Rust desktop backend (`hermes-serve`) behind its dedicated
+        intra domain (modules/intra-hosts.nix): the stable address every
+        Desktop seeds. traefik-intra forwards it to the current backend.
+      '';
+    };
+
+    rustLabel = lib.mkOption {
+      type = lib.types.str;
+      default = "tower-rust";
+      description = "Device name of the Rust backend in the registry.";
+    };
+
+    seedRustConnection = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Seed `rustUrl` as a secondary (non-primary) token connection next to
+        the primary Python gateway, and keep it out of the prune.
+      '';
+    };
+
     pruneForeignConnections = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -122,14 +183,45 @@ in
     # The registry is app state, never a declared file: the window rewrites it
     # while running (ids, tokens, timestamps). The script edits it in place and
     # is a no-op the second time, so activation and login can both call it.
-    home.activation.hermesDesktopGateway = lib.mkIf cfg.seedGatewayConnection (
+    #
+    # Session seeding reuses the `hermes_env` sops key the SYSTEM already
+    # renders for the gateway (secrets/hermes-agent.yml: dashboard basic auth
+    # included, recipients tower+laptop+anywhere+mac, so the laptop decrypts
+    # it with its host key exactly like its system secrets). A second
+    # consumer of the same key, rendered for marc only; the file itself is
+    # never touched. `hermes-webapp.yml` would be the wrong source: tower-only
+    # recipients, its declaration would abort the whole laptop activation.
+    sops.secrets.hermes_desktop_gateway_env = lib.mkIf cfg.seedGatewaySession {
+      sopsFile = ../../../secrets/hermes-agent.yml;
+      key = "hermes_env";
+    };
+
+    home.activation.hermesDesktopGateway =
       lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run ${pkgs.python3}/bin/python3 ${../../shared/hermes-gateway-connection.py} \
-          --store ${lib.escapeShellArg "${cfg.hermesHome}/gateway-connections.json"} \
-          --url ${lib.escapeShellArg cfg.gatewayUrl} \
-          --label ${lib.escapeShellArg cfg.gatewayLabel} \
-          ${lib.escapeShellArgs pruneArgs} || true
-      ''
-    );
+        ${lib.optionalString cfg.seedGatewayConnection ''
+          run ${pkgs.python3}/bin/python3 ${../../shared/hermes-gateway-connection.py} \
+            --store ${lib.escapeShellArg "${cfg.hermesHome}/gateway-connections.json"} \
+            --url ${lib.escapeShellArg cfg.gatewayUrl} \
+            --label ${lib.escapeShellArg cfg.gatewayLabel} \
+            ${lib.escapeShellArgs pruneArgs} || true
+        ''}
+        ${lib.optionalString cfg.seedRustConnection ''
+          run ${pkgs.python3}/bin/python3 ${../../shared/hermes-gateway-connection.py} \
+            --store ${lib.escapeShellArg "${cfg.hermesHome}/gateway-connections.json"} \
+            --url ${lib.escapeShellArg cfg.rustUrl} \
+            --label ${lib.escapeShellArg cfg.rustLabel} \
+            --id hermes-rust \
+            --auth-mode token \
+            --no-primary || true
+        ''}
+        ${lib.optionalString (cfg.seedGatewaySession && cfg.seedGatewayConnection) ''
+          run ${pkgs.python3}/bin/python3 ${../../shared/hermes-gateway-connection.py} \
+            --store ${lib.escapeShellArg "${cfg.hermesHome}/gateway-connections.json"} \
+            --url ${lib.escapeShellArg cfg.gatewayUrl} \
+            --label ${lib.escapeShellArg cfg.gatewayLabel} \
+            --native-signin-env-file ${lib.escapeShellArg (config.sops.secrets.hermes_desktop_gateway_env.path or "")} \
+            --public-url ${lib.escapeShellArg cfg.gatewayPublicUrl} || true
+        ''}
+      '';
   };
 }

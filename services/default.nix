@@ -35,6 +35,10 @@
     # The local tower DBs are kept read-only: vw_old_* on the
     # VPS and tower's old DB (to be deleted after verification).
     ./newt
+    # Capi "Benchmark" sub-app (Agent Arena Pareto): static page served on
+    # loopback 9184 from the Capi tree, public without SSO on
+    # benchmark.marcpartensky.com (Pangolin resource in services/newt).
+    ./capi-benchmark
     # Remote coupe-circuit of Hugues's PC: relay served on
     # switch.marcpartensky.com (Pangolin, no SSO) that drives the token API
     # running on his Windows PC through a reverse ssh tunnel. The phone app

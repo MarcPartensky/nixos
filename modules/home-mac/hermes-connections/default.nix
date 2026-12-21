@@ -40,12 +40,30 @@ let
       --label ${lib.escapeShellArg cfg.gatewayLabel}
   '';
 
+  # The Rust rebuild backend behind its dedicated intra domain. Secondary on
+  # purpose: the Python gateway above stays primary, this entry is the
+  # `tower-rust` device marc clicks in the sidebar. Token auth, and the
+  # backend itself accepts any token while it stands loopback-only behind
+  # the tailnet proxy (empty HERMES_SERVE_TOKEN in hermes-serve).
+  rustSeed = pkgs.writeShellScript "hermes-desktop-seed-rust" ''
+    exec ${pkgs.python3}/bin/python3 ${../../shared/hermes-gateway-connection.py} \
+      --store ${lib.escapeShellArg store} \
+      --url ${lib.escapeShellArg cfg.rustUrl} \
+      --label ${lib.escapeShellArg cfg.rustLabel} \
+      --id hermes-rust \
+      --auth-mode token \
+      --no-primary
+  '';
+
   # One owner for the registry at login: prune first (an id that no connection
   # answers to), seed second (the gateway we want to land on).
   sync = pkgs.writeShellScript "hermes-desktop-sync-connections" ''
     ${prune} || true
     ${lib.optionalString cfg.seedGatewayConnection ''
       ${seed} || true
+    ''}
+    ${lib.optionalString cfg.seedRustConnection ''
+      ${rustSeed} || true
     ''}
   '';
 in {
@@ -77,6 +95,32 @@ in {
         UI.
       '';
     };
+
+    rustUrl = lib.mkOption {
+      type = lib.types.str;
+      default = "https://hermes-rust.intra.marcpartensky.com";
+      description = ''
+        The Hermes Rust desktop backend (`hermes-serve`) behind its dedicated
+        intra domain (modules/intra-hosts.nix). The domain is the stable
+        address: traefik-intra forwards it to whatever loopback port or mesh
+        node currently runs the backend, so this URL never changes.
+      '';
+    };
+
+    rustLabel = lib.mkOption {
+      type = lib.types.str;
+      default = "tower-rust";
+      description = "Device name of the Rust backend in the registry.";
+    };
+
+    seedRustConnection = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Seed `rustUrl` as a secondary (non-primary) token connection, next to
+        the primary Python gateway.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -85,6 +129,7 @@ in {
       lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         run ${prune} || true
         ${lib.optionalString cfg.seedGatewayConnection "run ${seed} || true"}
+        ${lib.optionalString cfg.seedRustConnection "run ${rustSeed} || true"}
       '';
 
     # At login, before the app is launched by the login item: a leftover key

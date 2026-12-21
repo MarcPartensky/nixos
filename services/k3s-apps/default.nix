@@ -99,7 +99,21 @@
       args = c.cmd;
       env = lib.mapAttrsToList (k: v: {
         name = k;
-        value = toString v;
+        # k3sApps manifests are rendered by pkgs.formats.yaml_1_2 (remarshal),
+        # which quotes "true"/"false" but emits YAML 1.1/1.2 bool words such as
+        # off/on/yes/no bare. Kubernetes then parses the env value as a bool
+        # and rejects the whole manifest (EnvVar.value must be a string):
+        # octo sat at 0 replicas for 10 days over Metadata__AnimatedArt="off".
+        # Quote the unsafe words explicitly so the manifest always carries a
+        # string, whatever the app declares.
+        value =
+          let
+            s = toString v;
+            yamlWord = lib.toLower s;
+          in
+            if builtins.elem yamlWord ["off" "on" "yes" "no" "y" "n" "~" "null"]
+            then "\"${s}\""
+            else s;
       }) c.env;
       ports = map mkPort c.ports;
       volumeMounts =
