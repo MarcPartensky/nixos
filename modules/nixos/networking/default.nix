@@ -56,7 +56,8 @@ in {
   # ====================================================================
   networking = {
     useDHCP = lib.mkDefault true;
-    # hostName = "nixos";
+    # hostName: set per host in profiles/<host>/configuration.nix; this
+    # shared module must not set it (it silently defaulted laptop to "nixos").
     hostId = "c1ae84e2";
     nameservers = ["8.8.8.8" "8.8.4.4"];
     enableIPv6 = false;

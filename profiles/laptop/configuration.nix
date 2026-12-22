@@ -1,4 +1,9 @@
 {inputs, config, lib, pkgs, ...}: {
+  # Host name: without this the profile fell back to the NixOS default
+  # ("nixos"), so the machine answered to `nixos` while every other host
+  # (tailscale node, ssh alias, /etc/hosts entries) calls it `laptop`.
+  networking.hostName = "laptop";
+
   # Rust desktop backend, see the hermes-rust-serve import below.
   services.hermes-rust-serve.enable = true;
 
