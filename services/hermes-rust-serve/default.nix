@@ -96,7 +96,7 @@ in
         ExecStart = "${cfg.package}/bin/hermes-serve";
         User = cfg.user;
         WorkingDirectory = "${cfg.stateDir}/home";
-        Restart = "always";
+        Restart = "on-failure";
         RestartSec = 5;
         NoNewPrivileges = true;
         PrivateTmp = true;
