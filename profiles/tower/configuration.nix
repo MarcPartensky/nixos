@@ -423,8 +423,14 @@ in {
     enable = true;
     alias = "JBL Tune Buds 3";
     class = "0x240404";
+    # Relay playback goes to the TV over HDMI (card 0 device 3,
+    # "Beyond TV"), not the analog Line Out (hw:1,0).
+    hardwarePlaybackDevice = "hw:0,3";
     # SCO voice feeds the btsh hub (hfpip modem) instead of the relay
     hfpModem.enable = true;
+    # Persistent presentation: `bt-sink autostart on` marks the state
+    # dir; the bt-sink units then come up at boot (see default.nix).
+    autostart = true;
   };
   # Earbuds-shaped PipeWire Bluetooth surface on every user session:
   # A2DP sink only with an SBC/AAC/aptX codec set (no LDAC, no A2DP
