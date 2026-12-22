@@ -73,6 +73,10 @@
     ./matrix-meta
     ./matrix-linkedin
     ./matrix-marc-agent
+    # Read-only copies of the bridges' DBs for the agent (E2EE reading):
+    # without this the dumps froze on 26/09/2026 and only the first
+    # megolm sessions of each portal stayed decryptable.
+    ./matrix-dumps
     # Miam: Williamsburg in miniature, walked with friends (Rust + three.js,
     # real OSM town). k3s pod behind a Sablier door, group `miam`, loopback
     # 9181; the image is imported by hand into containerd (see the module).
