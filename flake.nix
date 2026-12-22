@@ -291,7 +291,15 @@
     nixosConfigurations = {
       laptop = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
-        specialArgs = {inherit inputs self;};
+        specialArgs = {
+          inherit inputs self;
+          # 2.1.325 manifest pin (same as services/hermes), NOT the locked
+          # sadjow flake (2.1.283 < 2.1.314 write-block floor).
+          claudeCodePkg = (import nixpkgs rec {
+            system = "x86_64-linux";
+            config.allowUnfree = true;
+          }).claude-code.override {manifest = nixpkgs.lib.importJSON ./services/hermes/claude-code-manifest.json;};
+        };
         modules = [
           ./profiles/common
           ./profiles/laptop/configuration.nix
@@ -457,7 +465,15 @@
 
     darwinConfigurations."macos" = inputs.nix-darwin.lib.darwinSystem {
       system = "aarch64-darwin";
-      specialArgs = {inherit inputs self;};
+      specialArgs = {
+        inherit inputs self;
+        # 2.1.325 manifest pin (same as services/hermes), NOT the locked
+        # sadjow flake (2.1.283 < 2.1.314 write-block floor).
+        claudeCodePkg = (import inputs.nixpkgs-darwin rec {
+          system = "aarch64-darwin";
+          config.allowUnfree = true;
+        }).claude-code.override {manifest = nixpkgs.lib.importJSON ./services/hermes/claude-code-manifest.json;};
+      };
       # `overlays` must be given here, not through `nixpkgs.overlays` in
       # profiles/macos/configuration.nix: passing `pkgs` to darwinSystem sets
       # `nixpkgs.pkgs`, and the nixpkgs module options are then inert. The NUR
