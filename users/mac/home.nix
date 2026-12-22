@@ -41,6 +41,7 @@
     # from upstream and only manage the profile (prefs, add-ons, Shorts CSS).
     ../../modules/home-mac/librewolf
     ../../modules/home-mac/zen-browser
+    ../../modules/home-mac/clipsync
     # ../../modules/home-mac/autossh
 
     # Ungoogled-Chromium driven over CDP by Hermes, with marc's Zen prefs
@@ -58,6 +59,10 @@
 
   # LibreWolf: profile + add-ons + Shorts CSS (app from /Applications).
   my.librewolf.enable = true;
+
+  # Clipboard sync with the tower (Wayland) over SSH: pbpaste/pbcopy here,
+  # wl-paste/wl-copy there. Mirror of modules/home/clipsync.
+  my.clipsyncMac.enable = true;
   # Zen: profile + add-ons + prefs (Zen.app from upstream, no darwin package).
   my.zenBrowser.enable = true;
 

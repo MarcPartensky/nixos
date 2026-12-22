@@ -46,6 +46,7 @@
     ../../modules/home/btop
     ../../modules/home/wallpapers
     ../../modules/home/syncthing
+    ../../modules/home/clipsync
     ../../modules/home/gtk
     ../../modules/home/xdg
     ../../modules/home/satty
@@ -113,6 +114,9 @@
   # keep their interactive sessions untouched.
   my.hermesDesktop.seedGatewaySession = hostName == "laptop";
   my.thclawsDesktop.enable = hostName == "tower";
+
+  # Clipboard sync with the Mac over SSH (pbcopy/pbpaste, no Mac-side agent).
+  my.clipsync.enable = hostName != "macos";
 
   nixpkgs.config.electron.commandLineArgs =
     "--ozone-platform-hint=auto "
