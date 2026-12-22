@@ -158,7 +158,9 @@ in {
     flatpak
     gnome-software
     code-cursor
-    claude-code
+    # claude-code: the laptop gets it from the system profile (pinned
+    # sadjow build, modules/claude-code-confine.nix, so the nixpkgs one
+    # here would only shadow it and drop the confinement keys).
     nautilus
     # Finder-like file manager: places sidebar, breadcrumb, tabs, split view,
     # and Quick Look on space (nemo-preview). nemo-seahorse adds the GPG

@@ -18,6 +18,10 @@
     # Mandatory Chromium policies of the agent browser (marc's Zen prefs
     # ported): Chromium only reads them from the system.
     ../../modules/nixos/chromium-hermes.nix
+    # Claude Code confined to the launched directory: managed settings in
+    # /etc/claude-code (unoverridable by a repo) + pinned recent binary.
+    # modules/claude-code-confine.nix, shared with nix-darwin.
+    ../../modules/claude-code-confine.nix
     # niri IPC bridge: same socket-activated proxy as tower, so the Hermes
     # account can drive this machine's compositor (focus/move/fullscreen
     # windows) instead of only pushing pages through CDP.
@@ -137,6 +141,17 @@
   };
 
   my.chromiumHermesPolicies.enable = true;
+
+  # Claude Code confined to the launched directory: managed settings in
+  # /etc/claude-code (unoverridable by a repo). No second package here:
+  # services/hermes already installs claude-code 2.1.325 system-wide on
+  # this host (enableAgent below), and that newer build takes the write
+  # block (>= 2.1.314) the sadjow pin lacks. modules/claude-code-confine.nix,
+  # shared with nix-darwin.
+  my.claudeCodeConfine = {
+    enable = true;
+    installPackage = false;
+  };
 
   # marc's home profile is standalone on this host (HM=marc@laptop just home),
   # so `nixos-rebuild switch` never reaches it: install the browser itself

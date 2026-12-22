@@ -185,6 +185,12 @@ in {
     # see services/ygg-mesh/darwin.nix; /etc/yggdrasil.conf to create once.
     ../../services/ygg-mesh/darwin.nix
 
+    # Claude Code confined to the launched directory: managed settings in
+    # /Library/Application Support/ClaudeCode (unoverridable by a repo)
+    # + pinned recent binary. modules/claude-code-confine.nix, shared
+    # with NixOS (the laptop there, /etc/claude-code here).
+    ../../modules/claude-code-confine.nix
+
 
     # inputs.sops.nixosModules.sops  # Included in sopswarden
 
@@ -493,6 +499,12 @@ in {
   # ported, cf modules/home/chromium-hermes/policies.nix). macOS reads them
   # from the managed preferences, i.e. a root-owned plist: like on Linux,
   # Chromium ignores a user-level policies/managed directory.
+  # Claude Code confined to the launched directory: managed settings in
+  # /Library/Application Support/ClaudeCode (unoverridable by a repo) +
+  # pinned recent binary. modules/claude-code-confine.nix, shared with
+  # NixOS (the laptop there, /etc/claude-code here).
+  my.claudeCodeConfine.enable = true;
+
   system.activationScripts.chromiumHermesPolicies.text = ''
     install -d -m 755 "/Library/Managed Preferences/marc"
     install -m 644 ${pkgs.writeText "org.chromium.Chromium.plist" (import ../../modules/home/chromium-hermes/policies.nix { inherit (pkgs) lib; homeDirectory = "/Users/marc"; }).plist} "/Library/Managed Preferences/marc/org.chromium.Chromium.plist"
