@@ -412,6 +412,10 @@ in {
     # for the Hermes account. Own repo /home/marc/git/vault-share, imported by
     # the `vault-share` input of the flake; systemd unit on tower, loopback 9162.
     inputs.vault-share.nixosModules.default
+    # Boomers (boomers.marcpartensky.com): the wealth pivot age dashboard.
+    # Own repo /home/marc/git/boomers, imported by the `boomers` input of the
+    # flake; systemd unit on tower, loopback 9172, no SSO (public data).
+    inputs.boomers.nixosModules.default
   ];
 
   # Fake Bluetooth headset identity (HFP, 20/12/2026): `bt-sink on`
@@ -524,6 +528,11 @@ in {
   # kubectl. Public door behind the Pangolin SSO; the tailnet twin is what the
   # capi tile frames.
   services.kube.enable = true;
+
+  # Boomers (boomers.marcpartensky.com): the wealth pivot age dashboard
+  # (own repo /home/marc/git/boomers). Static page over public Fed/Census/CDC
+  # data, loopback 9172, Pangolin resource without SSO (shareable by link).
+  services.boomers.enable = true;
 
   # mcpdoc: the MCP servers of tower, documented (own repo /home/marc/git/mcpdoc).
   # hermes.enable: a second instance on 9155 serves the Hermes view (memory,
