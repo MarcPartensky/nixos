@@ -17,9 +17,12 @@
 # client side only needs the group hermes on the listening socket.
 #
 # The niri socket name carries the pid of the compositor, so it moves at each
-# niri restart. hermes-niri-ipc-target.timer (root, 10 s) repoints the symlink;
-# because systemd-socket-proxyd resolves its destination on every connection, a
-# moved symlink needs no unit restart and no dropped listener.
+# niri restart. hermes-niri-ipc-target (root, long-running poller) repoints
+# the symlink every 10 s; because systemd-socket-proxyd resolves its
+# destination on every connection, a moved symlink needs no unit restart and
+# no dropped listener. The poller used to be a 10 s timer firing a oneshot:
+# that restarted the unit (and a runuser PAM session) ~8640 times a day and
+# filled the journal even while niri was down.
 #
 # EXECUTING this bridge is equivalent to running commands as marc (niri actions
 # spawn processes), so the group on the socket IS the security boundary here.
@@ -43,6 +46,21 @@
     ["@desktopUser@" "@desktopUid@" "@target@"]
     [cfg.desktopUser (toString cfg.desktopUid) targetLink]
     (builtins.readFile ./resolve.sh)
+  );
+  # Long-running poller: one unit start, resolve.sh every 10 s inside.
+  poll = pkgs.writeShellScript "niri-ipc-poll" ''
+    while true; do
+      ${resolve} || true
+      sleep 10
+    done
+  '';
+
+  # Session watchdog: same poller pattern, own script (loop inside).
+  watchdog = pkgs.writeShellScript "niri-watchdog" (
+    lib.replaceStrings
+    ["@desktopUser@"]
+    [cfg.desktopUser]
+    (builtins.readFile ./watchdog.sh)
   );
 in {
   options.my.niriIpcBridge = {
@@ -108,7 +126,7 @@ in {
     };
 
     systemd.services.hermes-niri-ipc-target = {
-      description = "Point ${targetLink} at the live niri IPC socket";
+      description = "Point ${targetLink} at the live niri IPC socket (10 s poller)";
       # Module-level option (a unit key `path=` is ignored): resolve.sh calls
       # systemctl, runuser and logger by bare name.
       path = [
@@ -117,18 +135,32 @@ in {
         pkgs.gnused
         pkgs.coreutils
       ];
+      wantedBy = ["multi-user.target"];
       serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${resolve}";
+        Type = "simple";
+        ExecStart = "${poll}";
+        Restart = "always";
+        RestartSec = 5;
       };
     };
 
-    systemd.timers.hermes-niri-ipc-target = {
-      wantedBy = ["timers.target"];
-      timerConfig = {
-        OnBootSec = "10s";
-        OnUnitActiveSec = "10s";
-        AccuracySec = "1s";
+    # Restores the graphical session when it died without a logout
+    # (terminate-user, crash): SDDM autologin/relogin does not cover a
+    # killed sddm-helper, measured 20/12/2026. See watchdog.sh.
+    systemd.services.hermes-niri-watchdog = {
+      description = "Restore the ${cfg.desktopUser} graphical session if it died without logout";
+      path = [
+        config.systemd.package
+        pkgs.util-linux
+        pkgs.coreutils
+        pkgs.gawk
+      ];
+      wantedBy = ["multi-user.target"];
+      serviceConfig = {
+        Type = "simple";
+        ExecStart = "${watchdog}";
+        Restart = "always";
+        RestartSec = 5;
       };
     };
   };

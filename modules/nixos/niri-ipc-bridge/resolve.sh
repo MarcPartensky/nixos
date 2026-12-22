@@ -1,6 +1,6 @@
 # Resolve the IPC socket of the LIVE niri session and repoint @target@ at it.
 #
-# Run as root by hermes-niri-ipc-target.timer, every 10 s.
+# Run as root by the hermes-niri-ipc-target poller, every 10 s.
 #
 # Rule 1 (normal): MainPID of the user's niri.service. Authoritative, and the
 #   reason we do not trust the environment alone: a nested niri started inside
