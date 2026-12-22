@@ -205,6 +205,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # boomers: the wealth pivot age dashboard (boomers.marcpartensky.com).
+    # Own repo at /home/marc/git/boomers: static page + generated data.json
+    # (Fed DFA / Census / CDC), published by its module (systemd unit on
+    # tower, loopback 9172, Pangolin resource without SSO in the module).
+    # Bump the deployed build with: nix flake update boomers
+    boomers = {
+      url = "path:/home/marc/git/boomers";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # arr: the phone-first front for Radarr (:8086) and Sonarr (:8006) of
     # tower. Own repo at /home/marc/git/arr: Rust server proxying the two
     # *arr v3 APIs (keys server-side) + static mobile front, published by
