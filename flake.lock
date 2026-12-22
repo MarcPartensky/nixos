@@ -99,6 +99,23 @@
         "type": "github"
       }
     },
+    "boomers": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797831285,
+        "narHash": "sha256-0XfSZxvata/uPi7wCpmOP10ejZV3URHzvb9ccWP9mxI=",
+        "path": "/home/marc/git/boomers",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/boomers",
+        "type": "path"
+      }
+    },
     "capi": {
       "inputs": {
         "nixpkgs": [
@@ -684,8 +701,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1797804788,
-        "narHash": "sha256-aoQmniLBd3jxzpyPiPSYAljdaQl0RZOHpUItuLbR2LY=",
+        "lastModified": 1797821912,
+        "narHash": "sha256-LFOPB1JCnhc+0eFGFYOYny30Gsqi956wJns8zuFXEso=",
         "path": "/home/marc/git/mcpdoc",
         "type": "path"
       },
@@ -1643,6 +1660,7 @@
         "ankimcp": "ankimcp",
         "arr": "arr",
         "backtest": "backtest",
+        "boomers": "boomers",
         "capi": "capi",
         "catppuccin": "catppuccin",
         "catppuccin-thunderbird": "catppuccin-thunderbird",

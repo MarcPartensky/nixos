@@ -57,6 +57,9 @@
   # revival. Public door books.marcpartensky.com goes through Sablier; this
   # twin is the loopback name the tailnet router and the capi tile use.
   books = "http://127.0.0.1:8088";
+  # Boomers (own repo /home/marc/git/boomers): wealth pivot age dashboard.
+  # Public door boomers.marcpartensky.com without SSO; same loopback twin.
+  boomers = "http://127.0.0.1:9172";
   broker = "http://127.0.0.1:9188";                  # hermes root-approval broker
   # Buildwatch (services/buildwatch, k3s pod hostNetwork). builds.marcpartensky.com
   # is behind the Pangolin SSO and its own OIDC, so the capi tile needs a twin.
@@ -101,6 +104,12 @@
   # Loopback behind this proxy; moving the backend to another mesh node
   # (e.g. the laptop at 100.64.0.4) is this one line, no Desktop change.
   hermes-rust = "http://127.0.0.1:9128";              # hermes-serve Rust
+  # Hermes Rust port progress dashboard (hermes-rust-dashboard, user unit,
+  # port 9147). Public name hermes-rust.marcpartensky.com sits behind the
+  # Pangolin SSO gate; this twin serves the same page with no login hop so
+  # the capi tile can frame it on the mesh. Named hermes-rust-progress
+  # because the short name above is the Desktop backend.
+  hermes-rust-progress = "http://127.0.0.1:9147";     # hermes rust progress
   # Homarr (services/dashboards/homarr.nix): k3s pod, on demand (Sablier group
   # `homarr`). The port is published by the portmap CNI, not a host listener.
   homarr = "http://127.0.0.1:7615";
