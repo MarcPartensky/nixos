@@ -131,6 +131,20 @@
         echo "''${*:-play}" > "$STATE/hfp-mode"
         echo "hfp-mode = $(cat "$STATE/hfp-mode")"
         ;;
+      autostart)
+        # Persistent presentation: the units the helper starts on demand
+        # must also come up at boot and after WirePlumber restarts, or
+        # the headset identity (class, alias, LE advertisement) quietly
+        # reverts to the firmware defaults while the relay keeps
+        # recording silence. State lives in /var/lib/bt-sink/persistent
+        # so a plain `on` stays session-scoped and `off` clears it.
+        shift
+        case "''${1:-}" in
+          on) : > "$STATE/persistent"; echo "persistent = on" ;;
+          off) rm -f "$STATE/persistent"; echo "persistent = off" ;;
+          *) echo "persistent = $(test -e "$STATE/persistent" && echo on || echo off)" ;;
+        esac
+        ;;
       status) status ;;
       *)
         echo "usage: bt-sink-root [on|off|status|mode <play|silent|replace:/path/file>|hfpmode <play|silent|replace:/path/file>]" >&2
@@ -347,6 +361,10 @@
         shift
         "$SUDO" -n "$R" hfpmode "$*"
         ;;
+      autostart)
+        shift
+        "$SUDO" -n "$R" autostart "$*"
+        ;;
       status)
         "$R" status
         ;;
@@ -380,6 +398,8 @@
       hfp-mode replace:/path.raw
                                the call is recorded, this 16 kHz mono file is
                                sent up the SCO uplink instead of the mic
+      autostart on             keep the headset presentation across reboots
+      autostart off            drop the persistent presentation (next `off`)
       list                     available captures
       play                     replays the last capture
     EOF
@@ -417,6 +437,7 @@ in {
     hfpModem = {
       enable = lib.mkEnableOption "btsh hfpip modem (SCO voice feeds the btsh hub instead of the speakers)";
     };
+    autostart = lib.mkEnableOption "persistent headset presentation at boot (opt-in until `bt-sink autostart on` creates the state marker)";
   };
 
   config = lib.mkIf cfg.enable {
@@ -432,8 +453,12 @@ in {
     systemd.services.bt-sink-relay = {
       description = "A2DP sink relay (incoming Bluetooth audio to the speakers + capture)";
       after = ["bluetooth.service"];
-      # started on demand by bt-sink on, not at boot
-      wantedBy = [];
+      # Started on demand by `bt-sink on`, or at boot when btSink.autostart
+      # is set and the persistent marker exists (condition below).
+      wantedBy = lib.optional cfg.autostart "multi-user.target";
+      unitConfig = lib.optionalAttrs cfg.autostart {
+        ConditionPathExists = "${stateDir}/persistent";
+      };
       serviceConfig = {
         User = cfg.user;
         ExecStart = "${relay}/bin/bt-sink-relay";
@@ -445,8 +470,12 @@ in {
     systemd.services.bt-sink-hfp-relay = {
       description = "HFP voice relay (duplex SCO call: speakers + mic + capture, 16 kHz mono)";
       after = ["bluetooth.service"];
-      # started on demand by bt-sink on, not at boot
-      wantedBy = [];
+      # Started on demand by `bt-sink on`, or at boot in autostart mode
+      # (only when the modem is disabled: the modem owns the SCO then).
+      wantedBy = lib.optional (cfg.autostart && !cfg.hfpModem.enable) "multi-user.target";
+      unitConfig = lib.optionalAttrs cfg.autostart {
+        ConditionPathExists = "${stateDir}/persistent";
+      };
       serviceConfig = {
         User = cfg.user;
         ExecStart = "${hfpRelay}/bin/bt-sink-hfp-relay";
@@ -460,7 +489,10 @@ in {
     systemd.services.bt-sink-agent = {
       description = "Bluetooth pairing agent for bt-sink (NoInputNoOutput)";
       after = ["bluetooth.service"];
-      wantedBy = [];
+      wantedBy = lib.optional cfg.autostart "multi-user.target";
+      unitConfig = lib.optionalAttrs cfg.autostart {
+        ConditionPathExists = "${stateDir}/persistent";
+      };
       serviceConfig = {
         # bluetoothd reloads the firmware class whenever the adapter
         # (re)appears; re-assert ours on every agent start (root via
@@ -478,8 +510,11 @@ in {
     systemd.services.bt-sink-hfp-modem = lib.mkIf cfg.hfpModem.enable {
       description = "btsh hfpip modem (HFP SCO voice to btsh hub data link)";
       after = ["bluetooth.service"];
-      # started on demand by bt-sink on, not at boot
-      wantedBy = [];
+      # Started on demand by `bt-sink on`, or at boot in autostart mode.
+      wantedBy = lib.optional cfg.autostart "multi-user.target";
+      unitConfig = lib.optionalAttrs cfg.autostart {
+        ConditionPathExists = "${stateDir}/persistent";
+      };
       serviceConfig = {
         User = cfg.user;
         ExecStart = "${
@@ -504,8 +539,11 @@ in {
     systemd.services.bt-sink-leadv = {
       description = "LE advertisement for bt-sink disguise (named peripheral, earbud appearance)";
       after = ["bluetooth.service"];
-      # started on demand by bt-sink on, not at boot
-      wantedBy = [];
+      # Started on demand by `bt-sink on`, or at boot in autostart mode.
+      wantedBy = lib.optional cfg.autostart "multi-user.target";
+      unitConfig = lib.optionalAttrs cfg.autostart {
+        ConditionPathExists = "${stateDir}/persistent";
+      };
       serviceConfig = {
         ExecStartPre = [ "${lib.getBin pkgs.bluez}/bin/btmgmt appearance 0x0941"
         # Kernel advertising instance: complete local name embedded

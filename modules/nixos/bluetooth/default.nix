@@ -44,6 +44,16 @@
 
   services.blueman.enable = true;
 
+  # Intel Bluetooth USB adapters must never autosuspend: USB
+  # autosuspend mid-connection drops BR/EDR links and wedges
+  # paging in br-connection-busy (observed on tower AX200
+  # 8087:0029, power/control was "auto"). Covers laptop's
+  # internal Jefferson Peak (8087:0aaa) too.
+  services.udev.extraRules = ''
+    SUBSYSTEM=="usb", ATTRS{idVendor}=="8087", ATTRS{idProduct}=="0029|0aaa", ATTR{power/control}="on"
+    SUBSYSTEM=="usb", ATTRS{idVendor}=="8087", ATTRS{idProduct}=="0029|0aaa", ATTR{power/autosuspend_delay_ms}="-1"
+  '';
+
   services.pipewire.wireplumber.extraConfig."51-bluez" = {
     "monitor.bluez.properties" = {
       "bluez5.enable-sbc-xq" = true;

@@ -47,6 +47,17 @@ in {
 
   environment.systemPackages = [ greeterTheme ];
 
+  # Relogin after the session ends, not only at greeter start. A bare
+  # autologin fires once: when a session died without logout (loginctl
+  # terminate-user marc by an audio mission, 20/12/2026), tower stayed on
+  # the password greeter indefinitely and niri never came back. The
+  # generated 00-nixos.conf carries Relogin=false; this later conf.d file
+  # wins, so SDDM autologins marc again whatever ended the session.
+  environment.etc."sddm.conf.d/zz00-relogin.conf".text = ''
+    [Autologin]
+    Relogin=true
+  '';
+
   # The autologin goes through the `sddm-autologin` PAM service, which
   # includes `login`. There pam_lastlog2 is `required` (programs/shadow.nix),
   # so a single SQLITE_BUSY on /var/lib/lastlog/lastlog2.db aborts the whole
