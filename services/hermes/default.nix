@@ -2272,7 +2272,7 @@ in {
     # megolm session and emits a probe through the gateway, which
     # renegotiates fresh sessions. Output goes to the journal only; the
     # user-visible alert is the probe message itself in the room.
-    systemd.services.hermes-matrix-e2ee-watchdog = {
+    systemd.services.hermes-matrix-e2ee-watchdog = lib.mkIf config.services.hermes.enableMatrixToken {
       description = "Matrix E2EE key-share watchdog for the Hermes room";
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
@@ -2287,7 +2287,7 @@ in {
         ExecStart = "${pkgs.python3}/bin/python3 /var/lib/hermes/.hermes/scripts/matrix-e2ee-watchdog.py --repair";
       };
     };
-    systemd.timers.hermes-matrix-e2ee-watchdog = {
+    systemd.timers.hermes-matrix-e2ee-watchdog = lib.mkIf config.services.hermes.enableMatrixToken {
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "*:0/15";
