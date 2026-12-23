@@ -206,11 +206,9 @@
     };
   };
 
-  # zellij everywhere: every interactive shell (ssh included) attaches to a
-  # session, so a drop detaches instead of killing the work in progress.
-  # Non-interactive shells (ssh host 'command', scripts, the agent) are not
-  # affected; escape hatch: `ssh -t host 'ZELLIJ=0 bash -l'`.
-  my.zellij.autostart = true;
+  # zellij stays installed and configured for explicit use (`zellij`,
+  # `et-session`), but interactive shells no longer auto-attach to it.
+  my.zellij.autostart = false;
 
   programs.direnv = {
     enable = true;
