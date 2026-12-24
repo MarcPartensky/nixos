@@ -84,8 +84,44 @@ let
           find "$d" -type f -name 'BrowserMetrics*' -mmin +60 -print -delete
           echo "remaining: $(du -sh "$d")"
           ;;
+        install-cs2|cs2-status)
+          # Trigger (or poll) the free Counter-Strike 2 install (app 730) in
+          # marc's running Steam client. Steam URI handlers (-silent) enqueue
+          # the download without grabbing focus; status reads the manifest
+          # and the per-app download folder. ~71 GiB on disk, ~57 GiB to
+          # download; the internal NVMe had 138G free on 2026-12-22.
+          manifest="/home/marc/.local/share/Steam/steamapps/appmanifest_730.acf"
+          if [ -f "$manifest" ]; then
+            echo "CS2 manifest present:"
+            grep -E '"name"|"StateFlags"|"BytesDownloaded"|"BytesToDownload"|"BytesDownloadedDisk"|"BytesToDownloadDisk"' "$manifest" || true
+          else
+            echo "CS2 not installed yet (no manifest_730)"
+          fi
+          dl="/home/marc/.local/share/Steam/steamapps/downloading/730"
+          if [ -d "$dl" ]; then
+            echo "download dir: $(du -sh "$dl" 2>/dev/null | cut -f1)"
+          fi
+          if [ "''${1:-}" = "install-cs2" ]; then
+            if pgrep -u marc -f "steamui|steam.sh" >/dev/null 2>&1; then
+              echo "triggering steam://install/730 as marc (silent)..."
+              runuser -u marc -- env HOME=/home/marc USER=marc LOGNAME=marc \
+                XDG_RUNTIME_DIR=/run/user/1000 \
+                DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+                DISPLAY=:0 \
+                ${pkgs.systemd}/bin/systemd-run --user --machine=marc@ \
+                --setenv=HOME=/home/marc --setenv=XDG_RUNTIME_DIR=/run/user/1000 \
+                --setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+                --setenv=DISPLAY=:0 \
+                /run/current-system/sw/bin/steam -silent steam://install/730 2>&1 || true
+              echo "trigger sent (also try: steam steam://install/730 from marc session)"
+            else
+              echo "Steam is not running as marc; start Steam first, then retry"
+              exit 1
+            fi
+          fi
+          ;;
         *)
-          echo "usage: hermes-deck-space audit|start-sunshine|purge-stale-downloads|browser-metrics|purge-browser-metrics" >&2
+          echo "usage: hermes-deck-space audit|start-sunshine|purge-stale-downloads|browser-metrics|purge-browser-metrics|install-cs2|cs2-status" >&2
           exit 2
           ;;
       esac
@@ -102,6 +138,11 @@ in
     inputs.disko.nixosModules.disko
     inputs.sops.nixosModules.sops
     ../../modules/nixos/nixos-rebuild-gated
+    # hermes may activate marc's home-manager profile AS marc (never as
+    # root): own rule in modules/nixos/hermes-marc-home. Lets hermes deploy
+    # `marc@deck` (homeConfigurations."marc@deck") by itself, same as on
+    # tower, instead of handing marc a command to run.
+    ../../modules/nixos/hermes-marc-home
     ../../users.nix
     ../../hosts/deck/disko.nix
     ../../hosts/deck/hardware-configuration.nix
@@ -136,6 +177,15 @@ in
     ../../services/windmill
     ../../modules/nixos/panel-idle-off
     ./switch-emu.nix
+
+    ./brawl-stars.nix
+
+    # Sound-encrypted shell server (datap, AFSK modem) + fake JBL headset
+    # identity. The datap module provides the `datap up` user service;
+    # bt-sink sets the Bluetooth alias/class. See the services.datap/btSink
+    # block below (including the radio conflict with the winvm).
+    inputs.datap.nixosModules.default
+    ../../modules/nixos/bt-sink
 
     # Windows 11 test VM (same module as the laptop, see the block at the
     # bottom of this file): `winvm` launcher + declared guest content.
@@ -274,6 +324,11 @@ in
   # Mac key. The RSA key from users.nix remains valid.
   users.users.marc.openssh.authorizedKeys.keys = lib.mkAfter [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
+    # `ssh deck-win` jumps through this account (ProxyJump). These keys can only
+    # open the VM's sshd on the loopback: no shell, no other forward.
+    ''restrict,port-forwarding,permitopen="127.0.0.1:2222" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBImkzZ1B3q4xKNacgTfEo4hxnWUFgKvCS3R6TaWt2+b marc@laptop''
+    ''restrict,port-forwarding,permitopen="127.0.0.1:2222" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkrh5qlOm1ywCaAHzZujK9G4S5ivoUt0lmqU1j+ktUb marc@tower''
+    ''restrict,port-forwarding,permitopen="127.0.0.1:2222" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDdrAhHKojj73YJSq4J9rCi2EgaYV+aW5undhH50p45p marc@deck''
   ];
 
   users.groups.hermes = {};
@@ -615,10 +670,65 @@ networking.firewall.interfaces.tailscale0.allowedUDPPorts = [47998 47999 48000 4
       ];
       shellUser = "marc";
       shellUserKeys = [
+      # One key per main machine of the tailnet, so `ssh deck-win`
+      # (modules/home/ssh) works the same from laptop, tower, deck and Mac.
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBImkzZ1B3q4xKNacgTfEo4hxnWUFgKvCS3R6TaWt2+b marc@laptop"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkrh5qlOm1ywCaAHzZujK9G4S5ivoUt0lmqU1j+ktUb marc@tower"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDdrAhHKojj73YJSq4J9rCi2EgaYV+aW5undhH50p45p marc@deck"
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower hermes@tower winvm"
+        # marc@deck's own key (the one in /home/marc/.ssh on this host), so
+        # `ssh winvmdeck` from a marc shell on the Deck authenticates as the
+        # guest's standard user. Without it the timer rewrote this file to
+        # the two keys above and a Deck-local login was refused.
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkrh5qlOm1ywCaAHzZujK9G4S5ivoUt0lmqU1j+ktUb marc@deck"
       ];
     };
+  };
+
+  # ========================================================================
+  # DATAP : serveur shell chiffre par le son (meme principe que tower)
+  # ========================================================================
+  # `datap up` tourne en service UTILISATEUR (la shell distante a TES droits,
+  # pas ceux de root). datap lie lui-meme le noeud SCO PipeWire du pair
+  # connecte (vu sur tower : datap-out -> bluez_output du pair). Les cles de
+  # confiance = sortie de `datap id` sur les machines autorisees a se
+  # connecter ici (tower et laptop ; ajoute marc@mac si besoin).
+  services.datap = {
+    enable = true;
+    trustedKeys = [
+      "ce2bb63b9799dcbd9b90f0bb521b6d7ae1199d3a08e3b4a6a5a011730de94c20" # datap id @ tower
+      "15bb896133ca200f4bf4bb7d6bf5293f33a7482ffddb98fa3639c07701588172" # datap id @ laptop
+    ];
+  };
+
+  # Identite de faux casque Bluetooth : un AUTRE modele JBL REEL que tower
+  # ("JBL Tune Buds 3"). Ici "JBL Live Buds 3" (modele 2024 existant,
+  # https://ca.jbl.com/en_CA/LIVEBUDS3.html).
+  #
+  # Adresse MAC JBL valide, si tu veux l'usurpation : 9C:64:5E:2A:6B:D1
+  #   - OUI 9C:64:5E = Harman Consumer Group (registre IEEE ; c'est aussi le
+  #     prefixe du vrai controleur de tower 9C:64:5E:FD:0E:16).
+  #   - premier octet 9C = 1001 1100 : bit I/G=0 (unicast), bit U/L=0 (UAA),
+  #     donc adresse de materiel valide ; suffixe distinct de tower.
+  # Appliquee via le secret sops bose_btsh_mac ci-dessous (chiffre aux cles
+  # de deck) : `bt-sink on` pose l'adresse avec btmgmt public-addr. Retire la
+  # ligne sops.secrets pour revenir a l'adresse propre de deck.
+  #  - hfpModem.enable = false : le hub btsh (python -m btsh.hfpip_server)
+  #    n'existe pas sur deck ; datap 3.x prend le SCO directement.
+  #  - autostart = false : bt-sink ne saisit JAMAIS hci0 au boot. Important,
+  #    car la radio BT du Deck (USB 13d3:3553) est passee a la winvm par qemu
+  #    (services.winvm, usbDevices) : l'hote n'a hci0 QUE winvm arretee. On
+  #    active donc le faux casque a la demande avec `sudo bt-sink-root on`,
+  #    winvm stoppee. (Cf. le bloc winvm plus bas.)
+  sops.secrets.bose_btsh_mac.sopsFile = ../../secrets/bose-btsh-deck.yml;
+
+  services.btSink = {
+    enable = true;
+    alias = "JBL Live Buds 3";
+    class = "0x240404"; # earbuds / wearable headset
+    hfpModem.enable = false;
+    autostart = false;
   };
 
   networking.hostName = "deck";
