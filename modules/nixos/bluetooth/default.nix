@@ -6,9 +6,9 @@
   security.rtkit.enable = true;
   hardware.bluetooth.enable = true; # enables support for Bluetooth
   hardware.bluetooth.powerOnBoot = true; # powers up the default Bluetooth controller on boot
-  # BlueZ 5.86 active son propre client mains libres des que Experimental=true. Il
-  # repond aux AT a la place de WirePlumber, puis personne ne prend l'audio : le
-  # noyau refuse alors chaque appel vocal entrant (mesure du 22/12/2026).
+  # BlueZ 5.86 starts its own hands-free client as soon as Experimental=true.
+  # It answers the AT commands in place of WirePlumber, then nobody takes the
+  # audio: the kernel refuses every incoming voice call (measured 22/12/2026).
   hardware.bluetooth.disabledPlugins = [ "hfp" ];
   hardware.bluetooth.settings = {
     General = {
