@@ -24,10 +24,7 @@
     note = "terminals";
     maximized = true;
     niriAppIds = ["Alacritty"];
-    macBundleIds = [
-      "org.alacritty"
-      "net.kovidgoyal.kitty"
-    ];
+    macBundleIds = ["org.alacritty"];
   }
   {
     workspace = "2";
@@ -36,9 +33,6 @@
     macBundleIds = [
       "org.mozilla.librewolf"
       "org.mozilla.firefox"
-      "app.zen-browser.zen"
-      "com.google.Chrome"
-      "com.openai.atlas"
     ];
   }
   {
@@ -46,6 +40,10 @@
     note = "music and the agent harnesses";
     niriAppIds = [
       "Spotify"
+      # Supersonic, the Navidrome/Octo client (Go + Fyne): no StartupWMClass
+      # in its .desktop, so the app_id is the binary name. Same row as its
+      # macOS bundle id below.
+      "Supersonic"
       # Hermes Desktop: Electron sets its app_id to the StartupWMClass of the
       # XDG entry, com.nousresearch.hermes.
       "(?i)^(com\\.nousresearch\\.)?hermes"
@@ -54,8 +52,6 @@
     ];
     macBundleIds = [
       "org.nixos.Supersonic"
-      "com.spotify.client"
-      "com.anthropic.claudefordesktop"
       "com.nousresearch.hermes"
       "com.marcpartensky.thclaws"
     ];

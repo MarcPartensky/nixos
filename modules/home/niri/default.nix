@@ -2,6 +2,7 @@
   pkgs,
   lib,
   inputs,
+  hostName ? "tower",
   ...
 }: let
   # niri is pinned to the git build (niri-unstable) instead of pkgs.niri: the
@@ -18,6 +19,52 @@
   # The workspace stack (app -> row) shared with the macOS OmniWM module.
   # Imported, not duplicated: see modules/shared/desktop-workspaces.nix.
   desktopWorkspaces = import ../../shared/desktop-workspaces.nix;
+
+  # Brightness stepper bound to XF86MonBrightnessUp/Down (Fn+F8/F9 on the
+  # laptop). flock serializes rapid presses so no step is lost to the
+  # read-modify-write race; 5% steps so a single press is visible. Goes
+  # through brightnessctl: a direct write to /sys/class/backlight/*/brightness
+  # is refused on the laptop because the 0664 video udev rule in
+  # profiles/common never fires there (it matches on ATTR{brightness}, an
+  # attribute the intel_backlight uevent does not carry; measured: the file
+  # stays root:root 0644 while brightnessctl, setgid video upstream, writes
+  # fine as marc). Every step also saves the new value to the state file,
+  # and `restore` (run by the brightness-restore user service at login,
+  # laptop only) reapplies it: systemd-backlight only saves on a clean
+  # shutdown, so a reboot or a crash would otherwise reset the panel to
+  # the driver default. A missing state file is seeded with the current
+  # value.
+  brightnessStep = pkgs.writeShellScriptBin "brightness-step" ''
+    set -eu
+    lock="''${BRIGHTNESS_STEP_LOCK:-/tmp/niri-brightness.lock}"
+    exec 9>"$lock"
+    flock 9
+    state="''${BRIGHTNESS_STEP_STATE:-''${XDG_STATE_HOME:-$HOME/.local/state}/niri-brightness}"
+    mkdir -p "$(dirname "$state")" 2>/dev/null || true
+    cur="$(brightnessctl g)"
+    max="$(brightnessctl m)"
+    step=$(( (max + 19) / 20 ))
+    case "''${1:-}" in
+      up)   val=$(( cur + step ));;
+      down) val=$(( cur - step ));;
+      restore)
+        if [ -f "$state" ]; then
+          val="$(cat "$state")"
+        else
+          printf '%s\n' "$cur" > "$state" 2>/dev/null || true
+          exit 0
+        fi
+        case "$val" in (*[!0-9]*|"") exit 0;; esac
+        ;;
+      *) echo "usage: brightness-step up|down|restore" >&2; exit 2;;
+    esac
+    [ "$val" -gt "$max" ] && val="$max"
+    [ "$val" -lt 1 ] && val=1
+    brightnessctl s "$val" >/dev/null
+    if [ "''${1:-}" != "restore" ]; then
+      printf '%s\n' "$val" > "$state" 2>/dev/null || true
+    fi
+  '';
 in {
   # Make sure niri and alacritty are installed
   home.packages = with pkgs; [
@@ -32,6 +79,9 @@ in {
       done
       systemctl restart NetworkManager
     '')
+
+    # Brightness stepper + restore (see brightnessStep in the let block).
+    brightnessStep
   ];
 
   systemd.user.sessionVariables = {
@@ -80,6 +130,24 @@ in {
     };
     Install.WantedBy = ["graphical-session.target"];
   };
+
+  # Restore the brightness saved by brightness-step at login (laptop only:
+  # tower has no backlight device, the script exits 0 without one). Runs
+  # before niri starts; a missing state file is seeded with the value the
+  # driver picked at boot, so the first login after this lands is a no-op.
+  systemd.user.services.brightness-restore =
+    lib.optionalAttrs (hostName == "laptop") {
+      Unit = {
+        Description = "Restore the brightness saved by the Fn keys";
+        After = ["graphical-session-pre.target"];
+        PartOf = ["graphical-session.target"];
+      };
+      Service = {
+        Type = "oneshot";
+        ExecStart = "${brightnessStep}/bin/brightness-step restore";
+      };
+      Install.WantedBy = ["graphical-session.target"];
+    };
 
   xdg.portal = {
     enable = true;
@@ -153,9 +221,19 @@ in {
 
       prefer-no-csd = true; # no bar
 
+      # The shortcut overlay at startup goes away (marc knows his binds);
+      # it stays reachable on demand with Mod+Shift+Slash.
+      hotkey-overlay.skip-at-startup = true;
+
       input.keyboard.xkb = {
         layout = "fr";
         variant = "us"; # "us" to have the qwerty layout but typed FR
+        # niri sets its own xkb map from this block, so the NixOS
+        # fallback (caps:escape in profiles/common) never reaches the
+        # Wayland session unless it is declared here too. keyd already
+        # remaps Caps Lock below the compositor, this is the second
+        # layer in case keyd is ever unloaded.
+        options = "caps:escape";
       };
 
       input = {
@@ -185,7 +263,12 @@ in {
           "Mod+Space".action.toggle-overview = [];
 
           # --- Applications ---
-          "Mod+D".action.spawn = ["wofi" "--show" "drun"];
+          # Walker asks the resident elephant daemon for entries (D-Bus), so
+          # Mod+D is a show call, not a cold GTK + .desktop rescan like wofi.
+          "Mod+D".action.spawn = "walker";
+          # Notification history drawer (swaync-client also on PATH):
+          # toggle the control-center panel with the latest toasts.
+          "Mod+N".action.spawn = ["swaync-client" "-t"];
           "Mod+Return".action.spawn = "alacritty";
           "Mod+F".action.spawn = "librewolf";
           "Mod+B".action.spawn = ["gtk-launch" "blueberry"];
@@ -228,8 +311,47 @@ in {
           "XF86AudioRaiseVolume".action.spawn = ["wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%+"];
           "XF86AudioLowerVolume".action.spawn = ["wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%-"];
           "XF86AudioMute".action.spawn = ["wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"];
-          "XF86MonBrightnessUp".action.spawn = ["brightnessctl" "s" "+1%"];
-          "XF86MonBrightnessDown".action.spawn = ["brightnessctl" "s" "1%-"];
+          # Brightness: 5% steps through the flocked brightness-step helper
+          # below. Plain brightnessctl +/-1% steps are imperceptible per
+          # press, and rapid presses race (read-modify-write) so most steps
+          # are lost; the laptop's Fn+F8/F9 (KEY_BRIGHTNESSDOWN/UP, verified
+          # live on the HASEE) then felt dead. allow-when-locked so the keys
+          # also work with the screen locked. The helper goes through
+          # brightnessctl (setgid video upstream) and saves every step, so
+          # the level survives a reboot; see brightnessStep in the let block.
+          "XF86MonBrightnessUp" = {
+            allow-when-locked = true;
+            action.spawn = ["brightness-step" "up"];
+          };
+          "XF86MonBrightnessDown" = {
+            allow-when-locked = true;
+            action.spawn = ["brightness-step" "down"];
+          };
+        }
+        # Laptop (HASEE / Clevo NH5x_7xDPx): F8/F9 carry the brightness icons
+        # but only emit KEY_BRIGHTNESSDOWN/UP with Fn held. Bound bare so that
+        # no Fn is needed; Ctrl/Shift/Alt+F8/F9 still reach the applications.
+        // lib.optionalAttrs (hostName == "laptop") {
+          "F8" = {
+            allow-when-locked = true;
+            action.spawn = ["brightness-step" "down"];
+          };
+          "F9" = {
+            allow-when-locked = true;
+            action.spawn = ["brightness-step" "up"];
+          };
+        }
+        # Same idea for the volume (Fn+F5/F6 on this chassis). `-l 1.0` caps F6
+        # at 100%: without it wpctl keeps climbing past it into distortion.
+        // lib.optionalAttrs (hostName == "laptop") {
+          "F5" = {
+            allow-when-locked = true;
+            action.spawn = ["wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%-"];
+          };
+          "F6" = {
+            allow-when-locked = true;
+            action.spawn = ["wpctl" "set-volume" "-l" "1.0" "@DEFAULT_AUDIO_SINK@" "2%+"];
+          };
         }
         // lib.attrsets.mergeAttrsList (map (
           i: let
@@ -240,17 +362,26 @@ in {
           }
         ) [1 2 3 4 5 6 7 8 9]);
 
-      # Automatic startup
-      spawn-at-startup = [
-        {argv = ["${pkgs.xdg-desktop-portal}/libexec/xdg-desktop-portal"];}
-        {argv = ["dbus-update-activation-environment" "--systemd" "all"];}
-        {argv = ["systemctl" "--user" "import-environment" "PATH" "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP"];}
-        {argv = ["xwayland-satellite" ":"];}
+      # Automatic startup. One row per app type (see the workspace stack
+      # below): alacritty on 1, zen on 2, and on 3 the agent harness plus the
+      # music client. Spotify is NOT spawned any more (marc, 22/12/2026): the
+      # laptop gets hermes-desktop + supersonic instead, tower keeps spotify
+      # and does not spawn the two laptop-only apps (my.hermesDesktop is
+      # enabled there too, but its window stays manual on tower).
+      spawn-at-startup =
+        [
+          {argv = ["${pkgs.xdg-desktop-portal}/libexec/xdg-desktop-portal"];}
+          {argv = ["dbus-update-activation-environment" "--systemd" "all"];}
+          {argv = ["systemctl" "--user" "import-environment" "PATH" "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP"];}
+          {argv = ["xwayland-satellite" ":"];}
 
-        {argv = ["alacritty"];}
-        {argv = ["zen"];}
-        {argv = ["spotify"];}
-      ];
+          {argv = ["alacritty"];}
+          {argv = ["zen"];}
+        ]
+        ++ lib.optional (hostName == "laptop") {argv = ["hermes-desktop"];}
+        ++ lib.optional (hostName == "laptop") {argv = ["supersonic"];}
+        ++ lib.optional (hostName == "laptop") {argv = ["element-desktop"];}
+        ++ lib.optional (hostName != "laptop") {argv = ["spotify"];};
 
       overview.zoom = 0.2;
 

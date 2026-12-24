@@ -43,7 +43,7 @@
       fi
       if ! is_coords "$loc"; then loc="$fallback"; fi
 
-      exec gammastep -c ${config.xdg.configHome}/gammastep/config.ini -l "''${loc/,/:}"
+      exec gammastep -v -c ${config.xdg.configHome}/gammastep/config.ini -l "''${loc/,/:}"
     '';
   };
 in {
@@ -57,6 +57,10 @@ in {
       # Screen brightness of the day and of the night
       brightness-day = 1.0;
       brightness-night = 0.6;
+      # Pin the output explicitly: gammastep fails silently (only a journal
+      # warning, unit stays green) when the compositor refuses a gamma ramp,
+      # so verbose logging above keeps a failure visible in journalctl.
+      adjustment-method = "wayland";
     };
   };
 

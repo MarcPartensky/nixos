@@ -61,6 +61,14 @@ in {
   programs.zsh.enable = true;
   programs.ydotool.enable = true;
 
+  # Backlight sysfs writable by the video group (both marc and hermes are
+  # members): the niri brightness keys (modules/home/niri, brightness-step)
+  # write it directly. Without this rule the file stays root:root 0644 and
+  # brightnessctl only worked through its upstream setgid-video fixup.
+  services.udev.extraRules = ''
+    SUBSYSTEM=="backlight", KERNEL=="*", ATTR{brightness}=="*", MODE="0664", GROUP="video"
+  '';
+
   home-manager.extraSpecialArgs = {inherit inputs;};
   home-manager.users.root = ../../users/root/home.nix;
 
@@ -153,13 +161,14 @@ in {
   time.timeZone = "America/New_York";
   # time.timeZone = "Asia/Bangkok";
 
-  # Select internationalisation properties.
-  # i18n.defaultLocale = "en_US.UTF-8";
-  # console = {
-  #   font = "Lat2-Terminus16";
-  #   keyMap = "us";
-  #   useXkbConfig = true; # use xkb.options in tty.
-  # };
+  # Xkb fallback for Caps Lock -> Escape. The keyd module
+  # (modules/nixos/keyd, imported above) already remaps tower and
+  # laptop below the compositor and the console, so this is a
+  # harmless second layer there; hosts without keyd (the deck)
+  # still get the remap in their desktop session, and the TTYs
+  # follow the same xkb options.
+  console.useXkbConfig = true;
+  services.xserver.xkb.options = "caps:escape";
   boot.kernelModules = ["uinput" "hid-nintendo" "uhid"];
 
   environment.systemPackages = packages.all;
