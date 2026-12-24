@@ -112,14 +112,43 @@ class InputWatcher:
             ready = []
         active = None
         for fd in ready:
+            path = self.fds.get(fd)
+            if path is None:
+                continue
+            saw_data = False
             try:
-                # Only the fact that something happened matters, the events
-                # themselves are not interpreted.
-                os.read(fd, 4096)
-            except OSError:
+                # Drain the device fully: leaving events behind makes the
+                # next select() return instantly, and a device at EOF
+                # (read returns b"") stays readable forever. Both turn
+                # this loop into a busy spin at 100 % CPU.
+                while True:
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
+                        log(f"device {path} at EOF, dropping it")
+                        os.close(fd)
+                        del self.fds[fd]
+                        break
+                    saw_data = True
+                    if len(chunk) < 4096:
+                        break
+            except BlockingIOError:
+                # Drained the device: normal end of the loop above.
                 pass
-            if active is None:
-                active = self.fds.get(fd)
+            except OSError as error:
+                # ENODEV: the device was unplugged while open. Its fd stays
+                # readable/raises forever, so drop it like an EOF device.
+                if error.errno in (19, 6):  # ENODEV, ENXIO
+                    log(f"device {path} gone ({error}), dropping it")
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    self.fds.pop(fd, None)
+                pass
+            # Only the fact that something happened matters, the events
+            # themselves are not interpreted.
+            if saw_data and active is None:
+                active = path
         return active
 
 
