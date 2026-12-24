@@ -39,7 +39,7 @@ let
 
   settingsFile = builtins.toFile "system-health-guard.yaml" settingsYaml;
   python = cfg.pythonPackage;
-  hermesBin = "${config.services.hermes-agent.package}/bin/hermes";
+  hermesBin = "${config.services.hermes.cliWithHooks}/bin/hermes";
 
   # The guard runs as root (it stops system units) but `hermes send` must run as
   # the hermes user, which owns the Matrix token and the E2EE device. Same

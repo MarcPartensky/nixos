@@ -183,7 +183,7 @@ in {
   systemd.services.hermes-serve-guard = {
     description = "Reap abandoned Hermes Desktop backends (single-serve invariant)";
     after = ["network.target"];
-    path = [config.services.hermes-agent.package pkgs.python3];
+    path = [config.services.hermes.cliWithHooks pkgs.python3];
     serviceConfig = {
       Type = "oneshot";
       User = config.services.hermes-agent.user;

@@ -19,8 +19,11 @@ Each import is a patch with its own docstring and its own removal condition:
 - ``picker_overlap_sitecustomize``: the picker's aggregator-overlap dedup lets a
   user-registered routing aggregator (nanogpt) gut the built-in OpenRouter row;
   aggregator-shaped user rows are hidden from that dedup.
+- ``matrix_live_send_sitecustomize``: a Matrix send from another process goes
+  through the running gateway instead of a second client on the same E2EE device.
 """
 
+import matrix_live_send_sitecustomize  # noqa: F401
 import mcp_ttl_sitecustomize  # noqa: F401
 import picker_overlap_sitecustomize  # noqa: F401
 import prompt_history_sitecustomize  # noqa: F401

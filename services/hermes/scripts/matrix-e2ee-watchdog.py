@@ -16,11 +16,14 @@ sent by @hermes) against the server key backup (e2e_room_keys). Sessions
 older than GRACE that are absent from the backup were never imported by
 any of @marc's devices = the share path is broken for at least one.
 
-Repair (only with --repair, which the systemd unit passes): for every
-@marc device with no live olm session to the gateway, delete the stale
-olm session and the room's outbound session, then emit a probe message
-in the room via `hermes send` so the gateway renegotiates fresh olm
-sessions (pubkey claim) and shares a brand new group session. The next
+Root cause fixed on 24/12/2026: `hermes send` was a second client on the
+gateway's device (SEE hooks/matrix-live-send/handler.py). The watchdog
+stays as a safety net.
+
+Repair (only with --repair, which the systemd unit passes): ask the
+gateway, over its matrix-live-send socket, to open fresh olm sessions
+toward @marc's devices and drop the room's outbound session, then emit a
+probe message so that it shares a brand new group session. The next
 watchdog pass verifies the new session landed in the backup; if the
 broken device still has not imported it, the repair repeats.
 
@@ -33,7 +36,7 @@ Hermes room by the cronjob/sonde path - see the unit.
 import argparse
 import json
 import os
-import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -51,7 +54,8 @@ STATE_FILE = "/var/lib/hermes/.hermes/state/matrix-e2ee-watchdog.json"
 
 
 PSQL = "/run/current-system/sw/bin/psql"
-HERMES_BIN = "/run/current-system/sw/bin/hermes"
+HERMES_BIN = os.environ.get("HERMES_BIN", "/run/current-system/sw/bin/hermes")
+GATEWAY_SOCKET = "/var/lib/hermes/.hermes/matrix-send.sock"
 
 
 def pg_query(sql: str) -> list:
@@ -109,7 +113,7 @@ def stale_olm_devices(devices: dict) -> list:
     session the gateway created outbound never gets a reply tracked on
     it (last_decrypted stays at creation even when the device imports
     every key fine - verified 19/12/2026 on all 7 of @marc's devices).
-    Deleting an existing session is therefore only done when the backup
+    Renegotiating is therefore only done when the backup
     check proves the share path broken (missing recent sessions) - see
     main(). Here we only report devices fully absent, which is a real
     broken state (gateway would skip them silently on every share).
@@ -127,40 +131,35 @@ def stale_olm_devices(devices: dict) -> list:
             for dev, key in devices.items() if key not in have]
 
 
-def repair(stale: list, devices: dict) -> list:
-    actions = []
-    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-    for suf in ("", "-wal"):
-        src = CRYPTO_DB + suf
-        if os.path.exists(src):
-            shutil.copy2(src, f"{CRYPTO_DB}.bak-{ts}-watchdog{suf if suf == '' else ''}")
-    con = sqlite3.connect(CRYPTO_DB, timeout=15)
+def ask_gateway(request: dict) -> dict:
+    """One request to the gateway's matrix-live-send socket."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(90)
+        sock.connect(GATEWAY_SOCKET)
+        sock.sendall(json.dumps(request).encode("utf-8"))
+        sock.shutdown(socket.SHUT_WR)
+        raw = b"".join(iter(lambda: sock.recv(65536), b""))
+    return json.loads(raw)
+
+
+def repair() -> tuple:
+    """(done, actions). The gateway renegotiates; this process never writes to
+    crypto.db, whose sessions the gateway caches in memory."""
     try:
-        for device_id, why in stale:
-            key = devices[device_id]
-            n = con.execute(
-                "delete from crypto_olm_session where sender_key=? and account_id=?",
-                (key, HERMES_USER),
-            ).rowcount
-            actions.append(f"olm {device_id}: deleted {n} session(s) ({why})")
-        n = con.execute(
-            "delete from crypto_megolm_outbound_session"
-            " where room_id=? and account_id=?", (ROOM_ID, HERMES_USER),
-        ).rowcount
-        actions.append(f"outbound megolm {ROOM_ID[:12]}...: deleted {n} (forces rotation)")
-        con.commit()
-    finally:
-        con.close()
-    # Probe message through the gateway itself: renegotiates the olm
-    # sessions (fresh pubkey claim) and shares a new group session.
+        answer = ask_gateway({"op": "renegotiate", "room_id": ROOM_ID, "user_id": MARC_USER})
+    except (OSError, ValueError) as exc:
+        return False, [f"passerelle injoignable, rien n'est modifie: {exc}"]
+    if not answer.get("success"):
+        return False, [f"renegociation refusee: {answer.get('error')}"]
+    actions = [f"sessions olm renegociees: {', '.join(answer.get('devices') or [])}"]
     probe = ("Watchdog E2EE (tower) : renegociation des sessions de cles "
              "apres perte detectee cote backup serveur. Ignore ce message.")
     out = subprocess.run(
         [HERMES_BIN, "send", "-t", f"matrix:{ROOM_ID}", probe],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, timeout=180,
     )
     actions.append(f"sonde envoyee (rc={out.returncode})")
-    return actions
+    return True, actions
 
 
 def load_state() -> dict:
@@ -215,15 +214,16 @@ def main() -> int:
             lines.append(f"  - {device_id}: {why}")
 
     if args.repair and (stale or fresh):
-        # Backup check proves the share path is broken: reset EVERY
-        # @marc device's olm session (the broken one cannot be told
-        # apart from the store alone) plus the outbound megolm session,
-        # then probe. Healthy devices just renegotiate a fresh session.
-        reset = stale + [(dev, "reset_all (backup missing)")
-                          for dev in devices if dev not in {d for d, _ in stale}]
+        # Backup check proves the share path is broken: renegotiate with
+        # EVERY @marc device (the broken one cannot be told apart from
+        # the store alone), then probe.
+        done, actions = repair()
         lines.append("reparation:")
-        for action in repair(reset, devices):
+        for action in actions:
             lines.append(f"  - {action}")
+        if not done:
+            print("\n".join(lines))
+            return 0
         state["last_repair"] = datetime.now(timezone.utc).isoformat()
         state["last_repair_ts"] = int(datetime.now(timezone.utc).timestamp() * 1000)
         state["last_missing"] = [sid for sid, _ in missing]

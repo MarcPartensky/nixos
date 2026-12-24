@@ -126,7 +126,15 @@
           install -m 0644 ${./picker-overlap-sitecustomize.py} "$site/picker_overlap_sitecustomize.py"
           install -m 0644 ${./prompt-history-sitecustomize.py} "$site/prompt_history_sitecustomize.py"
           install -m 0644 ${./session_prompt_history.py} "$site/session_prompt_history.py"
+          install -m 0644 ${./matrix-live-send-sitecustomize.py} "$site/matrix_live_send_sitecustomize.py"
           install -m 0644 ${./sitecustomize.py} "$site/sitecustomize.py"
+          # matrix-live-send (hook + patch): the functions both sides rely on.
+          for anchor in "async def _send_matrix_via_adapter" "async def _matrix_send_core" "def _live_adapter"; do
+            grep -q "$anchor" ${inputs.hermes-agent}/gateway/outbound/senders.py || {
+              echo "matrix-live-send patch: '$anchor' gone from gateway/outbound/senders.py" >&2
+              exit 1
+            }
+          done
           # The anchors the two hooks patch must still exist in the pinned input.
           grep -q "stored_read_handlers" ${inputs.hermes-agent}/gateway/session_controls.py || {
             echo "prompt-history patch: anchor 'stored_read_handlers' gone from gateway/session_controls.py" >&2
@@ -167,6 +175,14 @@
   # Every unit that runs a Hermes interpreter must set it, hence the option below.
   hooksSitePackages = "${hermesConstantsManagedHome}/${config.services.hermes-agent.package.python.sitePackages}";
 
+
+  # `hermes` CLI with the interpreter hooks. The raw package binary never loads
+  # them (see above), so a `hermes send` started from it would open a second E2EE
+  # client on the gateway's Matrix device: SEE matrix-live-send-sitecustomize.py.
+  cliWithHooks = pkgs.writeShellScriptBin "hermes" ''
+    export PYTHONPATH=${hooksSitePackages}''${PYTHONPATH:+:$PYTHONPATH}
+    exec ${config.services.hermes-agent.package}/bin/hermes "$@"
+  '';
 
   # --- Peers that are off half the time -------------------------------------
   # The SSH forwards below (Hugues's PC, phone, laptop, Mac) die within a
@@ -364,6 +380,12 @@ in {
     description = "Interpreter-hook site-packages to prepend to PYTHONPATH.";
   };
 
+  options.services.hermes.cliWithHooks = lib.mkOption {
+    type = lib.types.package;
+    readOnly = true;
+    description = "`hermes` CLI that loads the interpreter hooks; use it for any `hermes send`.";
+  };
+
   # hermes no longer has direct access to nixos-rebuild: only the wrapper
   # gated (refuses --impure + serialization lock), see the module.
   imports = [
@@ -419,7 +441,11 @@ in {
     # is clear for SSH startup." (verified on 27/09/2026)
     # claude-code (unfree) is added ONLY if the gateway runs on this host:
     # it is only used by the claude-subscription-directsdk provider (Matrix).
-    environment.systemPackages = [pkgs.python3] ++ lib.optionals config.services.hermes.enableAgent [claudeCode];
+    environment.systemPackages = [pkgs.python3] ++ lib.optionals config.services.hermes.enableAgent [
+      claudeCode
+      # shadows the raw CLI that addToSystemPackages installs
+      (lib.hiPrio cliWithHooks)
+    ];
 
     # --- Direct SSH access from hermes (tower) to the other hosts that import
     # this module (laptop, anywhere): opens a shell (et-session + zellij) to
@@ -1552,6 +1578,10 @@ in {
         "hooks/gotify-notify/HOOK.yaml" = ./hooks/gotify-notify/HOOK.yaml;
         "hooks/gotify-notify/handler.py" = ./hooks/gotify-notify/handler.py;
 
+        # Shares the gateway's Matrix E2EE session with every `hermes send`.
+        "hooks/matrix-live-send/HOOK.yaml" = ./hooks/matrix-live-send/HOOK.yaml;
+        "hooks/matrix-live-send/handler.py" = ./hooks/matrix-live-send/handler.py;
+
         # matrix-loop-emoji plugin: placed directly in $HERMES_HOME/plugins/
         # under its original name (no nix-managed- prefix), so that it is
         # loaded as a "user" plugin and not duplicated via extraPlugins.
@@ -2285,6 +2315,7 @@ in {
     # Interpreter hooks (see the let binding): exposed so the mobile and guest
     # modules can prepend the same directory to their units' PYTHONPATH.
     services.hermes.hooksSitePackages = hooksSitePackages;
+    services.hermes.cliWithHooks = cliWithHooks;
 
     systemd.services.hermes-agent = {
       # A NixOS rebuild must not cut the gateway: its tasks live
@@ -2355,9 +2386,9 @@ in {
     # the server key backup; a session missing >30 min after rotation was
     # never imported by at least one device (broken olm share, logged as
     # "successfully shared" by mautrix - the loss is silent by design).
-    # With --repair it resets all @marc olm sessions + the outbound
-    # megolm session and emits a probe through the gateway, which
-    # renegotiates fresh sessions. Output goes to the journal only; the
+    # With --repair it asks the running gateway (matrix-live-send socket) for
+    # fresh olm sessions toward @marc's devices and a new megolm session, then
+    # emits a probe. It never writes to crypto.db itself. Output goes to the journal only; the
     # user-visible alert is the probe message itself in the room.
     systemd.services.hermes-matrix-e2ee-watchdog = lib.mkIf config.services.hermes.enableMatrixToken {
       description = "Matrix E2EE key-share watchdog for the Hermes room";
@@ -2368,8 +2399,11 @@ in {
         Type = "oneshot";
         User = "hermes";
         Group = "hermes";
-        Environment = "HERMES_HOME=/var/lib/hermes/.hermes";
-        # psql/hermes are resolved by the watchdog itself (absolute paths):
+        Environment = [
+          "HERMES_HOME=/var/lib/hermes/.hermes"
+          "HERMES_BIN=${cliWithHooks}/bin/hermes"
+        ];
+        # psql is resolved by the watchdog itself (absolute path):
         # a systemd oneshot PATH does not carry the hermes profile.
         ExecStart = "${pkgs.python3}/bin/python3 /var/lib/hermes/.hermes/scripts/matrix-e2ee-watchdog.py --repair";
       };

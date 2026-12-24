@@ -8,13 +8,11 @@
 # into the room with `hermes send --to matrix:<room>`, which reuses the
 # gateway credentials (token + E2EE device "Hermes Agent") without
 # duplicating anything in this repo.
-#   KNOWN PITFALL (tools/send_message_senders.py:522): outside the
-#   gateway process, a Matrix send opens an EPHEMERAL E2EE connection. It is the
-#   path intended for cron-type sends (low volume); a BURST
-#   of ephemeral sends exhausts the recipient's one-time keys and can make
-#   messages be lost silently. That is why the relay GROUPS the
-#   notifications (GOTIFY_PONT_BATCH window) instead of opening a connection
-#   per message: a burst of alerts = a single Matrix send. The
+#   KNOWN PITFALL (gateway/outbound/senders.py): outside the gateway process, a
+#   raw `hermes send` opens a second E2EE client on the gateway's device and
+#   loses room keys. cliWithHooks sends through the gateway's socket instead
+#   (services/hermes/hooks/matrix-live-send). The relay still GROUPS the
+#   notifications (GOTIFY_PONT_BATCH window): a burst = a single message. The
 #   `since` cursor only advances after a successful send, so nothing is lost.
 #
 # DIRECTION Matrix -> Gotify: gateway hook vendored in services/hermes
@@ -59,7 +57,7 @@
   ...
 }: let
   cfg = config.services.gotifyMatrix;
-  hermesBin = "${config.services.hermes-agent.package}/bin/hermes";
+  hermesBin = "${config.services.hermes.cliWithHooks}/bin/hermes";
 
   # --- token provisioning (root, idempotent) ---
   provision = pkgs.writeShellScript "gotify-pont-provision" ''
