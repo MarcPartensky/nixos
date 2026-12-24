@@ -232,6 +232,23 @@
         "type": "github"
       }
     },
+    "datap": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798072025,
+        "narHash": "sha256-U893ZQqjcs91A2mTxGpL+1Pky4CXRyCORsqvc68Du4U=",
+        "path": "/home/marc/git/datap",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/datap",
+        "type": "path"
+      }
+    },
     "discord-bot": {
       "inputs": {
         "flake-utils": "flake-utils_3",
@@ -1666,6 +1683,7 @@
         "catppuccin-thunderbird": "catppuccin-thunderbird",
         "claude-code": "claude-code",
         "clawdbot": "clawdbot",
+        "datap": "datap",
         "discord-bot": "discord-bot",
         "disko": "disko",
         "hermes-agent": "hermes-agent",
