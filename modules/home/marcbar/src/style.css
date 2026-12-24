@@ -1,0 +1,142 @@
+/* marcbar, Catppuccin Mocha. Loaded above the user's gtk.css: every property
+   the GTK theme also sets is reset here on purpose. */
+window.marcbar, window.marcbar-hotspot { background: transparent; box-shadow: none; }
+/* 1/255 of black, invisible: GTK attaches no buffer to a fully transparent
+   window, which then is never mapped and never sees the pointer. */
+window.marcbar > box, window.marcbar-hotspot > box { background: rgba(0, 0, 0, 0.004); }
+
+.bar {
+  background: rgba(17, 17, 27, 0.86);
+  border-bottom: 1px solid rgba(205, 214, 244, 0.08);
+  padding: 0 10px;
+  color: #cdd6f4;
+  font-size: 13px;
+}
+/* The item itself fills the bar up to the screen edge, so a pointer pushed to
+   the very top still hovers it; only the inner box is painted. */
+.bar .item { all: unset; color: #cdd6f4; padding: 4px 1px; }
+.bar .item > box { padding: 0 8px; border-radius: 7px; transition: background 120ms ease; }
+.bar .item:hover > box, .bar .item.open > box { background: rgba(205, 214, 244, 0.13); }
+.bar .item.alert { color: #f38ba8; }
+.bar .item.charging { color: #a6e3a1; }
+.bar label { color: inherit; font-feature-settings: "tnum"; }
+.bar .strong { font-weight: 600; }
+.bar .soft { color: #a6adc8; }
+
+popover.panel, popover.panel > contents { background: transparent; }
+popover.panel > contents {
+  background: rgba(24, 24, 37, 0.97);
+  color: #cdd6f4;
+  border: 1px solid rgba(205, 214, 244, 0.12);
+  border-radius: 16px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  padding: 14px;
+  margin: 0 16px 22px 16px;
+  font-size: 13px;
+  animation: panel-in 140ms ease-out;
+}
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+.panel label { color: #cdd6f4; }
+.panel .title { font-weight: 700; font-size: 14px; }
+.panel .section { color: #a6adc8; font-size: 11px; font-weight: 600; margin-top: 4px; }
+.panel .muted { color: #a6adc8; font-size: 12px; }
+.panel .notice { color: #f9e2af; font-size: 12px; }
+.panel .huge { font-size: 42px; font-weight: 300; }
+.panel .value { font-weight: 600; font-feature-settings: "tnum"; }
+.panel .rain { color: #89b4fa; font-size: 11px; }
+
+.panel .card {
+  background: rgba(205, 214, 244, 0.06);
+  border-radius: 11px;
+  padding: 9px 11px;
+}
+
+.panel button.row, .panel button.flat, .panel button.seg, .panel button.day {
+  all: unset;
+  color: #cdd6f4;
+  transition: background 120ms ease;
+}
+.panel button.row { border-radius: 9px; padding: 6px 8px; }
+.panel button.row:hover, .panel button.flat:hover { background: rgba(205, 214, 244, 0.10); }
+.panel button.row:focus-visible, .panel button.flat:focus-visible, .panel button.seg:focus-visible {
+  box-shadow: inset 0 0 0 2px #b4befe;
+}
+.panel button.flat {
+  border-radius: 9px;
+  padding: 6px 10px;
+  background: rgba(205, 214, 244, 0.07);
+}
+.panel button.flat label { font-size: 12px; }
+.panel button.flat:disabled label { color: #7f849c; }
+.panel button.icon { padding: 5px; background: transparent; }
+
+.panel .badge {
+  background: rgba(205, 214, 244, 0.12);
+  color: #cdd6f4;
+  border-radius: 99px;
+  min-width: 26px;
+  min-height: 26px;
+}
+.panel .badge.on { background: #b4befe; color: #11111b; }
+
+.panel .segments { background: rgba(205, 214, 244, 0.07); border-radius: 10px; padding: 3px; }
+.panel button.seg { border-radius: 8px; padding: 5px 4px; }
+.panel button.seg label { font-size: 12px; }
+.panel button.seg.on { background: #b4befe; }
+.panel button.seg.on label { color: #11111b; font-weight: 600; }
+
+.panel switch {
+  all: unset;
+  background: rgba(205, 214, 244, 0.18);
+  border-radius: 99px;
+  min-width: 38px;
+  min-height: 22px;
+  transition: background 150ms ease;
+}
+.panel switch:checked { background: #b4befe; }
+.panel switch slider {
+  all: unset;
+  background: #ffffff;
+  border-radius: 99px;
+  min-width: 18px;
+  min-height: 18px;
+  margin: 2px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.panel switch image { -gtk-icon-size: 1px; color: transparent; }
+
+.panel scale { all: unset; min-height: 22px; padding: 0 9px; }
+.panel scale trough {
+  all: unset;
+  background: rgba(205, 214, 244, 0.16);
+  border-radius: 99px;
+  min-height: 6px;
+}
+.panel scale highlight { all: unset; background: #b4befe; border-radius: 99px; min-height: 6px; }
+.panel scale slider {
+  all: unset;
+  background: #ffffff;
+  border-radius: 99px;
+  min-width: 18px;
+  min-height: 18px;
+  margin: -6px -9px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.panel passwordentry, .panel entry {
+  all: unset;
+  background: rgba(205, 214, 244, 0.09);
+  color: #cdd6f4;
+  caret-color: #b4befe;
+  border-radius: 9px;
+  padding: 6px 10px;
+}
+
+.panel .cal { font-size: 12px; font-feature-settings: "tnum"; }
+.panel .cal label { min-width: 32px; min-height: 28px; border-radius: 99px; }
+.panel .cal .head { color: #7f849c; font-size: 11px; }
+.panel .cal .out { color: #585b70; }
+.panel .cal .today { background: #b4befe; color: #11111b; font-weight: 700; }

@@ -1,11 +1,18 @@
 [package]
 name = "marcbar"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [dependencies]
 gtk4 = { version = "0.10", features = ["v4_14"] }
 glib = "0.21"
+serde_json = "1"
+postgres = "0.19"
+# platform-verifier: the system trust store, so the CAs added by the NixOS
+# configuration are honored like they are by curl.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+# ring instead of the default aws-lc: far less C to compile.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [profile.release]
 opt-level = 3

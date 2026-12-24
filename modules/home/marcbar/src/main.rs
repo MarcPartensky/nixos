@@ -1,34 +1,42 @@
-//! marcbar: a macOS-style menu bar for niri, written in Rust (GTK4 +
-//! gtk4-layer-shell).
+//! marcbar: a macOS-style menu bar for niri (GTK4 + gtk4-layer-shell).
 //!
 //! Two layer-shell windows:
-//! - an invisible 5px hotspot strip anchored to the top edge: when the
-//!   pointer enters it, the bar slides in;
-//! - the bar itself (36px, translucent): finances (left), clock
-//!   (center), then weather / Wi-Fi / Bluetooth / volume pills and AI
-//!   usage (right). The system pills are buttons opening popovers
-//!   (Wi-Fi radio + networks, Bluetooth power + devices, volume
-//!   slider + mute), driven by nmcli / bluetoothctl / wpctl on a
-//!   worker thread. Finance, usage and weather labels are fed by the
-//!   python scripts in ~/.config/marcbar/, polled every 5 min.
+//! - an invisible 5px strip on the top edge: when the pointer enters it, the
+//!   bar slides in;
+//! - the bar. Only the weather, the date, the time and the battery are
+//!   written out; finances, AI usage, Wi-Fi, Bluetooth, sound and screen are
+//!   line icons (src/icons.rs).
 //!
-//! The bar hides 600 ms after the pointer leaves it (animated slide
-//! back up), unless a popover is open. Fullscreen windows cover the
-//! top layer, so the hotspot cannot be reached while fullscreen.
+//! Hovering an item opens its panel (settings, not just a tooltip), hovering
+//! the next one switches to it, leaving bar and panel closes both. Panels are
+//! non-autohide popovers: a grabbing popover would swallow the hover of the
+//! other icons.
+//!
+//! System state (src/sys.rs) is read off the main thread every 1.5 s, and
+//! only while the bar is on screen: hidden, the bar only refreshes the three
+//! feeds of src/feeds.rs (weather, finances, AI usage), every 5 min.
+//!
+//! The bar is on the top layer: the strip is out of reach under a fullscreen
+//! window. MARCBAR_DEBUG=1 logs the hover events.
+
+mod feeds;
+mod icons;
+mod panels;
+mod sys;
 
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, Label,
-    Orientation, Popover, PositionType, Scale, Switch,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CenterBox, CssProvider, Label,
+    Orientation, Popover, PositionType, Revealer, RevealerTransitionType,
 };
+use icons::{Icon, IconView};
+use panels::Panels;
 use std::cell::{Cell, RefCell};
-use std::ffi::CString;
-use std::os::raw::{c_char, c_int, c_void};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
+use sys::{Action, PanelId, Slider, Status, Weather};
 
 // ---------------------------------------------------------------------------
 // gtk4-layer-shell FFI (wmww fork, symbols gtk_layer_*)
@@ -38,1056 +46,676 @@ use std::time::Duration;
 //   GtkLayerShellKeyboardMode: NONE=0 EXCLUSIVE=1 ON_DEMAND=2
 // ---------------------------------------------------------------------------
 mod layer_shell {
-    use super::*;
+    use gtk4::glib::translate::ToGlibPtr;
+    use gtk4::prelude::*;
+    use gtk4::ApplicationWindow;
+    use std::ffi::CString;
+    use std::os::raw::{c_char, c_int, c_void};
 
     #[link(name = "gtk4-layer-shell")]
     unsafe extern "C" {
         fn gtk_layer_init_for_window(window: *mut c_void);
         fn gtk_layer_set_layer(window: *mut c_void, layer: c_int);
-        fn gtk_layer_set_anchor(window: *mut c_void, anchor: c_int, value: i32);
+        fn gtk_layer_set_anchor(window: *mut c_void, edge: c_int, value: c_int);
         fn gtk_layer_set_exclusive_zone(window: *mut c_void, zone: c_int);
         fn gtk_layer_set_keyboard_mode(window: *mut c_void, mode: c_int);
         fn gtk_layer_set_namespace(window: *mut c_void, name_space: *const c_char);
-        fn gtk_layer_set_margin(window: *mut c_void, edge: c_int, margin: c_int);
     }
 
-    pub const LAYER_TOP: c_int = 2;
-    // gtk_layer_set_anchor takes an edge (LEFT=0 RIGHT=1 TOP=2 BOTTOM=3),
-    // as does gtk_layer_set_margin.
-    pub const ANCHOR_LEFT: c_int = 0;
-    pub const ANCHOR_RIGHT: c_int = 1;
-    pub const ANCHOR_TOP: c_int = 2;
-    pub const EDGE_TOP: c_int = 2;
+    const LAYER_TOP: c_int = 2;
+    const LEFT: c_int = 0;
+    const RIGHT: c_int = 1;
+    const TOP: c_int = 2;
     pub const KEYBOARD_NONE: c_int = 0;
     pub const KEYBOARD_ON_DEMAND: c_int = 2;
 
+    fn raw(window: &ApplicationWindow) -> *mut c_void {
+        let ptr: *mut gtk4::ffi::GtkWindow = window.upcast_ref::<gtk4::Window>().to_glib_none().0;
+        ptr as *mut c_void
+    }
+
     pub fn init(window: &ApplicationWindow, namespace: &str, keyboard_mode: c_int) {
         let ns = CString::new(namespace).expect("namespace without nul");
+        let ptr = raw(window);
         unsafe {
-            let ptr = window.as_ptr() as *mut c_void;
             gtk_layer_init_for_window(ptr);
             gtk_layer_set_layer(ptr, LAYER_TOP);
-            gtk_layer_set_anchor(ptr, ANCHOR_LEFT, 1);
-            gtk_layer_set_anchor(ptr, ANCHOR_RIGHT, 1);
-            gtk_layer_set_anchor(ptr, ANCHOR_TOP, 1);
+            for edge in [LEFT, RIGHT, TOP] {
+                gtk_layer_set_anchor(ptr, edge, 1);
+            }
             gtk_layer_set_exclusive_zone(ptr, 0);
             gtk_layer_set_keyboard_mode(ptr, keyboard_mode);
             gtk_layer_set_namespace(ptr, ns.as_ptr());
         }
     }
-
-    pub fn set_margin_top(window: &ApplicationWindow, margin: i32) {
-        unsafe {
-            gtk_layer_set_margin(window.as_ptr() as *mut c_void, EDGE_TOP, margin);
-        }
-    }
 }
 
-const BAR_HEIGHT: i32 = 36;
-const HIDE_DELAY_MS: u64 = 600;
-const SHOW_MS: u64 = 200;
-const HIDE_MS: u64 = 150;
-const FRAME_MS: u64 = 16;
+const BAR_HEIGHT: i32 = 34;
+const HOTSPOT_HEIGHT: i32 = 5;
+const SHOW_MS: u32 = 150;
+const HIDE_MS: u32 = 120;
+/// Grace period after the pointer left bar and panel.
+const HIDE_DELAY: Duration = Duration::from_millis(280);
+/// Same when the bar replaced the strip under a still pointer: some compositors
+/// only tell the bar about it at the next motion.
+const UNSEEN_DELAY: Duration = Duration::from_millis(2500);
+/// Hover time before a panel opens, then before switching to another one.
+const OPEN_DELAY: Duration = Duration::from_millis(90);
+const SWITCH_DELAY: Duration = Duration::from_millis(50);
+const REFRESH: Duration = Duration::from_millis(1500);
+const FEEDS_EVERY: Duration = Duration::from_secs(300);
+const FEEDS_RETRY: Duration = Duration::from_secs(20);
 
-/// Verbose hover logging, enabled only when MARCBAR_DEBUG is set.
-fn debug_on() -> bool {
+fn debug(what: impl FnOnce() -> String) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("MARCBAR_DEBUG").is_some())
-}
-
-struct BarState {
-    generation: u32,
-    hide_timer: Option<glib::SourceId>,
-    animating: bool,
-    pointer_over_bar: bool,
-    popover_open: bool,
-}
-
-fn ease_out_cubic(t: f64) -> f64 {
-    1.0 - (1.0 - t).powi(3)
-}
-
-/// Slide the bar's top margin between `from` and `to`, then run `done`.
-fn animate_margin(
-    window: ApplicationWindow,
-    state: Rc<RefCell<BarState>>,
-    from: i32,
-    to: i32,
-    duration_ms: u64,
-    done: impl FnOnce() + 'static,
-) {
-    let generation = {
-        let mut st = state.borrow_mut();
-        st.generation += 1;
-        st.animating = true;
-        st.generation
-    };
-    let start = glib::monotonic_time();
-    let window = Rc::new(window);
-    let done = Rc::new(RefCell::new(Some(done)));
-    glib::timeout_add_local(Duration::from_millis(FRAME_MS), move || {
-        if state.borrow().generation != generation {
-            return glib::ControlFlow::Break;
-        }
-        let elapsed_ms = ((glib::monotonic_time() - start) / 1000).max(0) as u64;
-        let t = (elapsed_ms as f64 / duration_ms as f64).clamp(0.0, 1.0);
-        let eased = ease_out_cubic(t);
-        let margin = from + ((to - from) as f64 * eased).round() as i32;
-        layer_shell::set_margin_top(&window, margin);
-        if t >= 1.0 {
-            state.borrow_mut().animating = false;
-            if let Some(f) = done.borrow_mut().take() {
-                f();
-            }
-            glib::ControlFlow::Break
-        } else {
-            glib::ControlFlow::Continue
-        }
-    });
-}
-
-fn show_bar(window: ApplicationWindow, state: Rc<RefCell<BarState>>) {
-    {
-        let mut st = state.borrow_mut();
-        if let Some(id) = st.hide_timer.take() {
-            id.remove();
-        }
-        if st.animating {
-            return;
-        }
-    }
-    if window.is_visible() {
-        return;
-    }
-    layer_shell::set_margin_top(&window, -BAR_HEIGHT);
-    window.show();
-    let win = window.clone();
-    animate_margin(window, state, -BAR_HEIGHT, 0, SHOW_MS, move || {
-        layer_shell::set_margin_top(&win, 0);
-    });
-}
-
-fn hide_bar(window: ApplicationWindow, state: Rc<RefCell<BarState>>) {
-    if state.borrow().popover_open {
-        return;
-    }
-    if !window.is_visible() || state.borrow().animating {
-        return;
-    }
-    let win = window.clone();
-    animate_margin(window, state, 0, -BAR_HEIGHT, HIDE_MS, move || {
-        win.hide();
-    });
-}
-
-fn schedule_hide(window: ApplicationWindow, state: Rc<RefCell<BarState>>) {
-    let mut st = state.borrow_mut();
-    if st.popover_open {
-        return;
-    }
-    if let Some(id) = st.hide_timer.take() {
-        id.remove();
-    }
-    let win = window.clone();
-    let st_clone = state.clone();
-    st.hide_timer = Some(glib::timeout_add_local_once(
-        Duration::from_millis(HIDE_DELAY_MS),
-        move || {
-            st_clone.borrow_mut().hide_timer = None;
-            hide_bar(win, st_clone);
-        },
-    ));
-}
-
-fn pill(label: &Label) -> GtkBox {
-    let b = GtkBox::new(Orientation::Horizontal, 0);
-    b.add_css_class("pill");
-    b.append(label);
-    b
-}
-
-fn pill_button(label: &Label) -> Button {
-    let b = Button::new();
-    b.add_css_class("pill");
-    b.add_css_class("pill-btn");
-    b.set_valign(gtk4::Align::Center);
-    b.set_child(Some(label));
-    b
-}
-
-fn make_popover(parent: &Button, child: &GtkBox, state: Rc<RefCell<BarState>>, bar: ApplicationWindow) -> Popover {
-    let pop = Popover::new();
-    pop.set_parent(parent);
-    pop.set_position(PositionType::Bottom);
-    pop.set_has_arrow(false);
-    pop.set_child(Some(child));
-    let st = state.clone();
-    pop.connect_closed(move |_| {
-        eprintln!("marcbar: popover closed");
-        st.borrow_mut().popover_open = false;
-        if !st.borrow().pointer_over_bar {
-            schedule_hide(bar.clone(), st.clone());
-        }
-    });
-    pop
-}
-
-fn script_path(name: &str) -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
-    PathBuf::from(home).join(".config/marcbar").join(name)
-}
-
-fn run_script(path: &PathBuf) -> Option<String> {
-    let out = std::process::Command::new("python3").arg(path).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
+    if *ON.get_or_init(|| std::env::var_os("MARCBAR_DEBUG").is_some()) {
+        eprintln!("marcbar: {}", what());
     }
 }
 
-fn run_cmd(prog: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(prog).args(args).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).to_string())
+/// What the status thread is asked for.
+pub enum Watch {
+    Refresh,
+    Visible(bool),
+    Panel(Option<PanelId>),
 }
 
-fn unescape_tsv(s: &str) -> String {
-    s.replace("\\:", ":").replace("\\\\", "\\")
+/// Handles to the worker threads, shared by the panels.
+pub struct Workers {
+    watch: mpsc::Sender<Watch>,
+    slide: mpsc::Sender<(Slider, f64)>,
 }
 
-// ---------------------------------------------------------------------------
-// System status (Wi-Fi / Bluetooth / volume), refreshed on a worker thread
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Default)]
-struct SysStatus {
-    wifi_label: String,
-    wifi_on: bool,
-    wifi_ssid: String,
-    bt_label: String,
-    bt_on: bool,
-    vol: f64,
-    muted: bool,
-    vol_label: String,
-    sink_name: String,
-}
-
-#[derive(Clone)]
-struct WifiNet {
-    ssid: String,
-    signal: i32,
-    security: String,
-    connected: bool,
-}
-
-#[derive(Clone)]
-struct BtDev {
-    mac: String,
-    name: String,
-    connected: bool,
-}
-
-enum Msg {
-    Slow {
-        fin: Option<String>,
-        usage: Option<String>,
-        weather: Option<(String, String)>,
-    },
-    Status(SysStatus),
-    WifiList(Vec<WifiNet>),
-    BtList(Vec<BtDev>),
-}
-
-enum Cmd {
-    WifiToggle(bool),
-    WifiConnect(String),
-    WifiListReq,
-    BtToggle(bool),
-    BtDevice(String, bool),
-    BtScan,
-    BtListReq,
-    VolSet(f64),
-    VolMute,
-}
-
-fn wifi_status() -> (bool, String, String) {
-    // (radio on, connected ssid, label)
-    let radio = run_cmd("nmcli", &["-t", "-f", "WIFI", "radio"])
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
-    let on = radio == "enabled";
-    if !on {
-        return (false, String::new(), "Wi-Fi off".into());
-    }
-    let mut ssid = String::new();
-    let mut signal = 0;
-    if let Some(list) = run_cmd("nmcli", &["-t", "-f", "IN-USE,SIGNAL,SSID", "dev", "wifi", "list"]) {
-        for line in list.lines() {
-            let mut parts = line.splitn(3, ':');
-            let in_use = parts.next().unwrap_or("");
-            let sig = parts.next().unwrap_or("0");
-            let name = unescape_tsv(parts.next().unwrap_or(""));
-            if in_use == "*" || in_use == "yes" {
-                ssid = name;
-                signal = sig.parse().unwrap_or(0);
-                break;
-            }
-        }
-    }
-    if ssid.is_empty() {
-        (true, ssid, "Wi-Fi".into())
-    } else {
-        (true, ssid.clone(), format!("Wi-Fi · {} · {}%", ssid, signal))
-    }
-}
-
-fn wifi_list(connected_ssid: &str) -> Vec<WifiNet> {
-    let mut nets: Vec<WifiNet> = Vec::new();
-    if let Some(list) = run_cmd(
-        "nmcli",
-        &["-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"],
-    ) {
-        for line in list.lines() {
-            let mut parts = line.splitn(3, ':');
-            let ssid = unescape_tsv(parts.next().unwrap_or(""));
-            if ssid.is_empty() {
-                continue;
-            }
-            let signal: i32 = parts.next().unwrap_or("0").parse().unwrap_or(0);
-            let security = parts.next().unwrap_or("").to_string();
-            if let Some(existing) = nets.iter_mut().find(|n| n.ssid == ssid) {
-                if signal > existing.signal {
-                    existing.signal = signal;
+impl Workers {
+    /// Run an action in its own thread (a Wi-Fi join can take 30 s), then
+    /// refresh. `done` runs on the main thread with the outcome.
+    pub fn act(&self, action: Action, done: impl FnOnce(Result<(), String>) + 'static) {
+        let watch = self.watch.clone();
+        // `done` holds widgets, it stays on the main thread: only a key travels.
+        let key = DONE.with(|d| d.borrow_mut().put(Box::new(done)));
+        std::thread::spawn(move || {
+            let result = sys::act(action);
+            let _ = watch.send(Watch::Refresh);
+            glib::idle_add_once(move || {
+                let done = DONE.with(|d| d.borrow_mut().take(key));
+                if let Some(done) = done {
+                    done(result);
                 }
-            } else {
-                nets.push(WifiNet {
-                    connected: ssid == connected_ssid,
-                    ssid,
-                    signal,
-                    security,
-                });
-            }
-        }
-    }
-    nets.sort_by(|a, b| b.signal.cmp(&a.signal));
-    nets.truncate(8);
-    nets
-}
-
-fn truncate_name(s: &str, max: usize) -> String {
-    if s.chars().count() > max {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
-    } else {
-        s.to_string()
-    }
-}
-
-fn bt_status() -> (bool, String) {
-    let show = run_cmd("bluetoothctl", &["show"]).unwrap_or_default();
-    let on = show.lines().any(|l| l.trim() == "Powered: yes");
-    if !on {
-        return (false, "BT off".into());
-    }
-    if let Some(devs) = run_cmd("bluetoothctl", &["devices", "Connected"]) {
-        if let Some(first) = devs.lines().next() {
-            let name = first.splitn(3, ' ').nth(2).unwrap_or("").trim();
-            if !name.is_empty() {
-                return (true, format!("BT · {}", truncate_name(name, 18)));
-            }
-        }
-    }
-    (true, "BT".into())
-}
-
-fn bt_list() -> Vec<BtDev> {
-    let mut connected: Vec<String> = Vec::new();
-    if let Some(out) = run_cmd("bluetoothctl", &["devices", "Connected"]) {
-        for line in out.lines() {
-            let mut p = line.splitn(3, ' ');
-            if p.next() == Some("Device") {
-                if let Some(mac) = p.next() {
-                    connected.push(mac.to_string());
-                }
-            }
-        }
-    }
-    let mut devs = Vec::new();
-    if let Some(out) = run_cmd("bluetoothctl", &["devices"]) {
-        for line in out.lines() {
-            let mut p = line.splitn(3, ' ');
-            if p.next() != Some("Device") {
-                continue;
-            }
-            let mac = p.next().unwrap_or("").to_string();
-            let name = p.next().unwrap_or("").trim().to_string();
-            if mac.is_empty() {
-                continue;
-            }
-            devs.push(BtDev {
-                connected: connected.iter().any(|m| m == &mac),
-                mac,
-                name,
             });
-        }
+        });
     }
-    devs.truncate(10);
-    devs
-}
 
-fn vol_status() -> (f64, bool, String, String) {
-    // (volume 0..1, muted, label, sink name)
-    let mut vol = 0.0;
-    let mut muted = false;
-    if let Some(out) = run_cmd("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]) {
-        for token in out.split_whitespace() {
-            if let Ok(v) = token.parse::<f64>() {
-                vol = v;
-            }
-        }
-        muted = out.contains("[MUTED]");
+    pub fn slide(&self, slider: Slider, value: f64) {
+        let _ = self.slide.send((slider, value));
     }
-    let label = if muted {
-        "Son muet".to_string()
-    } else {
-        format!("Son {}%", (vol * 100.0).round() as i32)
-    };
-    let mut sink = String::new();
-    if let Some(status) = run_cmd("wpctl", &["status"]) {
-        let mut in_sinks = false;
-        for line in status.lines() {
-            if line.contains("Sinks:") {
-                in_sinks = true;
-                continue;
-            }
-            if in_sinks {
-                if line.contains("Sources:") {
-                    break;
-                }
-                if line.contains('*') {
-                    let raw = line.split('*').nth(1).unwrap_or("").trim();
-                    let raw = raw.splitn(2, ". ").nth(1).unwrap_or(raw).trim();
-                    sink = raw.split("  [").next().unwrap_or(raw).trim().to_string();
-                }
-            }
-        }
-    }
-    (vol, muted, label, sink)
-}
 
-fn sys_status() -> SysStatus {
-    let (wifi_on, wifi_ssid, wifi_label) = wifi_status();
-    let (bt_on, bt_label) = bt_status();
-    let (vol, muted, vol_label, sink_name) = vol_status();
-    SysStatus {
-        wifi_label,
-        wifi_on,
-        wifi_ssid,
-        bt_label,
-        bt_on,
-        vol,
-        muted,
-        vol_label,
-        sink_name,
+    pub fn refresh(&self) {
+        let _ = self.watch.send(Watch::Refresh);
     }
 }
 
-fn exec_cmd(cmd: Cmd, tx: &mpsc::Sender<Msg>) {
-    match cmd {
-        Cmd::WifiToggle(on) => {
-            let _ = run_cmd("nmcli", &["radio", "wifi", if on { "on" } else { "off" }]);
-        }
-        Cmd::WifiConnect(ssid) => {
-            let _ = run_cmd("nmcli", &["dev", "wifi", "connect", &ssid]);
-            let st = sys_status();
-            let _ = tx.send(Msg::WifiList(wifi_list(&st.wifi_ssid)));
-        }
-        Cmd::WifiListReq => {
-            let st = sys_status();
-            let _ = tx.send(Msg::WifiList(wifi_list(&st.wifi_ssid)));
-            return;
-        }
-        Cmd::BtToggle(on) => {
-            let _ = run_cmd("bluetoothctl", &["power", if on { "on" } else { "off" }]);
-        }
-        Cmd::BtDevice(mac, connect) => {
-            let _ = run_cmd(
-                "bluetoothctl",
-                &[if connect { "connect" } else { "disconnect" }, &mac],
-            );
-        }
-        Cmd::BtScan => {
-            let _ = run_cmd("bluetoothctl", &["scan", "on"]);
-            std::thread::sleep(Duration::from_secs(8));
-            let _ = run_cmd("bluetoothctl", &["scan", "off"]);
-            let _ = tx.send(Msg::BtList(bt_list()));
-            let _ = tx.send(Msg::Status(sys_status()));
-            return;
-        }
-        Cmd::BtListReq => {
-            let _ = tx.send(Msg::BtList(bt_list()));
-            return;
-        }
-        Cmd::VolSet(v) => {
-            let _ = run_cmd(
-                "wpctl",
-                &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", v.clamp(0.0, 1.0))],
-            );
-        }
-        Cmd::VolMute => {
-            let _ = run_cmd("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
-        }
-    }
-    let _ = tx.send(Msg::Status(sys_status()));
-}
-
-const CSS: &str = r#"
-window { background: transparent; }
-.bar {
-  background: rgba(24, 24, 37, 0.88);
-  border-bottom: 1px solid rgba(183, 189, 248, 0.35);
-  border-radius: 0 0 18px 18px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  padding: 0 10px;
-}
-.pill {
-  background: rgba(205, 214, 244, 0.10);
-  border-radius: 20px;
-  padding: 3px 12px;
-  margin: 6px 4px;
-}
-.pill-btn { border: none; box-shadow: none; }
-.pill-btn:hover { background: rgba(205, 214, 244, 0.18); }
-.pill-label { color: #cdd6f4; font-size: 13px; }
-.clock-label { color: #cdd6f4; font-size: 13px; font-weight: 600; }
-.hotspot { background: transparent; }
-popover contents {
-  background: rgba(30, 30, 46, 0.97);
-  border: 1px solid rgba(183, 189, 248, 0.35);
-  border-radius: 14px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-}
-.pop-box { padding: 10px; }
-.pop-title { color: #cdd6f4; font-weight: 600; font-size: 13px; }
-.pop-label { color: #a6adc8; font-size: 12px; }
-.pop-row {
-  background: rgba(205, 214, 244, 0.08);
-  border-radius: 10px;
-  padding: 6px 10px;
-  color: #cdd6f4;
-  border: none;
-  box-shadow: none;
-}
-.pop-row:hover { background: rgba(205, 214, 244, 0.18); }
-switch:checked { background: #b4befe; }
-scale { min-width: 200px; }
-scale trough { background: rgba(205, 214, 244, 0.15); border-radius: 4px; }
-scale highlight { background: #b4befe; border-radius: 4px; }
-"#;
+type Done = Box<dyn FnOnce(Result<(), String>)>;
 
 #[derive(Default)]
-struct Latest {
-    status: SysStatus,
-    weather_detail: String,
-    wifi_list: Vec<WifiNet>,
-    bt_list: Vec<BtDev>,
+struct Pending {
+    next: u64,
+    jobs: std::collections::HashMap<u64, Done>,
 }
 
-fn clear_box(b: &GtkBox) {
-    while let Some(child) = b.first_child() {
-        b.remove(&child);
+impl Pending {
+    fn put(&mut self, done: Done) -> u64 {
+        self.next += 1;
+        self.jobs.insert(self.next, done);
+        self.next
     }
+    fn take(&mut self, key: u64) -> Option<Done> {
+        self.jobs.remove(&key)
+    }
+}
+
+thread_local! {
+    static DONE: RefCell<Pending> = RefCell::default();
+    static BAR: RefCell<Option<Rc<Bar>>> = const { RefCell::new(None) };
+}
+
+/// Deliver worker data to the bar, on the main thread.
+fn deliver(f: impl FnOnce(&Rc<Bar>) + Send + 'static) {
+    glib::idle_add_once(move || {
+        if let Some(bar) = BAR.with(|b| b.borrow().clone()) {
+            f(&bar);
+        }
+    });
+}
+
+fn start_status_thread(rx: mpsc::Receiver<Watch>) {
+    std::thread::spawn(move || {
+        let (mut visible, mut panel) = (false, None);
+        loop {
+            // Hidden: sleep until something happens.
+            let mut next = if visible {
+                rx.recv_timeout(REFRESH)
+            } else {
+                rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
+            while let Ok(watch) = next {
+                match watch {
+                    Watch::Refresh => {}
+                    Watch::Visible(v) => visible = v,
+                    Watch::Panel(p) => panel = p,
+                }
+                next = rx.try_recv().map_err(|_| mpsc::RecvTimeoutError::Timeout);
+            }
+            if matches!(next, Err(mpsc::RecvTimeoutError::Disconnected)) {
+                return;
+            }
+            if visible {
+                let status = sys::status(panel);
+                deliver(move |bar| bar.apply(&status));
+            }
+        }
+    });
+}
+
+fn start_slide_thread(rx: mpsc::Receiver<(Slider, f64)>) {
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            // A drag sends dozens of positions: only the last one counts.
+            let mut latest = vec![first];
+            while let Ok((slider, value)) = rx.try_recv() {
+                latest.retain(|(s, _)| *s != slider);
+                latest.push((slider, value));
+            }
+            for (slider, value) in latest {
+                sys::slide(slider, value);
+            }
+        }
+    });
+}
+
+/// One thread per feed: a slow one never delays the others.
+fn start_feed_threads() {
+    fn poll<T: Send + 'static>(
+        name: &'static str,
+        fetch: impl Fn() -> Result<T, Box<dyn std::error::Error + Send + Sync>> + Send + 'static,
+        apply: impl Fn(&Rc<Bar>, Option<T>) + Copy + Send + 'static,
+    ) {
+        std::thread::spawn(move || loop {
+            let result = fetch();
+            // No network yet at login: try again soon instead of in 5 min.
+            let pause = if result.is_ok() { FEEDS_EVERY } else { FEEDS_RETRY };
+            if let Err(e) = &result {
+                eprintln!("marcbar: {name}: {e}");
+            }
+            deliver(move |bar| apply(bar, result.ok()));
+            std::thread::sleep(pause);
+        });
+    }
+    poll("weather", feeds::weather, |bar, w| {
+        if let Some(w) = w {
+            bar.apply_weather(&w);
+        }
+    });
+    poll("finances", feeds::finances, |bar, r| bar.panels.set_rows(PanelId::Finance, r));
+    poll("usage", feeds::usage, |bar, r| bar.panels.set_rows(PanelId::Usage, r));
+}
+
+struct Entry {
+    id: PanelId,
+    button: Button,
+    popover: Popover,
+}
+
+struct Bar {
+    window: ApplicationWindow,
+    hotspot: ApplicationWindow,
+    slide: Revealer,
+    workers: Rc<Workers>,
+    panels: Rc<Panels>,
+    entries: Vec<Entry>,
+    weather_icon: IconView,
+    weather_temp: Label,
+    weather_text: Label,
+    clock: Label,
+    wifi: IconView,
+    bluetooth: IconView,
+    sound: IconView,
+    battery: IconView,
+    battery_text: Label,
+    visible: Cell<bool>,
+    over_bar: Cell<bool>,
+    over_panel: Cell<bool>,
+    open: Cell<Option<PanelId>>,
+    hide_timer: RefCell<Option<glib::SourceId>>,
+    hover_timer: RefCell<Option<glib::SourceId>>,
+}
+
+impl Bar {
+    fn entry(&self, id: PanelId) -> &Entry {
+        self.entries.iter().find(|e| e.id == id).expect("every PanelId has an entry")
+    }
+
+    // --- Slide in and out ---
+
+    /// The slide is over, in either direction.
+    fn slid(self: &Rc<Self>) {
+        let shown = self.slide.is_child_revealed();
+        if shown != self.visible.get() {
+            return; // reversed midway, the other end is still to come
+        }
+        // One of the two at a time. The strip lies over the bar: left in
+        // place, it would take the hover of a pointer pushed against the top
+        // edge, where icons are the easiest to reach.
+        self.window.set_visible(shown);
+        self.hotspot.set_visible(!shown);
+        if shown && !self.over_bar.get() && !self.over_panel.get() {
+            self.hide_after(UNSEEN_DELAY);
+        }
+    }
+
+    fn show(self: &Rc<Self>) {
+        self.cancel_hide();
+        if self.visible.replace(true) {
+            return;
+        }
+        let _ = self.workers.watch.send(Watch::Visible(true));
+        self.tick();
+        self.window.set_visible(true);
+        self.slide.set_transition_duration(SHOW_MS);
+        self.slide.set_reveal_child(true);
+    }
+
+    fn hide(self: &Rc<Self>) {
+        self.open_panel(None);
+        if self.visible.replace(false) {
+            let _ = self.workers.watch.send(Watch::Visible(false));
+            self.slide.set_transition_duration(HIDE_MS);
+            self.slide.set_reveal_child(false);
+        }
+    }
+
+    fn cancel_hide(&self) {
+        if let Some(id) = self.hide_timer.take() {
+            id.remove();
+        }
+    }
+
+    fn schedule_hide(self: &Rc<Self>) {
+        self.hide_after(HIDE_DELAY);
+    }
+
+    fn hide_after(self: &Rc<Self>, delay: Duration) {
+        self.cancel_hide();
+        let bar = self.clone();
+        self.hide_timer.replace(Some(glib::timeout_add_local_once(delay, move || {
+            bar.hide_timer.take();
+            if bar.over_bar.get() || bar.over_panel.get() {
+                return;
+            }
+            // Dragging a slider past the edge, or a Wi-Fi join in progress.
+            if bar.dragging() || bar.panels.holding(bar.open.get()) {
+                bar.schedule_hide();
+            } else {
+                bar.hide();
+            }
+        })));
+    }
+
+    fn dragging(&self) -> bool {
+        WidgetExt::display(&self.window)
+            .default_seat()
+            .and_then(|seat| seat.pointer())
+            .is_some_and(|p| p.modifier_state().contains(gtk4::gdk::ModifierType::BUTTON1_MASK))
+    }
+
+    fn pointer(self: &Rc<Self>, side: &Cell<bool>, inside: bool) {
+        side.set(inside);
+        if self.over_bar.get() || self.over_panel.get() {
+            self.cancel_hide();
+        } else {
+            self.schedule_hide();
+        }
+    }
+
+    // --- Panels ---
+
+    fn hover(self: &Rc<Self>, id: PanelId) {
+        self.cancel_hover();
+        if self.open.get() == Some(id) {
+            return;
+        }
+        let delay = if self.open.get().is_some() { SWITCH_DELAY } else { OPEN_DELAY };
+        let bar = self.clone();
+        self.hover_timer.replace(Some(glib::timeout_add_local_once(delay, move || {
+            bar.hover_timer.take();
+            if bar.visible.get() && !bar.slide.is_child_revealed() {
+                // Still sliding in: the panel would open at the wrong height.
+                bar.hover(id);
+            } else if bar.visible.get() && !bar.dragging() && !bar.panels.typing() {
+                bar.open_panel(Some(id));
+            }
+        })));
+    }
+
+    fn cancel_hover(&self) {
+        if let Some(id) = self.hover_timer.take() {
+            id.remove();
+        }
+    }
+
+    fn open_panel(&self, id: Option<PanelId>) {
+        self.cancel_hover();
+        let before = self.open.replace(id);
+        if before == id {
+            return;
+        }
+        debug(|| format!("panel {before:?} -> {id:?}"));
+        let _ = self.workers.watch.send(Watch::Panel(id));
+        if let Some(old) = before {
+            let old = self.entry(old);
+            old.button.remove_css_class("open");
+            old.popover.popdown();
+            self.over_panel.set(false);
+        }
+        if let Some(new) = id {
+            self.panels.opening(new);
+            let new = self.entry(new);
+            new.button.add_css_class("open");
+            new.popover.popup();
+        }
+    }
+
+    // --- Data ---
+
+    fn tick(&self) {
+        if let Ok(now) = glib::DateTime::now_local() {
+            let text = format!(
+                "{} {} {}   {:02}:{:02}",
+                panels::capitalized(panels::WEEKDAYS[now.day_of_week() as usize - 1]),
+                panels::day_number(now.day_of_month()),
+                panels::MONTHS[now.month() as usize - 1],
+                now.hour(),
+                now.minute()
+            );
+            if self.clock.text() != text {
+                self.clock.set_text(&text);
+            }
+        }
+    }
+
+    fn apply(&self, s: &Status) {
+        self.wifi.set(if s.wifi.on && !s.wifi.ssid.is_empty() {
+            Icon::Wifi(s.wifi.bars())
+        } else if s.wifi.wired {
+            Icon::Ethernet
+        } else if s.wifi.on {
+            Icon::Wifi(0)
+        } else {
+            Icon::WifiOff
+        });
+        self.bluetooth.set(if s.bt_on { Icon::Bluetooth } else { Icon::BluetoothOff });
+        self.bluetooth.area.set_opacity(if s.bt_on && s.bt_connected == 0 { 0.6 } else { 1.0 });
+        self.sound.set(panels::volume_icon(&s.audio));
+        // tower has neither battery nor backlight.
+        let battery = self.entry(PanelId::Battery);
+        battery.button.set_visible(s.battery.is_some());
+        if let Some(b) = &s.battery {
+            self.battery.set(Icon::Battery { pct: b.pct, charging: b.charging });
+            self.battery_text.set_text(&format!("{} %", b.pct));
+            for (class, on) in [("alert", b.pct <= 20 && !b.plugged), ("charging", b.charging)] {
+                if on {
+                    battery.button.add_css_class(class);
+                } else {
+                    battery.button.remove_css_class(class);
+                }
+            }
+        }
+        self.panels.apply(s);
+    }
+
+    fn apply_weather(&self, w: &Weather) {
+        self.weather_icon.set(Icon::Weather(w.code, w.day));
+        self.weather_temp.set_text(&format!("{}°", w.temp));
+        self.weather_text.set_text(&format!(
+            "{}  ·  ressenti {}°  ·  {}° / {}°  ·  pluie {} %  ·  vent {} km/h  ·  humidité {} %  ·  {}",
+            sys::condition(w.code), w.feels, w.min, w.max, w.rain, w.wind, w.humidity, w.city
+        ));
+        self.panels.apply_weather(w);
+    }
+}
+
+fn item(children: &[&gtk4::Widget]) -> Button {
+    let row = GtkBox::new(Orientation::Horizontal, 7);
+    for child in children {
+        row.append(*child);
+    }
+    let button = Button::new();
+    button.set_child(Some(&row));
+    button.add_css_class("item");
+    button.set_focus_on_click(false);
+    button
+}
+
+fn activate(app: &Application) {
+    if let Some(display) = gtk4::gdk::Display::default() {
+        let provider = CssProvider::new();
+        provider.load_from_string(include_str!("style.css"));
+        // Above ~/.config/gtk-4.0/gtk.css (Catppuccin), which would otherwise
+        // restyle the switches, sliders and popovers.
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
+        );
+    }
+
+    let (watch, watch_rx) = mpsc::channel();
+    let (slide, slide_rx) = mpsc::channel();
+    let workers = Rc::new(Workers { watch, slide });
+    let panels = Panels::new(workers.clone());
+
+    let window = ApplicationWindow::new(app);
+    window.add_css_class("marcbar");
+    window.set_decorated(false);
+    // On demand: the Wi-Fi password field needs the keyboard once clicked.
+    layer_shell::init(&window, "marcbar", layer_shell::KEYBOARD_ON_DEMAND);
+
+    let text = |class: &str, text: &str| {
+        let label = Label::new(Some(text));
+        label.add_css_class(class);
+        label
+    };
+    let weather_icon = IconView::new(Icon::Weather(3, true), 18);
+    let weather_temp = text("strong", "…");
+    let weather_text = text("soft", "Météo");
+    weather_text.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    let clock = text("strong", "");
+    let battery = IconView::new(Icon::Battery { pct: 0, charging: false }, 23);
+    let battery_text = text("strong", "");
+    let wifi = IconView::new(Icon::Wifi(0), 17);
+    let bluetooth = IconView::new(Icon::Bluetooth, 17);
+    let sound = IconView::new(Icon::Volume(0), 17);
+
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut add = |id: PanelId, children: &[&gtk4::Widget]| {
+        let button = item(children);
+        let popover = Popover::new();
+        popover.add_css_class("panel");
+        popover.set_parent(&button);
+        popover.set_position(PositionType::Bottom);
+        popover.set_has_arrow(false);
+        popover.set_autohide(false);
+        popover.set_offset(0, 6);
+        popover.set_child(Some(panels.content(id)));
+        if id == PanelId::Weather {
+            // Its item is wide: the panel follows the left edge, not the middle.
+            popover.set_halign(Align::Start);
+        }
+        entries.push(Entry { id, button: button.clone(), popover });
+        button
+    };
+
+    let left = GtkBox::new(Orientation::Horizontal, 0);
+    left.append(&add(
+        PanelId::Weather,
+        &[weather_icon.area.upcast_ref(), weather_temp.upcast_ref(), weather_text.upcast_ref()],
+    ));
+    let middle = add(PanelId::Clock, &[clock.upcast_ref()]);
+    let right = GtkBox::new(Orientation::Horizontal, 0);
+    right.set_halign(Align::End);
+    let wallet = IconView::new(Icon::Wallet, 17);
+    let spark = IconView::new(Icon::Spark, 17);
+    let screen = IconView::new(Icon::Brightness, 17);
+    for (id, icon) in [
+        (PanelId::Finance, &wallet),
+        (PanelId::Usage, &spark),
+        (PanelId::Screen, &screen),
+        (PanelId::Sound, &sound),
+        (PanelId::Bluetooth, &bluetooth),
+        (PanelId::Wifi, &wifi),
+    ] {
+        right.append(&add(id, &[icon.area.upcast_ref()]));
+    }
+    let battery_item = add(PanelId::Battery, &[battery.area.upcast_ref(), battery_text.upcast_ref()]);
+    battery_item.set_visible(false);
+    right.append(&battery_item);
+
+    let row = CenterBox::new();
+    row.add_css_class("bar");
+    row.set_height_request(BAR_HEIGHT);
+    row.set_start_widget(Some(&left));
+    row.set_center_widget(Some(&middle));
+    row.set_end_widget(Some(&right));
+    // The window stays put and its content slides. Moving the window itself (a
+    // negative layer-shell margin) stalls: GTK waits for a frame event that a
+    // surface parked above the screen does not get, so nothing is committed.
+    let slide = Revealer::new();
+    slide.set_transition_type(RevealerTransitionType::SlideDown);
+    slide.set_valign(Align::Start);
+    slide.set_hexpand(true);
+    slide.set_child(Some(&row));
+    let frame = GtkBox::new(Orientation::Horizontal, 0);
+    frame.set_size_request(1, BAR_HEIGHT);
+    frame.append(&slide);
+    window.set_child(Some(&frame));
+
+    let hotspot = ApplicationWindow::new(app);
+    hotspot.add_css_class("marcbar-hotspot");
+    hotspot.set_decorated(false);
+    layer_shell::init(&hotspot, "marcbar-hotspot", layer_shell::KEYBOARD_NONE);
+    let strip = GtkBox::new(Orientation::Horizontal, 0);
+    // GTK falls back to 200x200 when either natural size is 0: without the
+    // width, the strip would cover the top 200px of the screen.
+    strip.set_size_request(1, HOTSPOT_HEIGHT);
+    hotspot.set_child(Some(&strip));
+
+    let bar = Rc::new(Bar {
+        window,
+        hotspot: hotspot.clone(),
+        slide,
+        workers,
+        panels,
+        entries,
+        weather_icon,
+        weather_temp,
+        weather_text,
+        clock,
+        wifi,
+        bluetooth,
+        sound,
+        battery,
+        battery_text,
+        visible: Cell::new(false),
+        over_bar: Cell::new(false),
+        over_panel: Cell::new(false),
+        open: Cell::new(None),
+        hide_timer: RefCell::default(),
+        hover_timer: RefCell::default(),
+    });
+    BAR.with(|b| b.replace(Some(bar.clone())));
+
+    let b = bar.clone();
+    bar.slide.connect_child_revealed_notify(move |_| b.slid());
+
+    let track = |widget: &gtk4::Widget, on: Rc<dyn Fn(bool)>| {
+        let motion = gtk4::EventControllerMotion::new();
+        let enter = on.clone();
+        motion.connect_enter(move |_, _, _| enter(true));
+        motion.connect_leave(move |_| on(false));
+        widget.add_controller(motion);
+    };
+    let b = bar.clone();
+    track(
+        row.upcast_ref(),
+        Rc::new(move |inside| {
+            debug(|| format!("bar inside={inside}"));
+            b.pointer(&b.over_bar, inside);
+        }),
+    );
+    for entry in &bar.entries {
+        let (b, id) = (bar.clone(), entry.id);
+        track(
+            entry.button.upcast_ref(),
+            Rc::new(move |inside| if inside { b.hover(id) } else { b.cancel_hover() }),
+        );
+        let b = bar.clone();
+        entry.button.connect_clicked(move |_| b.open_panel(Some(id)));
+        let b = bar.clone();
+        track(
+            entry.popover.upcast_ref(),
+            Rc::new(move |inside| {
+                debug(|| format!("panel {id:?} inside={inside}"));
+                if b.open.get() == Some(id) {
+                    b.pointer(&b.over_panel, inside);
+                }
+            }),
+        );
+        // Closed by something else than the hover logic (Escape).
+        let b = bar.clone();
+        entry.popover.connect_closed(move |_| {
+            if b.open.get() == Some(id) {
+                b.open_panel(None);
+                b.pointer(&b.over_panel, false);
+            }
+        });
+    }
+
+    let b = bar.clone();
+    track(
+        strip.upcast_ref(),
+        Rc::new(move |inside| {
+            debug(|| format!("hotspot inside={inside}"));
+            if inside {
+                b.show();
+            } else if b.hotspot.is_visible() && !b.over_bar.get() && !b.over_panel.get() {
+                // The bar slid in but the pointer never reached it.
+                b.schedule_hide();
+            }
+        }),
+    );
+    hotspot.set_visible(true);
+
+    let b = bar.clone();
+    glib::timeout_add_seconds_local(1, move || {
+        if b.visible.get() {
+            b.tick();
+        }
+        glib::ControlFlow::Continue
+    });
+
+    start_status_thread(watch_rx);
+    start_slide_thread(slide_rx);
+    start_feed_threads();
 }
 
 fn main() -> glib::ExitCode {
     let app = Application::builder()
         .application_id("dev.marcpartensky.marcbar")
         .build();
-
-    app.connect_activate(move |app| {
-        // CSS
-        let provider = CssProvider::new();
-        provider.load_from_string(CSS);
-        if let Some(display) = gtk4::gdk::Display::default() {
-            gtk4::StyleContext::add_provider_for_display(
-                &display,
-                &provider,
-                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
+    app.connect_activate(|app| {
+        // A second launch re-activates the running instance: one bar only.
+        if app.windows().is_empty() {
+            activate(app);
         }
-
-        let state = Rc::new(RefCell::new(BarState {
-            generation: 0,
-            hide_timer: None,
-            animating: false,
-            pointer_over_bar: false,
-            popover_open: false,
-        }));
-        let latest = Rc::new(RefCell::new(Latest::default()));
-
-        // --- Command channel to the fast worker (system controls) ---
-        let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
-        let cmd_tx = Rc::new(cmd_tx);
-        let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
-
-        // Fast worker: status every 5s + commands (nmcli/bluetoothctl/wpctl).
-        {
-            let tx = msg_tx.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Status(sys_status()));
-                loop {
-                    match cmd_rx.recv_timeout(Duration::from_secs(5)) {
-                        Ok(cmd) => exec_cmd(cmd, &tx),
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let _ = tx.send(Msg::Status(sys_status()));
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                    }
-                }
-            });
-        }
-
-        // Slow worker: fin / usage / weather scripts every 5 min.
-        {
-            let tx = msg_tx.clone();
-            std::thread::spawn(move || loop {
-                let fin = run_script(&script_path("fin_status.py"));
-                let usage = run_script(&script_path("usage_status.py"));
-                let weather = run_script(&script_path("weather_status.py")).map(|text| {
-                    let mut lines = text.lines();
-                    let short = lines.next().unwrap_or("").to_string();
-                    let detail = lines.collect::<Vec<_>>().join(" ");
-                    (short, detail)
-                });
-                if tx
-                    .send(Msg::Slow {
-                        fin,
-                        usage,
-                        weather,
-                    })
-                    .is_err()
-                {
-                    return;
-                }
-                std::thread::sleep(Duration::from_secs(300));
-            });
-        }
-
-        // --- Bar window (hidden until hover) ---
-        let bar_win = ApplicationWindow::new(app);
-        bar_win.set_decorated(false);
-        layer_shell::init(&bar_win, "marcbar", layer_shell::KEYBOARD_ON_DEMAND);
-
-        let fin_label = Label::new(Some("Solde …"));
-        fin_label.add_css_class("pill-label");
-        let clock_label = Label::new(None);
-        clock_label.add_css_class("clock-label");
-        let usage_label = Label::new(Some("IA …"));
-        usage_label.add_css_class("pill-label");
-        let weather_label = Label::new(Some("Météo …"));
-        weather_label.add_css_class("pill-label");
-        let wifi_label = Label::new(Some("Wi-Fi …"));
-        wifi_label.add_css_class("pill-label");
-        let bt_label = Label::new(Some("BT …"));
-        bt_label.add_css_class("pill-label");
-        let vol_label = Label::new(Some("Son …"));
-        vol_label.add_css_class("pill-label");
-
-        let bar_box = GtkBox::new(Orientation::Horizontal, 0);
-        bar_box.add_css_class("bar");
-        bar_box.set_height_request(BAR_HEIGHT);
-        let fin_pill = pill(&fin_label);
-        fin_pill.set_halign(gtk4::Align::Start);
-        let clock_pill = pill(&clock_label);
-        clock_label.set_halign(gtk4::Align::Center);
-        let spacer_l = GtkBox::new(Orientation::Horizontal, 0);
-        spacer_l.set_hexpand(true);
-        let spacer_r = GtkBox::new(Orientation::Horizontal, 0);
-        spacer_r.set_hexpand(true);
-        let weather_btn = pill_button(&weather_label);
-        weather_btn.set_halign(gtk4::Align::End);
-        let wifi_btn = pill_button(&wifi_label);
-        wifi_btn.set_halign(gtk4::Align::End);
-        let bt_btn = pill_button(&bt_label);
-        bt_btn.set_halign(gtk4::Align::End);
-        let vol_btn = pill_button(&vol_label);
-        vol_btn.set_halign(gtk4::Align::End);
-        let usage_pill = pill(&usage_label);
-        usage_pill.set_halign(gtk4::Align::End);
-        bar_box.append(&fin_pill);
-        bar_box.append(&spacer_l);
-        bar_box.append(&clock_pill);
-        bar_box.append(&spacer_r);
-        bar_box.append(&weather_btn);
-        bar_box.append(&wifi_btn);
-        bar_box.append(&bt_btn);
-        bar_box.append(&vol_btn);
-        bar_box.append(&usage_pill);
-        bar_win.set_child(Some(&bar_box));
-
-        // --- Hotspot window (5px strip at the top edge) ---
-        let hot_win = ApplicationWindow::new(app);
-        hot_win.set_decorated(false);
-        layer_shell::init(&hot_win, "marcbar-hotspot", layer_shell::KEYBOARD_NONE);
-        let hot_box = GtkBox::new(Orientation::Horizontal, 0);
-        hot_box.add_css_class("hotspot");
-        hot_box.set_height_request(5);
-        hot_win.set_child(Some(&hot_box));
-
-        // Pointer wiring: enter hotspot -> show; enter bar -> cancel
-        // hide; leave bar -> hide after HIDE_DELAY_MS (unless a
-        // popover is open).
-        let hot_motion = gtk4::EventControllerMotion::new();
-        let (bar_for_hot, state_for_hot) = (bar_win.clone(), state.clone());
-        hot_motion.connect_enter(move |_, x, y| {
-            if debug_on() {
-                eprintln!("marcbar: hotspot enter x={x:.0} y={y:.0}");
-            }
-            show_bar(bar_for_hot.clone(), state_for_hot.clone());
-        });
-        hot_box.add_controller(hot_motion);
-
-        let bar_motion = gtk4::EventControllerMotion::new();
-        let state_for_bar = state.clone();
-        bar_motion.connect_enter(move |_, x, y| {
-            if debug_on() {
-                eprintln!("marcbar: bar enter x={x:.0} y={y:.0}");
-            }
-            let mut st = state_for_bar.borrow_mut();
-            st.pointer_over_bar = true;
-            if let Some(id) = st.hide_timer.take() {
-                id.remove();
-            }
-        });
-        let (bar_for_leave, state_for_leave) = (bar_win.clone(), state.clone());
-        bar_motion.connect_leave(move |_| {
-            if debug_on() {
-                eprintln!("marcbar: bar leave");
-            }
-            state_for_leave.borrow_mut().pointer_over_bar = false;
-            schedule_hide(bar_for_leave.clone(), state_for_leave.clone());
-        });
-        bar_box.add_controller(bar_motion);
-
-        hot_win.show();
-
-        // --- Popovers ---
-        // Weather
-        let weather_detail_label = Label::new(Some("…"));
-        weather_detail_label.add_css_class("pop-label");
-        weather_detail_label.set_xalign(0.0);
-        let weather_note = Label::new(Some("Position détectée par IP · Open-Meteo"));
-        weather_note.add_css_class("pop-label");
-        weather_note.set_xalign(0.0);
-        let weather_box = GtkBox::new(Orientation::Vertical, 6);
-        weather_box.add_css_class("pop-box");
-        let wt = Label::new(Some("Météo"));
-        wt.add_css_class("pop-title");
-        wt.set_xalign(0.0);
-        weather_box.append(&wt);
-        weather_box.append(&weather_detail_label);
-        weather_box.append(&weather_note);
-        let weather_pop = make_popover(&weather_btn, &weather_box, state.clone(), bar_win.clone());
-        {
-            let (pop, st, detail) = (weather_pop.clone(), state.clone(), weather_detail_label.clone());
-            let latest2 = latest.clone();
-            weather_btn.connect_clicked(move |_| {
-                eprintln!("marcbar: weather pill clicked");
-                detail.set_text(&latest2.borrow().weather_detail);
-                st.borrow_mut().popover_open = true;
-                pop.popup();
-            });
-        }
-
-        // Wi-Fi
-        let wifi_switch = Switch::new();
-        let wifi_suppress = Rc::new(Cell::new(false));
-        {
-            let (tx, suppress) = (cmd_tx.clone(), wifi_suppress.clone());
-            wifi_switch.connect_active_notify(move |sw| {
-                if !suppress.get() {
-                    let _ = tx.send(Cmd::WifiToggle(sw.is_active()));
-                }
-            });
-        }
-        let wifi_status_label = Label::new(Some("…"));
-        wifi_status_label.add_css_class("pop-label");
-        wifi_status_label.set_xalign(0.0);
-        let wifi_list_box = GtkBox::new(Orientation::Vertical, 4);
-        let wifi_box = GtkBox::new(Orientation::Vertical, 6);
-        wifi_box.add_css_class("pop-box");
-        let wtitle_row = GtkBox::new(Orientation::Horizontal, 6);
-        let wt2 = Label::new(Some("Wi-Fi"));
-        wt2.add_css_class("pop-title");
-        wt2.set_hexpand(true);
-        wt2.set_xalign(0.0);
-        wtitle_row.append(&wt2);
-        wtitle_row.append(&wifi_switch);
-        wifi_box.append(&wtitle_row);
-        wifi_box.append(&wifi_status_label);
-        wifi_box.append(&wifi_list_box);
-        let wifi_refresh = Button::with_label("Rechercher");
-        wifi_refresh.add_css_class("pop-row");
-        {
-            let tx = cmd_tx.clone();
-            wifi_refresh.connect_clicked(move |_| {
-                let _ = tx.send(Cmd::WifiListReq);
-            });
-        }
-        wifi_box.append(&wifi_refresh);
-        let wifi_pop = make_popover(&wifi_btn, &wifi_box, state.clone(), bar_win.clone());
-        {
-            let (pop, st, tx) = (wifi_pop.clone(), state.clone(), cmd_tx.clone());
-            let sw_suppress = wifi_suppress.clone();
-            let sw = wifi_switch.clone();
-            let latest2 = latest.clone();
-            wifi_btn.connect_clicked(move |_| {
-                eprintln!("marcbar: wifi pill clicked");
-                sw_suppress.set(true);
-                sw.set_active(latest2.borrow().status.wifi_on);
-                sw_suppress.set(false);
-                st.borrow_mut().popover_open = true;
-                let _ = tx.send(Cmd::WifiListReq);
-                pop.popup();
-            });
-        }
-
-        // Bluetooth
-        let bt_switch = Switch::new();
-        let bt_suppress = Rc::new(Cell::new(false));
-        {
-            let (tx, suppress) = (cmd_tx.clone(), bt_suppress.clone());
-            bt_switch.connect_active_notify(move |sw| {
-                if !suppress.get() {
-                    let _ = tx.send(Cmd::BtToggle(sw.is_active()));
-                }
-            });
-        }
-        let bt_status_label = Label::new(Some("…"));
-        bt_status_label.add_css_class("pop-label");
-        bt_status_label.set_xalign(0.0);
-        let bt_list_box = GtkBox::new(Orientation::Vertical, 4);
-        let bt_box = GtkBox::new(Orientation::Vertical, 6);
-        bt_box.add_css_class("pop-box");
-        let btitle_row = GtkBox::new(Orientation::Horizontal, 6);
-        let bt2 = Label::new(Some("Bluetooth"));
-        bt2.add_css_class("pop-title");
-        bt2.set_hexpand(true);
-        bt2.set_xalign(0.0);
-        btitle_row.append(&bt2);
-        btitle_row.append(&bt_switch);
-        bt_box.append(&btitle_row);
-        bt_box.append(&bt_status_label);
-        bt_box.append(&bt_list_box);
-        let bt_scan = Button::with_label("Rechercher des appareils");
-        bt_scan.add_css_class("pop-row");
-        {
-            let tx = cmd_tx.clone();
-            bt_scan.connect_clicked(move |_| {
-                let _ = tx.send(Cmd::BtScan);
-            });
-        }
-        bt_box.append(&bt_scan);
-        let bt_pop = make_popover(&bt_btn, &bt_box, state.clone(), bar_win.clone());
-        {
-            let (pop, st, tx) = (bt_pop.clone(), state.clone(), cmd_tx.clone());
-            let sw_suppress = bt_suppress.clone();
-            let sw = bt_switch.clone();
-            let latest2 = latest.clone();
-            bt_btn.connect_clicked(move |_| {
-                eprintln!("marcbar: bt pill clicked");
-                sw_suppress.set(true);
-                sw.set_active(latest2.borrow().status.bt_on);
-                sw_suppress.set(false);
-                st.borrow_mut().popover_open = true;
-                let _ = tx.send(Cmd::BtListReq);
-                pop.popup();
-            });
-        }
-
-        // Volume
-        let vol_scale = Scale::new(
-            Orientation::Horizontal,
-            Some(&Adjustment::new(0.0, 0.0, 1.0, 0.01, 0.1, 0.0)),
-        );
-        vol_scale.set_draw_value(false);
-        vol_scale.set_hexpand(true);
-        let vol_suppress = Rc::new(Cell::new(false));
-        {
-            let (tx, suppress) = (cmd_tx.clone(), vol_suppress.clone());
-            vol_scale.connect_value_changed(move |s| {
-                if !suppress.get() {
-                    let _ = tx.send(Cmd::VolSet(s.value()));
-                }
-            });
-        }
-        let vol_sink_label = Label::new(Some("…"));
-        vol_sink_label.add_css_class("pop-label");
-        vol_sink_label.set_xalign(0.0);
-        let vol_mute_btn = Button::with_label("Couper le son");
-        vol_mute_btn.add_css_class("pop-row");
-        {
-            let tx = cmd_tx.clone();
-            vol_mute_btn.connect_clicked(move |_| {
-                let _ = tx.send(Cmd::VolMute);
-            });
-        }
-        let vol_box = GtkBox::new(Orientation::Vertical, 6);
-        vol_box.add_css_class("pop-box");
-        let vt = Label::new(Some("Son"));
-        vt.add_css_class("pop-title");
-        vt.set_xalign(0.0);
-        vol_box.append(&vt);
-        vol_box.append(&vol_sink_label);
-        vol_box.append(&vol_scale);
-        vol_box.append(&vol_mute_btn);
-        let vol_pop = make_popover(&vol_btn, &vol_box, state.clone(), bar_win.clone());
-        {
-            let (pop, st) = (vol_pop.clone(), state.clone());
-            let suppress = vol_suppress.clone();
-            let scale = vol_scale.clone();
-            let latest2 = latest.clone();
-            vol_btn.connect_clicked(move |_| {
-                eprintln!("marcbar: vol pill clicked");
-                suppress.set(true);
-                scale.set_value(latest2.borrow().status.vol);
-                suppress.set(false);
-                st.borrow_mut().popover_open = true;
-                pop.popup();
-            });
-        }
-
-        // --- Clock (1s tick, main thread) ---
-        let update_clock = {
-            let clock_label = clock_label.clone();
-            move || {
-                if let Ok(now) = glib::DateTime::now_local() {
-                    if let Ok(text) = now.format("%a %d %b · %H:%M") {
-                        clock_label.set_text(&text);
-                    }
-                }
-                glib::ControlFlow::Continue
-            }
-        };
-        update_clock();
-        glib::timeout_add_local(Duration::from_secs(1), update_clock);
-
-        // --- Incoming worker messages (250ms poll on the main loop) ---
-        let fin2 = fin_label.clone();
-        let usage2 = usage_label.clone();
-        let weather2 = weather_label.clone();
-        let wifi2 = wifi_label.clone();
-        let bt2l = bt_label.clone();
-        let vol2 = vol_label.clone();
-        let wifi_status2 = wifi_status_label.clone();
-        let bt_status2 = bt_status_label.clone();
-        let vol_sink2 = vol_sink_label.clone();
-        let vol_mute2 = vol_mute_btn.clone();
-        let wifi_list2 = wifi_list_box.clone();
-        let bt_list2 = bt_list_box.clone();
-        let cmd_tx2 = cmd_tx.clone();
-        let latest2 = latest.clone();
-        let wifi_suppress2 = wifi_suppress.clone();
-        let wifi_sw2 = wifi_switch.clone();
-        let bt_suppress2 = bt_suppress.clone();
-        let bt_sw2 = bt_switch.clone();
-        let vol_suppress2 = vol_suppress.clone();
-        let vol_scale2 = vol_scale.clone();
-        glib::timeout_add_local(Duration::from_millis(250), move || {
-            while let Ok(msg) = msg_rx.try_recv() {
-                match msg {
-                    Msg::Slow {
-                        fin,
-                        usage,
-                        weather,
-                    } => {
-                        if let Some(text) = fin {
-                            fin2.set_text(&text);
-                        }
-                        if let Some(text) = usage {
-                            usage2.set_text(&text);
-                        }
-                        if let Some((short, detail)) = weather {
-                            weather2.set_text(&short);
-                            latest2.borrow_mut().weather_detail = detail;
-                        }
-                    }
-                    Msg::Status(st) => {
-                        wifi2.set_text(&st.wifi_label);
-                        bt2l.set_text(&st.bt_label);
-                        vol2.set_text(&st.vol_label);
-                        wifi_status2.set_text(&st.wifi_label);
-                        bt_status2.set_text(&st.bt_label);
-                        vol_sink2.set_text(if st.sink_name.is_empty() {
-                            "Sortie audio par défaut"
-                        } else {
-                            &st.sink_name
-                        });
-                        vol_mute2.set_label(if st.muted { "Réactiver le son" } else { "Couper le son" });
-                        wifi_suppress2.set(true);
-                        wifi_sw2.set_active(st.wifi_on);
-                        wifi_suppress2.set(false);
-                        bt_suppress2.set(true);
-                        bt_sw2.set_active(st.bt_on);
-                        bt_suppress2.set(false);
-                        if !st.muted {
-                            vol_suppress2.set(true);
-                            vol_scale2.set_value(st.vol);
-                            vol_suppress2.set(false);
-                        }
-                        latest2.borrow_mut().status = st;
-                    }
-                    Msg::WifiList(nets) => {
-                        eprintln!("marcbar: wifi list {} nets", nets.len());
-                        clear_box(&wifi_list2);
-                        for net in &nets {
-                            let txt = if net.connected {
-                                format!("{} · {}% · connecté", net.ssid, net.signal)
-                            } else if net.security.is_empty() || net.security == "--" {
-                                format!("{} · {}%", net.ssid, net.signal)
-                            } else {
-                                format!("{} · {}% · {}", net.ssid, net.signal, net.security)
-                            };
-                            let row = Button::with_label(&txt);
-                            row.add_css_class("pop-row");
-                            let (tx, ssid) = (cmd_tx2.clone(), net.ssid.clone());
-                            row.connect_clicked(move |_| {
-                                let _ = tx.send(Cmd::WifiConnect(ssid.clone()));
-                            });
-                            wifi_list2.append(&row);
-                        }
-                        latest2.borrow_mut().wifi_list = nets;
-                    }
-                    Msg::BtList(devs) => {
-                        eprintln!("marcbar: bt list {} devs", devs.len());
-                        clear_box(&bt_list2);
-                        for dev in &devs {
-                            let txt = if dev.connected {
-                                format!("{} · connecté", dev.name)
-                            } else {
-                                dev.name.clone()
-                            };
-                            let row = Button::with_label(&txt);
-                            row.add_css_class("pop-row");
-                            let (tx, mac, conn) = (cmd_tx2.clone(), dev.mac.clone(), dev.connected);
-                            row.connect_clicked(move |_| {
-                                let _ = tx.send(Cmd::BtDevice(mac.clone(), !conn));
-                            });
-                            bt_list2.append(&row);
-                        }
-                        latest2.borrow_mut().bt_list = devs;
-                    }
-                }
-            }
-            glib::ControlFlow::Continue
-        });
     });
-
     app.run()
 }

@@ -4,14 +4,9 @@ let
 in {
   home.packages = [marcbar];
 
-  # Data scripts polled by marcbar (see src/main.rs).
-  xdg.configFile."marcbar/fin_status.py".source = ./fin_status.py;
-  xdg.configFile."marcbar/usage_status.py".source = ./usage_status.py;
-  xdg.configFile."marcbar/weather_status.py".source = ./weather_status.py;
-
   systemd.user.services.marcbar = {
     Unit = {
-      Description = "macOS-style menu bar (finances + AI usage)";
+      Description = "macOS-style menu bar (weather, clock, battery, hover panels)";
       After = ["graphical-session-pre.target"];
       PartOf = ["graphical-session.target"];
     };
