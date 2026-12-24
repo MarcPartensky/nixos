@@ -75,6 +75,7 @@
     ./adguard
     ./matrix
     ./matrix-doublepuppet
+    ./matrix-space-logos
     ./matrix-whatsapp
     ./matrix-signal
     ./matrix-discord
