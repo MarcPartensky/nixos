@@ -16,6 +16,14 @@ in {
       public_baseurl = "https://matrix.marcpartensky.com/";
       report_stats = false;
       max_upload_size = "100M";
+      # People search in clients (e.g. Mactrix people search) must find the
+      # bridge puppet users (WhatsApp/Signal/...) that share a private room
+      # with the searcher. Without search_all_users, Synapse only indexes
+      # non-appservice local users in user_directory, so the search returns
+      # nothing for bridge contacts. Private server: any local user can
+      # already see every room member, so exposing the whole local directory
+      # leaks nothing new.
+      user_directory.search_all_users = true;
       # public registration closed: accounts are created with
       # sudo matrix-synapse-register_new_matrix_user -u <user> -a
       # TCP required: the service runs with PrivateUsers=true, which

@@ -24,6 +24,15 @@
 # appId 396570385799184684) of type Web: client_id below, client_secret
 # in secrets/gitea-oidc.yml. NB: the [openid] section of app.ini is NOT
 # OIDC (legacy OpenID 2.0, incompatible with Zitadel): disabled below.
+#
+# Package registry (option 1, 22/12/2026): native registry on this same
+# always-on instance (PyPI today, npm/Go/generic/container tomorrow), artefacts
+# in Garage (loopback S3, bucket gitea-packages, dedicated key written by
+# garage-bootstrap to /var/lib/garage/gitea-s3-key.env). No new process, no
+# Sablier: pip/uv/twine never wake a scaled-to-zero pod. Public surface stays
+# git.marcpartensky.com via Pangolin WITHOUT Pangolin SSO (token auth only,
+# as for git HTTPS). Storage is scoped to packages only ([storage.packages]):
+# attachments/LFS/avatars stay on local disk, nothing migrates silently.
 {
   config,
   lib,
@@ -37,6 +46,14 @@
   # nix store (secrets/zitadel-oidc-secrets.yml, key gitea_client_secret).
   oidcClientId = "400636685496418604";
   oidcClientSecret = config.sops.secrets."gitea/oidc_client_secret";
+  # Garage dedicated key env file (garage-bootstrap): AWS_ACCESS_KEY_ID /
+  # AWS_SECRET_ACCESS_KEY for the gitea key, bucket gitea-packages only.
+  # Split at activation into the two single-value files Gitea's preStart
+  # expects (minioAccessKeyId/minioSecretAccessKey); the env file itself
+  # stays the single source of truth, regenerated idempotently by Garage.
+  giteaS3KeyEnv = "/var/lib/garage/gitea-s3-key.env";
+  s3AccessKeyFile = "/var/lib/gitea/garage-s3-access-key";
+  s3SecretKeyFile = "/var/lib/gitea/garage-s3-secret-key";
 in {
   sops.secrets."gitea/admin_password" = {
     key = "admin_password";
@@ -54,6 +71,11 @@ in {
     enable = true;
     appName = "marc's Gitea";
     database.type = "postgres";
+    # Garage S3 credentials for the package registry storage (see the
+    # activation split below). Placeholders in app.ini are replaced by the
+    # module preStart from these files, so the secret never enters the store.
+    minioAccessKeyId = s3AccessKeyFile;
+    minioSecretAccessKey = s3SecretKeyFile;
     settings = {
       server = {
         DOMAIN = "git.marcpartensky.com";
@@ -108,6 +130,31 @@ in {
       # in the gitea audit logs.
       security = {
         REVERSE_PROXY_TRUSTED_PROXIES = "127.0.0.1";
+      };
+      # Native package registry (all formats enabled by default: PyPI, npm,
+      # Go, generic, container...). Packages live in Garage
+      # (bucket gitea-packages, prefix packages/); the dedicated key above is
+      # injected by the module into the global [storage] MINIO_* keys, and
+      # [storage.packages] inherits them (STORAGE_TYPE empty = inherit).
+      # Do NOT set the global [storage] STORAGE_TYPE: attachments/LFS would
+      # migrate too. SERVE_DIRECT stays false: artefacts are served by Gitea
+      # itself (auth enforced), never via a direct Garage URL.
+      packages = {
+        ENABLED = true;
+      };
+      # [storage.packages] section: quoted dotted key (a section name with a
+      # dot), not a nested attrset. The module's settings type is INI sections
+      # of atoms; nested storage = { packages = {...}; } is rejected at eval
+      # (verified), this flat section key is the accepted form.
+      "storage.packages" = {
+        STORAGE_TYPE = "minio";
+        MINIO_ENDPOINT = "127.0.0.1:3900";
+        MINIO_BUCKET = "gitea-packages";
+        MINIO_LOCATION = "garage";
+        MINIO_USE_SSL = false;
+        MINIO_BUCKET_LOOKUP_TYPE = "path";
+        MINIO_BASE_PATH = "packages/";
+        SERVE_DIRECT = false;
       };
     };
   };
@@ -244,4 +291,37 @@ in {
       message = "gitea: the local HTTP port must not be opened on the firewall (exposure only via Pangolin/newt).";
     }
   ];
+
+  # Bridge Garage -> Gitea credentials (option 1): garage-bootstrap writes
+  # /var/lib/garage/gitea-s3-key.env (gitea:gitea, 0400) at boot/switch; this
+  # activation script splits it into the two single-value files the NixOS
+  # module's preStart reads (minioAccessKeyId/minioSecretAccessKey). The
+  # split files live in Gitea state dir (0750 gitea), like its own secrets.
+  # Order matters on first deploy: gitea.service gets `wants` on
+  # garage-bootstrap so the env file exists before the first preStart;
+  # garage-bootstrap itself is a fast idempotent oneshot. On later switches
+  # both files already exist and Gitea restarts on the new app.ini.
+  systemd.services.gitea.wants = ["garage-bootstrap.service"];
+  systemd.services.gitea.after = ["garage-bootstrap.service"];
+  system.activationScripts.gitea-garage-key = {
+    deps = ["users"];
+    text = ''
+      install -d -m 0750 -o gitea -g gitea ${config.services.gitea.stateDir}
+      if [ -s ${giteaS3KeyEnv} ]; then
+        ${pkgs.gnused}/bin/sed -n 's/^AWS_ACCESS_KEY_ID=\(.*\)$/\1/p' ${giteaS3KeyEnv} > ${s3AccessKeyFile}.tmp
+        ${pkgs.gnused}/bin/sed -n 's/^AWS_SECRET_ACCESS_KEY=\(.*\)$/\1/p' ${giteaS3KeyEnv} > ${s3SecretKeyFile}.tmp
+        if [ -s ${s3AccessKeyFile}.tmp ] && [ -s ${s3SecretKeyFile}.tmp ]; then
+          chown gitea:gitea ${s3AccessKeyFile}.tmp ${s3SecretKeyFile}.tmp
+          chmod 0400 ${s3AccessKeyFile}.tmp ${s3SecretKeyFile}.tmp
+          mv ${s3AccessKeyFile}.tmp ${s3AccessKeyFile}
+          mv ${s3SecretKeyFile}.tmp ${s3SecretKeyFile}
+        else
+          echo "gitea: ${giteaS3KeyEnv} malformed (missing AWS_*), keeping previous key files" >&2
+          rm -f ${s3AccessKeyFile}.tmp ${s3SecretKeyFile}.tmp
+        fi
+      else
+        echo "gitea: ${giteaS3KeyEnv} absent (garage-bootstrap has not run yet), keeping previous key files" >&2
+      fi
+    '';
+  };
 }

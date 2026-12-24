@@ -61,6 +61,13 @@ let
   # from the load-balancer).
   healthKey = "_health.txt";
   keyName = "hermes";
+  # Dedicated key for Gitea's package registry: least privilege, read/write on
+  # the single `gitea-packages` bucket only (never the photos/artifacts
+  # buckets, never website mode). The bootstrap writes its credentials to
+  # /var/lib/garage/gitea-s3-key.env (gitea:gitea, 0400), read by Gitea's
+  # minioAccessKeyId/minioSecretAccessKey options.
+  giteaKeyName = "gitea";
+  giteaBucket = "gitea-packages";
 
   # S3 MCP over stdio. `rustfs-mcp` (github:rustfs/mcp) is a GENERIC S3
   # client: it takes --endpoint-url and does path-style for a custom
@@ -207,10 +214,16 @@ in
       fi
 
       garage key info ${keyName} >/dev/null 2>&1 || garage key create ${keyName} >/dev/null
+      garage key info ${giteaKeyName} >/dev/null 2>&1 || garage key create ${giteaKeyName} >/dev/null
       for b in ${lib.concatStringsSep " " buckets}; do
         garage bucket create "$b" >/dev/null 2>&1 || true
         garage bucket allow --read --write "$b" --key ${keyName}
       done
+      # Gitea packages bucket + its dedicated key (least privilege: this
+      # bucket only, never website mode, so artefacts stay behind Gitea auth).
+      garage bucket create ${giteaBucket} >/dev/null 2>&1 || true
+      garage bucket allow --read --write ${giteaBucket} --key ${giteaKeyName}
+      garage bucket website --deny ${giteaBucket} 2>/dev/null || true
 
       # Only the `files` bucket switches to website mode (anonymous read via
       # the web endpoint). The others stay private: Garage serves anonymously
@@ -232,6 +245,24 @@ in
       chown hermes:hermes ${stateDir}/s3-key.env
       chmod 0400 ${stateDir}/s3-key.env
       unset key_secret info
+
+      # Dedicated Gitea key credentials (read by Gitea's preStart via
+      # minioAccessKeyId/minioSecretAccessKey). Atomic write: Gitea may
+      # restart while the bootstrap is still running.
+      ginfo="$(garage key info --show-secret ${giteaKeyName})"
+      gkey_id="$(printf '%s\n' "$ginfo" | sed -n 's/^Key ID: *//p')"
+      gkey_secret="$(printf '%s\n' "$ginfo" | sed -n 's/^Secret key: *//p')"
+      if [ -z "$gkey_id" ] || [ -z "$gkey_secret" ]; then
+        echo "garage: sortie de 'key info' inattendue pour ${giteaKeyName}" >&2
+        exit 1
+      fi
+      tmpf="${stateDir}/.gitea-s3-key.env.tmp"
+      printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_REGION=garage\n' \
+        "$gkey_id" "$gkey_secret" > "$tmpf"
+      chown gitea:gitea "$tmpf"
+      chmod 0400 "$tmpf"
+      mv "$tmpf" ${stateDir}/gitea-s3-key.env
+      unset gkey_secret ginfo
 
       # Health placeholder of the public bucket: the garage CLI does not know
       # how to deposit an object, so it goes through the S3 API with the key we just
