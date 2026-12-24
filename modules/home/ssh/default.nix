@@ -99,6 +99,24 @@
         Port = 2222;
         ProxyJump = "laptop";
       };
+      # Windows 11 test VM on the Deck (services.winvm.guest, shellUserKeys):
+      # same guest image and same tailnet identity as the laptop's VM, so the
+      # mesh path `winvm` cannot tell them apart. QEMU listens only on the
+      # Deck's loopback (slirp hostfwd 127.0.0.1:2222), hence the jump through
+      # the Deck itself. The guest's standard account, never the admin one
+      # (EnableLUA=0 makes an admin token unfiltered).
+      # "/dev/null" for the host key: every guest image shares one host key,
+      # so the shared known_hosts would flag a change when switching between
+      # winvm (laptop) and winvmdeck. accept-new keeps first-use pinning
+      # inside this file instead.
+      "winvmdeck" = {
+        HostName = "127.0.0.1";
+        User = "marc";
+        Port = 2222;
+        ProxyJump = "deck";
+        UserKnownHostsFile = "/dev/null";
+        StrictHostKeyChecking = "accept-new";
+      };
       # HFP voice-modem tunnel (hfp-ip): tower is the HFP AG, the Windows VM
       # is the HF over a real SCO/eSCO voice call; SSH bytes ride a 4-FSK
       # modem in the call audio. The tower-side server listens on

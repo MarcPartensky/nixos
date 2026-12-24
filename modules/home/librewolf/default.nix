@@ -136,6 +136,12 @@
           };
 
           settings = {
+            # Self-hosted Firefox Sync storage (services/syncserver on tower,
+            # k3s pod behind the sync Sablier door). Same pair as the macOS
+            # LibreWolf profile; only the default profile syncs, youtube/work
+            # stay isolated identities.
+            "identity.fxaccounts.enabled" = true;
+            "identity.sync.tokenserver.uri" = "https://sync.marcpartensky.com/1.0/sync/1.5";
             "extensions.autoDisableScopes" = 0;
             "toolkit.legacyUserProfileCustomizations.stylesheets" = true;
             "svg.context-properties.content.enabled" = true;

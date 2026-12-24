@@ -9,6 +9,15 @@
 # The homeserver is the tailnet entry added to modules/intra-hosts.nix:
 # `https://matrix`, so the client talks to Synapse directly and never crosses
 # the public edge.
+#
+# The wrapper must make its OWN copy of app.asar, a real file rather than the
+# symlink farm below, and must launch THAT copy: Element resolves the webapp
+# relative to the asar entry point, and Electron resolves symlinks before
+# handing that path over, so a symlinked asar pointed back at the stock
+# webapp and the palette never loaded (verified on the laptop, 22/12/2026).
+# The stock launcher hardcodes the stock path, so the wrapper rewrites it;
+# a copied launcher that still names the stock asar is the same bug one
+# level up (also verified on the laptop, 22/12/2026).
 { pkgs, lib, ... }:
 let
   # Element Web package as shipped by nixpkgs: a plain directory (64 MB), not an
@@ -51,9 +60,11 @@ let
       # writable so the stylesheets can be replaced.
       chmod -R u+w $out
 
-      # Appended to every theme stylesheet (light, dark, high contrast, custom):
+      # Appended to every theme stylesheet (light, dark, high contrast,
+      # custom) AND to bundle.css, where the raw ramps actually live under
+      # `.cpd-theme-dark`/`.cpd-theme-light` (see ./hermes-desktop.css):
       # the override wins whatever theme the settings resolve to.
-      for f in $out/bundles/*/theme-*.css; do
+      for f in $out/bundles/*/theme-*.css $out/bundles/*/bundle.css; do
         cat "$f" ${./hermes-desktop.css} > "$f.new"
         mv "$f.new" "$f"
       done
@@ -79,8 +90,21 @@ in
         cp -rs ${pkgs.element-desktop}/share/. $out/share/
         cp -rs ${pkgs.element-desktop}/bin/. $out/bin/
         chmod u+w $out/share/element
-        rm $out/share/element/webapp
+        # Real copies, not symlinks (see the header): Electron resolves the
+        # symlink farm back to the stock package paths before Element looks
+        # for ../webapp, so a symlinked asar loads the stock webapp. The
+        # launcher is rewritten to name this copy's asar; the stock one
+        # hardcodes the stock path. `--replace-fail` breaks the build if a
+        # nixpkgs update moves that path instead of silently serving again.
+        rm $out/share/element/app.asar $out/share/element/webapp
+        cp ${pkgs.element-desktop}/share/element/app.asar $out/share/element/app.asar
         ln -s ${themedWebapp} $out/share/element/webapp
+        rm $out/bin/element-desktop
+        cp ${pkgs.element-desktop}/bin/element-desktop $out/bin/element-desktop
+        chmod u+w $out/bin/element-desktop
+        substituteInPlace $out/bin/element-desktop --replace-fail \
+          "${pkgs.element-desktop}/share/element/app.asar" \
+          "$out/share/element/app.asar"
       '')
   ];
 

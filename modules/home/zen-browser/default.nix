@@ -89,6 +89,13 @@
     "toolkit.telemetry.enabled" = false;
     "toolkit.telemetry.unified" = false;
 
+    # Self-hosted Firefox Sync storage (services/syncserver on tower, k3s pod
+    # behind the sync Sablier door). Same pair as the LibreWolf profiles.
+    # Locked like every pref in this set: the tokenserver URI is not meant to
+    # drift back to Mozilla's.
+    "identity.fxaccounts.enabled" = true;
+    "identity.sync.tokenserver.uri" = "https://sync.marcpartensky.com/1.0/sync/1.5";
+
     # Zen window sync: OFF on purpose.
     # Window Sync mirrors every tab into every open window, so a second window
     # is not a second window: it is a full clone of the first (same tab list,

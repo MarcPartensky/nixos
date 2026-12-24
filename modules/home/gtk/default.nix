@@ -66,6 +66,8 @@ in {
     cursors.enable = true;
     zathura.enable = true;
     spotify-player.enable = true;
+    # Thunderbird's theme is enrolled by modules/home/thunderbird
+    # (catppuccin.thunderbird with profile = "default"), not here.
   };
 
   gtk = {

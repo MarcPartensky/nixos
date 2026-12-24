@@ -7,26 +7,44 @@
  * (selected states, focus ring, links, mention badges). Semantic colours keep
  * their meaning: success is the skin's #8fbf7f, never the accent.
  *
- * WHY a CSS override and not `custom_themes` in config.json:
- * a custom theme lives in a DEVICE-level setting (`use_system_theme` defaults to
- * true and overrides `default_theme`), so a theme installed from Nix would stay
- * unselected until marc clicks it. These rules are appended to every
- * `bundles/<hash>/theme-*.css` of the packaged webapp, so the palette applies
- * whatever theme the settings pick (light or dark, system or not).
- *
- * WHY no `@layer` wrapper: unlayered declarations beat every layered one, so the
- * override wins over Element's own tokens (defined inside `@layer
- * compound-tokens` / `cpd-semantic`, cf. bundles/<hash>/bundle.css) without
- * depending on layer order or specificity. Appending also settles the tie for
- * the raw palettes, which are unlayered in both files and there ordered by
- * stylesheet order (bundle.css loads first).
+ /* WHY a CSS override and not `custom_themes` in config.json:
+  * a custom theme lives in a DEVICE-level setting (`use_system_theme` defaults to
+  * true and overrides `default_theme`), so a theme installed from Nix would stay
+  * unselected until marc clicks it. These rules are appended to every
+  * `bundles/<hash>/theme-*.css` of the packaged webapp AND to its `bundle.css`,
+  * so the palette applies whatever theme the settings pick (light or dark,
+  * system or not), on every host that mounts these files (verified on the
+  * laptop, 22/12/2026).
+  *
+  * WHERE the tokens live (Element 1.12): the raw ramps (`--cpd-color-gray-*`,
+  * `--cpd-color-green-*`, `--cpd-color-theme-bg`...) are defined in
+  * `bundle.css` under `.cpd-theme-dark`/`.cpd-theme-light` inside
+  * `@layer compound-tokens/cpd-base`; the semantic tokens are in the same
+  * file under `cpd-semantic` and point at the ramps by `var()`. The
+  * per-theme files (`theme-dark.css`, ...) carry the mx_* component rules,
+  * which reference the semantic tokens. Appending there alone therefore
+  * never repainted the ramps - which is why the first version of this file
+  * only showed through on the primary button (its variables happened to be
+  * read from `:root`).
+  *
+  * Targeting `.cpd-theme-dark, .cpd-theme-light` (the classes Element puts
+  * on <body>) beside `:root, body` covers both files: in `theme-*.css`
+  * the selector matches the body class the settings selected; in
+  * `bundle.css` it also matches the class blocks themselves, so the
+  * override wins under either body class. Unlayered declarations beat
+  * every layered one, so the override wins over Element's own tokens
+  * without depending on layer order or specificity. Appending also
+  * settles the tie for the raw palettes, which are unlayered in both files
+  * and there ordered by stylesheet order (bundle.css loads first).
  *
  * Tokens are the grey ramp (surfaces, borders, text), the green ramp
  * (Element's accent family, repainted lavender), the blue ramp (links and the
  * focus ring) and the canvas colour.
  */
 :root,
-body {
+body,
+.cpd-theme-dark,
+.cpd-theme-light {
   /* Canvas: the desktop's chat background. */
   --cpd-color-theme-bg: #151515;
 
@@ -115,7 +133,9 @@ body {
  * semantic green. Critical is left on Element's red ramp, whose dark step
  * (#ff968c) is already the skin's salmon family. */
 :root,
-body {
+body,
+.cpd-theme-dark,
+.cpd-theme-light {
   --cpd-color-icon-success-primary: #8fbf7f;
   --cpd-color-text-success-primary: #8fbf7f;
   --cpd-color-bg-success-subtle: #212620;
