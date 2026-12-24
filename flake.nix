@@ -227,6 +227,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # datap: shell/HTTP/MCP/audio chiffres par le son (modem AFSK), un seul
+    # binaire client/serveur. Repo /home/marc/git/datap ; fournit
+    # nixosModules.default -> services.datap (le service user `datap up`).
+    datap = {
+      url = "path:/home/marc/git/datap";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # mcpdoc: every MCP server of tower, documented like a swagger, as an app of
     # its own (mcpdoc.marcpartensky.com) instead of a page inside capi. Own repo
     # at /home/marc/git/mcpdoc: Rust server + Vite front, published by its module
@@ -403,6 +411,8 @@
         # Single-page account UI for ZITADEL (Rust): `nix build .#zitadel-account-ui`
         # without evaluating the NixOS conf.
         zitadel-account-ui = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/zitadel-account-ui/package.nix {};
+        # Playerr (the "Radarr of games", upstream .NET binary): `nix build .#playerr`.
+        playerr = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/playerr/package.nix {};
         # Presence service (Rust): `nix build .#presence` without evaluating the NixOS conf.
         presence = nixpkgs.legacyPackages.x86_64-linux.callPackage ./services/presence/package.nix {};
         # Sablier (Go, on-demand start / idle stop): `nix build .#sablier`.
