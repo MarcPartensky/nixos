@@ -10,15 +10,60 @@
   #   "API Error: 400 Claude Code 2.1.223 does not support this model;
   #    version 2.1.280 or newer is required."
   # Fable 5.2 (claude-fable-5-2) only appears in the CLI selector from 2.1.321
-  # (upstream CHANGELOG), hence the 2.1.325 pin: without it the provider
-  # claude-subscription-directsdk cannot offer the model, whatever its config.
+  # (upstream CHANGELOG), and Opus 5.6 / Sonnet 5.6 need 2.1.354, hence the
+  # 2.1.357 pin: without it the provider claude-subscription-directsdk cannot
+  # offer these models, whatever its config.
   # The nixpkgs package takes its manifest (version + per-platform checksums)
-  # as an argument: we pass it the one published by Anthropic for the stable channel
-  # (https://downloads.claude.ai/claude-code-releases/2.1.325/manifest.json),
-  # copied as-is into ./claude-code-manifest.json. Update = recopy the
-  # manifest of a newer version, nothing else.
+  # as an argument, read from ./claude-code-manifest.json. The 2.1.357 one was
+  # computed on 23/12/2026 from the binaries Anthropic publishes on npm
+  # (@anthropic-ai/claude-code-<platform>): same method checked on 2.1.325,
+  # identical checksums to the official manifest. Update = recopy
+  # https://downloads.claude.ai/claude-code-releases/<version>/manifest.json.
   claudeCode = pkgs.claude-code.override {
     manifest = lib.importJSON ./claude-code-manifest.json;
+  };
+
+  # --- Claude subscription provider (DirectSDK plugin) ---------------------
+  # Runs Hermes turns on marc's Claude plan through the UNMODIFIED official
+  # `claude` binary: the plugin never reads the login itself. It used to be
+  # installed by hand (`hermes plugins install`), so its version lived only on
+  # tower's disk. Pinned here at v0.5.10, the revision reviewed in the Hermes
+  # plugin catalog (plugin-catalog/claude-subscription-directsdk.yaml).
+  # Update = new rev + hash, together with the claude-code pin above when the
+  # plugin's README asks for a newer CLI.
+  claudeProvider = "claude-subscription-directsdk-experimental";
+  claudeDirectSdkPlugin = let
+    src = pkgs.fetchFromGitHub {
+      owner = "NousResearch";
+      repo = "hermes-official-plugins";
+      rev = "4ee5f2e99f354acd93753763439c268fa40af808";
+      hash = "sha256-5Z3M3J7+ezgDi/l+SCDN5kHE24X4MlECI+jsx3omR4U=";
+    };
+  in
+    pkgs.runCommandLocal "claude-subscription-directsdk" {} ''
+      cp -r ${src}/claude-subscription-directsdk $out
+      grep -q '^name: ${claudeProvider}$' $out/plugin.yaml
+    '';
+
+  # Default model: Muse Ember, or the Claude plan (services.hermes.claudeByDefault).
+  # Both sets declare the SAME keys on purpose: the activation deep-merges into
+  # config.yaml and never drops a key, so one missing here would keep the value
+  # of the other mode (a stale base_url sends the turn to the wrong provider).
+  museModel = {
+    provider = "openrouter";
+    default = "meta/muse-ember-1.1";
+    base_url = "https://openrouter.ai/api/v1";
+    api_mode = "codex_responses";
+    context_length = 1048576;
+    supports_vision = true;
+  };
+  claudeModel = {
+    provider = claudeProvider;
+    default = "claude-sonnet-5-6[1m]";
+    base_url = "process://${claudeProvider}";
+    api_mode = "chat_completions";
+    context_length = 1000000;
+    supports_vision = true;
   };
 
   # MCP Pangolin: no more package here. The server is mounted by
@@ -238,6 +283,15 @@ in {
     type = lib.types.bool;
     default = true;
     description = "Launch the hermes-agent gateway (chat) on this host.";
+  };
+
+  # Option: open every new session on the Claude plan instead of Muse Ember.
+  # Off by default: unpinned crons and sub-agents would draw on the same plan
+  # limits as marc's own Claude chats. On, Muse becomes the first fallback.
+  options.services.hermes.claudeByDefault = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = "Use the Claude subscription (DirectSDK plugin) as the default model.";
   };
 
   # CPUs reserved EXCLUSIVELY for hermes.slice (cgroup v2 root partition).
@@ -487,6 +541,18 @@ in {
       # sealed nix venv -> mem0 deps (mem0ai) installed at runtime in a durable target
       environment.HERMES_LAZY_INSTALL_TARGET = "/var/lib/hermes/.hermes/lazy-python";
 
+      # --- Claude subscription: one binary for EVERY Hermes process ---
+      # The unit PATH (extraPackages below) only covers hermes-agent and
+      # hermes-backend. hermes-mobile-serve (phone, ai.marcpartensky.com) has a
+      # bare systemd PATH, where the plugin answers "Claude Code is not
+      # installed". These variables land in $HERMES_HOME/.env, which every
+      # Hermes process of this home reads: gateway, mobile, webapp, desktop, CLI.
+      # Stable path rather than a store path: a server that is not restarted by
+      # a switch keeps a valid binary even after a garbage collection.
+      environment.CLAUDE_SUBSCRIPTION_DIRECTSDK_COMMAND = "/run/current-system/sw/bin/claude";
+      # The binary is owned by Nix: stops the plugin from running `claude update`.
+      environment.DISABLE_AUTOUPDATER = "1";
+
       # --- Matrix: @hermes bot (Element + mautrix bridges) ---
       # Local listener, NOT the public URL: the detour through the public
       # edge adds 503/504 windows that silently drop megolm key shares
@@ -576,10 +642,11 @@ in {
       #   dies with agent_init_failed ("The 'anthropic' package is required for the
       #   Anthropic provider"). The lines WITH [1m] go through the
       #   claude-subscription-directsdk provider (CLI `claude`) and do not need it.
-      #   Auth of this native provider: no API key, agent/anthropic_credentials.py
-      #   takes the subscription OAuth from ~/.claude/.credentials.json (refresh and
-      #   rewrite handled by Hermes) or a Hermes grant
-      #   (hermes auth add anthropic --type oauth).
+      #   Auth of this native provider: an API key only. It used to borrow the
+      #   subscription OAuth from ~/.claude/.credentials.json and call the API
+      #   itself, which Anthropic does not allow for a third-party client: turned
+      #   off by settings.auth.adopt_external_logins below. The group stays
+      #   because dropping it would rebuild the sealed venv for nothing.
       extraDependencyGroups = ["matrix" "edge-tts" "stt-whisper" "anthropic"];
 
       # claude-code CLI on the service PATH: required by the official
@@ -604,6 +671,20 @@ in {
       #   default = "anthropic/claude-sonnet-4";
       # };
       settings = {
+        # --- Claude subscription, the clean way ---
+        # adopt_external_logins = false: Hermes no longer picks up the Claude Code
+        # (or Codex CLI) login by itself, so the native `anthropic` provider can
+        # not send the plan's token to the API. The DirectSDK plugin is not
+        # affected: it runs `claude`, which reads its own login.
+        auth.adopt_external_logins = false;
+        plugins.entries.${claudeProvider}.settings = {
+          # Never paid extra usage: once the plan window is used up, the request
+          # is refused and fallback_providers serve the turn.
+          extra_usage = "stop";
+          # ~250 MB per process, and all of them share one Pro window.
+          max_concurrent = 2;
+        };
+
         # --- Persistent memory limits ---
         # Memory (MEMORY.md, injected on EVERY turn) is capped by default
         # at 2200 chars (~800 tokens) and the user profile (USER.md) at 1375.
@@ -998,14 +1079,11 @@ in {
         # `codex_responses` (/v1/responses) is what activates Muse's prompt
         # caching -- the same two calls in chat_completions report 0 cached
         # tokens.
-        model = {
-          provider = "openrouter";
-          default = "meta/muse-ember-1.1";
-          base_url = "https://openrouter.ai/api/v1";
-          api_mode = "codex_responses";
-          context_length = 1048576;
-          supports_vision = true;
-        };
+        # The values live in museModel (let block), next to their Claude twin.
+        model =
+          if config.services.hermes.claudeByDefault
+          then claudeModel
+          else museModel;
 
         # --- Fallback chain: Meta direct, then DeepSeek direct, then Nemotron ---
         # The primary is an aggregator route, so the chain must NOT depend on
@@ -1015,7 +1093,12 @@ in {
         # (independent lab, its own quota), entry 3 keeps the big Nemotron
         # route. The former OpenRouter DeepSeek entry was dropped: under an
         # OpenRouter primary it was the same dependency twice.
-        fallback_providers = [
+        # claudeByDefault: Muse on OpenRouter (the usual primary) comes first.
+        fallback_providers = lib.optional config.services.hermes.claudeByDefault {
+          provider = museModel.provider;
+          model = museModel.default;
+          inherit (museModel) base_url api_mode context_length supports_vision;
+        } ++ [
           {
             provider = "meta-ai";
             model = "muse-ember-1.1";
@@ -1169,6 +1252,10 @@ in {
             "deepseek-v4-pro" = "max";
             "nvidia/nemotron-3-ultra-550b-a55b" = "max";
             "nemotron-3-ultra" = "max";
+            "claude-opus-5-6[1m]" = "max";
+            "claude-opus-5-6" = "max";
+            "claude-sonnet-5-6[1m]" = "high";
+            "claude-sonnet-5-6" = "high";
             "claude-opus-5-5[1m]" = "max";
             "claude-opus-5-5" = "max";
             "claude-opus-5[1m]" = "max";
@@ -1434,6 +1521,9 @@ in {
       # the marc user. The usual launch (`sudo su -l hermes hermes
       # chat`) clears this env -> plugin inert but with no side effect.
       extraPlugins = [
+        # Claude plan provider, see the let block.
+        claudeDirectSdkPlugin
+
         (pkgs.runCommandLocal "herdr-agent-state" {} ''
           mkdir -p $out
           cp ${./plugins/herdr-agent-state/plugin.yaml} $out/plugin.yaml
@@ -2350,6 +2440,29 @@ in {
         /var/lib/hermes/.hermes/skins/claude-code.yaml
     '';
 
+    # DirectSDK plugin: retire the copies installed by hand, then share the Nix
+    # one with the secondary profiles (discord-bridge...), which only scan their
+    # OWN plugins/ directory. A hand-installed copy is moved to backups/, never
+    # deleted: two copies would register the same provider twice, and the old one
+    # would come back as soon as the Nix entry is removed.
+    system.activationScripts."hermes-claude-plugin" = lib.stringAfter [ "hermes-agent-setup" ] ''
+      home=/var/lib/hermes/.hermes
+      for d in "$home"/plugins/* "$home"/plugins/model-providers/* "$home"/profiles/*/plugins/*; do
+        [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/plugin.yaml" ] || continue
+        ${pkgs.gnugrep}/bin/grep -q '^name: *${claudeProvider} *$' "$d/plugin.yaml" || continue
+        dest="$home/backups/claude-directsdk-$(${pkgs.coreutils}/bin/date +%s%N)"
+        ${pkgs.coreutils}/bin/install -d -m 0750 -o hermes -g hermes "$home/backups"
+        ${pkgs.coreutils}/bin/mv "$d" "$dest"
+        echo "hermes: hand-installed Claude plugin moved from $d to $dest"
+      done
+      for p in "$home"/profiles/*/; do
+        [ -d "$p" ] || continue
+        [ -d "$p/plugins" ] || ${pkgs.coreutils}/bin/install -d -m 0750 -o hermes -g hermes "$p/plugins"
+        ${pkgs.coreutils}/bin/ln -sfn ${claudeDirectSdkPlugin} "$p/plugins/nix-managed-claude-subscription-directsdk"
+        ${pkgs.coreutils}/bin/chown -h hermes:hermes "$p/plugins/nix-managed-claude-subscription-directsdk"
+      done
+    '';
+
     # Pinned models, declared here instead of clicked in the picker: the
     # desktop app keeps its favourites in $HERMES_HOME/ui-preferences.json,
     # under `hermes.desktop.favorite-models` (a list of "provider::model").
@@ -2359,7 +2472,7 @@ in {
     # switch would repaint the desktop for nothing.
     system.activationScripts."hermes-model-pins" = ''
       f=/var/lib/hermes/.hermes/ui-preferences.json
-      pins='["custom:nanogpt::deepseek/deepseek-v4.1-flash","custom:nanogpt::openai/gpt-6.1-terra","custom:nanogpt::meta/muse-ember"]'
+      pins='["custom:nanogpt::deepseek/deepseek-v4.1-flash","custom:nanogpt::openai/gpt-6.1-terra","custom:nanogpt::meta/muse-ember","${claudeProvider}::claude-sonnet-5-6[1m]","${claudeProvider}::claude-opus-5-6[1m]","${claudeProvider}::claude-haiku-5-5[1m]"]'
       if [ -f "$f" ]; then
         jq_bin=${pkgs.jq}/bin/jq
         # The app stores every value as a STRING (arrays are JSON-encoded),
