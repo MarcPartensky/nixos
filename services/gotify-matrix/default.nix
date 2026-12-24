@@ -182,6 +182,9 @@
           fi
           echo "gotify-pont: $res \"$name\": existing token REFUSED, recreating"
         else
+          # The owner may have been missing or changed when the file was written.
+          chown "$owner:" "$out" 2>/dev/null \
+            || echo "gotify-pont: WARNING cannot chown $out to $owner (user missing?)" >&2
           echo "gotify-pont: $res \"$name\": existing token reused ($out)"
           return 0
         fi
@@ -203,7 +206,8 @@
         exit 0
       fi
       printf '%s' "$token" > "$out"
-      if ! chown "$owner:$owner" "$out" 2>/dev/null; then
+      # "owner:" is the login group: marc has no group of that name.
+      if ! chown "$owner:" "$out" 2>/dev/null; then
         echo "gotify-pont: WARNING cannot chown $out to $owner (user missing?), token left for root" >&2
         chmod 0400 "$out"
         return 0
