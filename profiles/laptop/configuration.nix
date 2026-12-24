@@ -37,6 +37,21 @@
     # core at idle). The E2EE store (~/.config/Element) has to be carried over
     # explicitly: a fresh login asks for the recovery phrase.
     ../../modules/nixos/element-desktop
+    # Claude Desktop (official Linux .deb, repacked): the consumer Claude
+    # app, findable as "Claude" in the launcher like on macOS. See module.
+    ../../modules/nixos/claude-desktop
+    # capi desktop: one window over https://capi.intra.marcpartensky.com, the
+    # tailnet twin (no Pangolin SSO hop, no browser tab). GTK + system
+    # WebKitGTK, no Electron bundle, no compile. See the module.
+    ../../modules/nixos/capi-desktop
+    # Claude Desktop (official Linux .deb, repacked): the consumer Claude
+    # app, findable as "Claude" in the launcher like on macOS. See module.
+    ../../modules/nixos/claude-desktop
+    # Fractal: native Rust Matrix client (GTK4 + matrix-rust-sdk), the Linux
+    # counterpart of Mactrix. Cached binary from nixpkgs, no compile. See the
+    # module for why not Tesseract/Robrix/Lightning (no nixpkgs package, and
+    # the homeserver has no sliding sync endpoint).
+    ../../modules/nixos/fractal
     # hermes may run `home-manager switch --flake ...#marc@laptop` as marc: the
     # desktop profile (niri, Hermes Desktop) is deployed by the agent itself.
     ../../modules/nixos/hermes-marc-home
@@ -100,6 +115,12 @@
     # qemu as hermes must open the laptop radio for the guest passthrough
     # (8087:0aaa): udev 0666 + a oneshot service, same shape as the deck.
     ./bt-passthrough.nix
+    # `winvm-hfp`: the same guest with its sound wired to tower (datap).
+    ./winvm-hfp.nix
+    # VS Code + harness extensions (Claude Code, Codex) system-wide: marc's
+    # home is standalone here, so the editor itself is installed by the
+    # system profile like the browser above.
+    ../../modules/nixos/vscode
   ];
 
   services.winvm = {
@@ -139,6 +160,11 @@
       # and nothing else, password-less (key-only).
       shellUser = "marc";
       shellUserKeys = [
+      # One key per main machine of the tailnet, so `ssh deck-win`
+      # (modules/home/ssh) works the same from laptop, tower, deck and Mac.
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBImkzZ1B3q4xKNacgTfEo4hxnWUFgKvCS3R6TaWt2+b marc@laptop"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkrh5qlOm1ywCaAHzZujK9G4S5ivoUt0lmqU1j+ktUb marc@tower"
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDdrAhHKojj73YJSq4J9rCi2EgaYV+aW5undhH50p45p marc@deck"
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower hermes@tower winvm"
       ];
@@ -380,6 +406,29 @@
     device = "/dev/disk/by-uuid/EFFF-FBB3";
     fsType = "exfat";
     options = [ "nofail" "x-systemd.device-timeout=10" "uid=1000" "gid=100" "umask=000" ];
+  };
+
+  # Second partition of the same USB SSD (created in the unallocated space of
+  # the exfat disk): ext4 for Steam/Proton games, which need symlinks and
+  # exec bits exfat cannot provide. Same udiskie race as /mnt/ssd above, hence
+  # the matching release unit.
+  fileSystems."/mnt/games" = {
+    device = "/dev/disk/by-uuid/6613a41c-ac3e-480b-86da-8d8e40b3cd1c";
+    fsType = "ext4";
+    options = ["nofail" "x-systemd.device-timeout=10"];
+  };
+
+  systemd.services.games-release-udiskie = {
+    description = "Release the udiskie mount of the games partition before mnt-games.mount";
+    wantedBy = ["multi-user.target"];
+    wants = ["mnt-games.mount"];
+    before = ["mnt-games.mount"];
+    unitConfig.ConditionPathIsMountPoint = "/run/media/marc/games";
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.util-linux}/bin/umount -l /run/media/marc/games";
+    };
   };
 
   systemd.services.ssd-release-udiskie = {
