@@ -105,4 +105,3 @@ in
 {
   environment.systemPackages = [ claudeDesktop ];
 }
-
