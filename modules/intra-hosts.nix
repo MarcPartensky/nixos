@@ -77,6 +77,9 @@
   # separate `matrix` name below. Public door: chat.marcpartensky.com, no SSO
   # (the Matrix login is the auth, see services/cinny).
   chat = "http://127.0.0.1:8094";
+  # CS 1.6 control page (HLDS behind the Sablier door). The game itself is
+  # UDP 27015 on the tailnet, never through this name.
+  cs16 = "http://127.0.0.1:9199";                      # CS 1.6 (services/cs16)
   cv = "http://127.0.0.1:8098";                      # reactive-resume
   dash = "http://127.0.0.1:9121";                    # hermes-dashboard
   dioxus = "http://127.0.0.1:8888";                  # dioxus front
@@ -171,10 +174,19 @@
   # tile therefore points at this twin, which serves the same UI with no login
   # hop, on the tailnet only.
   proc = "http://127.0.0.1:61208";
-  radarr = "http://127.0.0.1:8086";                
+  radarr = "http://127.0.0.1:8086";
+  # Playerr (services/playerr): the "Radarr of games". Public door is the
+  # Pangolin SSO on playerr.marcpartensky.com; this twin is the loopback
+  # name (no login in the app itself, so mesh-only like the other *arr).
+  playerr = "http://127.0.0.1:8090";
   # RentScout (services/rentscout). Public door is behind the Pangolin SSO.
   rentscout = "http://127.0.0.1:8795";
   s = "http://127.0.0.1:8097";                       # shlink (liens courts)
+  # Firefox Sync storage (services/syncserver): the documented public name
+  # and the intranet twin both go through the Sablier front (9080), which
+  # wakes the syncserver pod; the entry exists so the door has routers to
+  # attach to. sync.intra.marcpartensky.com answers as well.
+  sync = "http://127.0.0.1:9080";
   shlink = "http://127.0.0.1:8100";                  # shlink web client
   sonarr = "http://127.0.0.1:8006";                
   terminal = "http://127.0.0.1:9122";                # hermes terminal

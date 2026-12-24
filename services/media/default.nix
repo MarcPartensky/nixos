@@ -55,11 +55,11 @@ in {
       # The tree is also created here: on the first boot, systemd-tmpfiles
       # runs before the dataset is mounted and its folders would be masked.
       ${pkgs.coreutils}/bin/install -d -o root -g media -m 2755 ${mediaRoot}
-      for d in movies tvshows music books; do
+      for d in movies tvshows music books games; do
         ${pkgs.coreutils}/bin/install -d -o root -g media -m 2775 "${mediaRoot}/$d"
       done
       ${pkgs.coreutils}/bin/install -d -o root -g media -m 2770 ${mediaRoot}/downloads
-      for d in radarr sonarr readarr incomplete; do
+      for d in radarr sonarr readarr playerr incomplete; do
         ${pkgs.coreutils}/bin/install -d -o root -g media -m 2770 "${mediaRoot}/downloads/$d"
       done
     '';
@@ -73,7 +73,7 @@ in {
   # in-progress torrents do not need to be readable by everyone.
   systemd.tmpfiles.rules =
     [ "d ${mediaRoot} 2755 root media -" ]
-    ++ map (d: "d ${mediaRoot}/${d} 2775 root media -") [ "movies" "tvshows" "music" "books" ]
+    ++ map (d: "d ${mediaRoot}/${d} 2775 root media -") [ "movies" "tvshows" "music" "books" "games" ]
     ++ [ "d ${mediaRoot}/downloads 2770 root media -" ]
-    ++ map (d: "d ${mediaRoot}/downloads/${d} 2770 root media -") [ "radarr" "sonarr" "readarr" "incomplete" ];
+    ++ map (d: "d ${mediaRoot}/downloads/${d} 2770 root media -") [ "radarr" "sonarr" "readarr" "playerr" "incomplete" ];
 }
