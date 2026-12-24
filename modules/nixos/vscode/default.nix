@@ -6,18 +6,21 @@
 # `nixos-rebuild switch` never reaches it, same reasoning as the system-wide
 # Chromium and Supersonic in profiles/laptop/configuration.nix.
 #
-# Extensions are PINNED VSIX files under ./vscode-extensions/, built with
-# buildVscodeExtension. They are not fetched from the marketplace at build
-# time: the pinned files are the ones that were downloaded and hash-checked
-# (SRI below), so the build is reproducible and offline once the files are
-# in the repo. To bump one: download the new VSIX, drop it in, update the
-# file name + version + hash here.
+# Extensions are PINNED VSIX downloads, built with buildVscodeExtension.
+# The VSIX files are NOT in the repo: two of them exceed GitHub's 100 MB
+# file limit (anthropic 176 MB, openai 447 MB), so each one is a fetchurl
+# to its versioned Marketplace URL, pinned by SRI hash. The build is
+# reproducible: the hash is checked against the fixed output, so the
+# fetched bytes are exactly the pinned ones; only the download itself
+# needs the network (once, then the store keeps it). To bump one:
+# update version + hash here (`nix hash file --type sha256 --sri <vsix>`
+# on the new download must match).
 #
 #   anthropic.claude-code   2.1.356 (bundled claude binary; the system
 #                           claude 2.1.325 from services/hermes stays the
 #                           CLI of record, the extension needs no wiring)
 #   openai.chatgpt          26.51218.42203 linux-x64 (the Codex extension;
-#                           linux-x64 VSIX from Open VSX, hash-pinned.
+#                           the Marketplace linux-x64 VSIX, hash-pinned.
 #                           Wired to the system codex CLI via
 #                           chatgpt.cliExecutable in the settings below,
 #                           so the extension and `codex` in a terminal
@@ -36,14 +39,16 @@
   pkgs,
   ...
 }: let
-  # One pinned VSIX -> extension derivation. `src` is a fetchurl by
-  # file://-less local path: the VSIX lives in the repo, so it is copied
-  # into the store as a fixed-output fetch pinned by SRI hash.
+  # One pinned VSIX -> extension derivation. `src` is a fetchurl to the
+  # versioned Marketplace URL, pinned by SRI hash: the fetched bytes are
+  # the pinned ones (fixed-output derivation), only the download needs
+  # the network. The two big agent extensions (anthropic 176 MB,
+  # openai 447 MB) cannot live in the repo: GitHub rejects files over
+  # 100 MB (the repo is mirrored on GitHub, Codeberg and GitLab).
   extFromVsix = {
     publisher,
     name,
     version,
-    file,
     hash,
   }:
     pkgs.vscode-utils.buildVscodeExtension {
@@ -53,9 +58,9 @@
       vscodeExtPublisher = publisher;
       vscodeExtName = name;
       vscodeExtUniqueId = "${publisher}.${name}";
-      version = version;
+      inherit version;
       src = pkgs.fetchurl {
-        url = "file://${./vscode-extensions}/${file}";
+        url = "https://marketplace.visualstudio.com/_apis/public/gallery/publishers/${publisher}/vsextensions/${name}/${version}/vspackage";
         inherit hash;
       };
     };
@@ -65,14 +70,12 @@
       publisher = "Anthropic";
       name = "claude-code";
       version = "2.1.356";
-      file = "anthropic.claude-code-2.1.356.vsix";
       hash = "sha256-XtzI7uyixcUp9rYB6xivq583YdpNvoJj6fecDmVuBkU=";
     })
     (extFromVsix {
       publisher = "openai";
       name = "chatgpt";
       version = "26.51218.42203";
-      file = "openai.chatgpt-26.51218.42203-linux-x64.vsix";
       hash = "sha256-FZykBj/ViSi1DYTU1OXCPH5gzYlPPC9WMoOhAsVX+go=";
     })
     pkgs.vscode-extensions.catppuccin.catppuccin-vsc
@@ -81,14 +84,12 @@
       publisher = "EditorConfig";
       name = "EditorConfig";
       version = "0.18.2";
-      file = "editorconfig.editorconfig-0.18.2.vsix";
       hash = "sha256-y8A3D/IEvBbYSj7mgwU2/AQ1WFb6DolasGThoDz8uEo=";
     })
     (extFromVsix {
       publisher = "jnoortheen";
       name = "nix-ide";
       version = "0.5.13";
-      file = "jnoortheen.nix-ide-0.5.13.vsix";
       hash = "sha256-5Jp4slwIFUmbusTZlOw8tDXLEznkVXS7bzZxmRoitY0=";
     })
     pkgs.vscode-extensions.rust-lang.rust-analyzer
@@ -108,7 +109,7 @@
     "workbench.preferredDarkColorTheme" = "Catppuccin Mocha";
     "editor.fontFamily" = "JetBrains Mono, monospace";
     "editor.formatOnSave" = false;
-    "files.eol" = "\n";
+    "files.eol" = "\\n";
     "chatgpt.cliExecutable" = "${pkgs.codex}/bin/codex";
     "nix.serverPath" = "${pkgs.nixd}/bin/nixd";
     "rust-analyzer.server.path" = "${pkgs.rust-analyzer}/bin/rust-analyzer";
