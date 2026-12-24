@@ -1521,9 +1521,6 @@ in {
       # the marc user. The usual launch (`sudo su -l hermes hermes
       # chat`) clears this env -> plugin inert but with no side effect.
       extraPlugins = [
-        # Claude plan provider, see the let block.
-        claudeDirectSdkPlugin
-
         (pkgs.runCommandLocal "herdr-agent-state" {} ''
           mkdir -p $out
           cp ${./plugins/herdr-agent-state/plugin.yaml} $out/plugin.yaml
@@ -2440,26 +2437,42 @@ in {
         /var/lib/hermes/.hermes/skins/claude-code.yaml
     '';
 
-    # DirectSDK plugin: retire the copies installed by hand, then share the Nix
-    # one with the secondary profiles (discord-bridge...), which only scan their
-    # OWN plugins/ directory. A hand-installed copy is moved to backups/, never
-    # deleted: two copies would register the same provider twice, and the old one
-    # would come back as soon as the Nix entry is removed.
+    # DirectSDK plugin: installed as a WRITABLE copy, not through `extraPlugins`.
+    # Hermes stages every provider plugin with copytree + rename
+    # (providers/plugin_reload.py, _snapshot), and renaming a directory needs
+    # write access to it: a store path is 0555, so the gateway logged "Could not
+    # stage provider plugin ... Permission denied" (24/12/2026) and never loaded it.
+    # The secondary profiles (discord-bridge...) only scan their OWN plugins/
+    # directory, hence one copy each. `.nix-source` marks our copies: anything
+    # else carrying the provider's name was installed by hand and is moved to
+    # backups/, never deleted (two copies would register the provider twice).
     system.activationScripts."hermes-claude-plugin" = lib.stringAfter [ "hermes-agent-setup" ] ''
       home=/var/lib/hermes/.hermes
+      src=${claudeDirectSdkPlugin}
       for d in "$home"/plugins/* "$home"/plugins/model-providers/* "$home"/profiles/*/plugins/*; do
-        [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/plugin.yaml" ] || continue
+        [ -d "$d" ] && [ ! -L "$d" ] && [ ! -e "$d/.nix-source" ] && [ -f "$d/plugin.yaml" ] || continue
         ${pkgs.gnugrep}/bin/grep -q '^name: *${claudeProvider} *$' "$d/plugin.yaml" || continue
         dest="$home/backups/claude-directsdk-$(${pkgs.coreutils}/bin/date +%s%N)"
         ${pkgs.coreutils}/bin/install -d -m 0750 -o hermes -g hermes "$home/backups"
         ${pkgs.coreutils}/bin/mv "$d" "$dest"
         echo "hermes: hand-installed Claude plugin moved from $d to $dest"
       done
-      for p in "$home"/profiles/*/; do
+      for p in "$home" "$home"/profiles/*/; do
         [ -d "$p" ] || continue
+        p="''${p%/}"
         [ -d "$p/plugins" ] || ${pkgs.coreutils}/bin/install -d -m 0750 -o hermes -g hermes "$p/plugins"
-        ${pkgs.coreutils}/bin/ln -sfn ${claudeDirectSdkPlugin} "$p/plugins/nix-managed-claude-subscription-directsdk"
-        ${pkgs.coreutils}/bin/chown -h hermes:hermes "$p/plugins/nix-managed-claude-subscription-directsdk"
+        old="$p/plugins/nix-managed-claude-subscription-directsdk"
+        [ ! -L "$old" ] || ${pkgs.coreutils}/bin/rm -f "$old"
+        dst="$p/plugins/claude-subscription-directsdk"
+        [ "$(${pkgs.coreutils}/bin/cat "$dst/.nix-source" 2>/dev/null)" != "$src" ] || continue
+        new="$home/.claude-directsdk.new"
+        ${pkgs.coreutils}/bin/rm -rf "$new"
+        ${pkgs.coreutils}/bin/cp -r --no-preserve=mode,ownership --preserve=timestamps "$src" "$new"
+        echo "$src" > "$new/.nix-source"
+        ${pkgs.coreutils}/bin/chmod -R u=rwX,g=rX,o= "$new"
+        ${pkgs.coreutils}/bin/chown -R hermes:hermes "$new"
+        ${pkgs.coreutils}/bin/rm -rf "$dst"
+        ${pkgs.coreutils}/bin/mv "$new" "$dst"
       done
     '';
 
