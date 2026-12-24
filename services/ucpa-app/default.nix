@@ -1,7 +1,7 @@
 # services/ucpa-app: UCPA stays search interface.
 #
 # Chain: Pangolin (ucpa.marcpartensky.com, public, no SSO) -> newt (site tower)
-#          -> 127.0.0.1:9175 (this service).
+#          -> 127.0.0.1:9175 (k3s pod `ucpa`).
 # From the tailnet, the direct URL is http://100.64.0.3:9175 (no SSO).
 #
 # Why a home-made page: ucpa.com hides prices behind a date
@@ -10,24 +10,14 @@
 # transport. Here the catalog is swept once, all sessions dated with
 # price and seats, and filtering happens in the browser (no round-trip).
 #
-# No data of its own: everything comes from UCPA's public API via the SAME
-# client as the MCP server (mcp/modules/ucpa.py, imported by path). A single
-# piece of code talks to UCPA in the repo, so a single place to fix when the
-# site moves.
-#
-# The catalog is cached on disk per date window (3 h) and
-# rebuilt in the background: a request never stays 70 s on a
-# sweep. First startup = an immediate rebuild.
-#
-# The code is not packaged here: it lives in its own repository
-# (/home/marc/git/ucpa) and is deployed to /var/lib/hermes/ucpa-prod/app by
-# `just deploy` (rsync + restart). This module only declares the unit, the
-# state directory and the Pangolin route, so iterating on the app never needs
-# a rebuild.
+# The app is not packaged here: it lives in its own repository
+# (/home/marc/git/ucpa), a Rust binary built on the laptop and run in a k3s pod
+# by `just deploy`. This module only declares what the pod relies on: the
+# Postgres database, the state directory and the Pangolin route, so iterating on
+# the app never needs a rebuild.
 {
   config,
   lib,
-  pkgs,
   ...
 }: let
   cfg = config.services.ucpaApp;
@@ -64,72 +54,16 @@ in {
       }
     ];
 
-    systemd.services.ucpa-app = {
-      description = "UCPA stays browser + group week vote (ski/snowboard)";
-      wantedBy = ["multi-user.target"];
-      after = ["network-online.target"];
-      wants = ["network-online.target"];
-
-      serviceConfig = {
-        Type = "simple";
-        # Runs as hermes: it thus shares the MCP server's disk cache
-        # (~/.local/state/ucpa-mcp/cache), so one sweep serves both.
-        User = "hermes";
-        Group = "hermes";
-        Environment = [
-          "UCPA_APP_HOST=127.0.0.1"
-          "UCPA_APP_PORT=${toString port}"
-          "UCPA_APP_STATE=${stateDir}"
-          "UCPA_APP_INDEX=${appDir}/index.html"
-          "UCPA_VOTE_HTML=${appDir}/vote.html"
-          "UCPA_VOTE_DB=${stateDir}/vote.db"
-          "UCPA_VOTE_USERS=${stateDir}/users.json"
-          # One group = one ranking. The owner is marc, proved by Zitadel
-          # (OIDC, public client + PKCE) or by the secret admin link whose
-          # token lives in ${stateDir}/admin-token.
-          "UCPA_VOTE_GROUP=ucpa-fevrier"
-          "UCPA_VOTE_OWNER=marc"
-          "UCPA_ADMIN_TOKEN=${stateDir}/admin-token"
-          "UCPA_OIDC_ISSUER=https://auth.marcpartensky.com"
-          "UCPA_OIDC_CLIENT_ID=402507775885771052"
-          "UCPA_OIDC_REDIRECT=https://ucpa.marcpartensky.com/api/vote/auth/oidc/callback"
-          "UCPA_OIDC_ALLOW=314403750725353478,marc@marcpartensky.com"
-          "UCPA_VOTE_FROM=2027-02-01"
-          "UCPA_VOTE_TO=2027-03-31"
-          "UCPA_MODULE=${appDir}/ucpa.py"
-        ];
-        ExecStart = "${pkgs.python3}/bin/python3 ${appDir}/server.py";
-        WorkingDirectory = appDir;
-        Restart = "always";
-        RestartSec = 5;
-        # The first sweep takes ~70 s; we give it some margin.
-        TimeoutStartSec = 120;
-
-        NoNewPrivileges = true;
-        ProtectSystem = "strict";
-        ProtectHome = false; # the MCP client cache lives in ~hermes
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        LockPersonality = true;
-        CapabilityBoundingSet = "";
-        AmbientCapabilities = "";
-        RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
-        ReadWritePaths = [stateDir];
-      };
-    };
+    # No unit here: the server is a Rust binary in the k3s pod `ucpa`
+    # (backend/deploy/prod-pod.yaml in the app repo), started by `just deploy`.
+    # The Python unit that used to hold the port is gone since 24/12/2026.
 
     systemd.tmpfiles.rules = [
-      "d ${appDir} 0755 hermes hermes -"
+      # Group-writable, so `just deploy` works as marc or hermes without root.
+      "d ${appDir} 2775 hermes dev -"
       "d ${stateDir} 0750 hermes hermes -"
-      # Until this file exists the app is served by hermes' systemd --user unit
-      # (deploy/ucpa-app.service in the ucpa repo). Creating it here makes that
-      # unit step aside, so the two never fight for port 9175.
+      # Hermes' old systemd --user unit steps aside as long as this file exists,
+      # so it never fights the pod for port 9175.
       "f /var/lib/hermes/ucpa-prod/system-unit-owns-port 0644 root root -"
     ];
 
