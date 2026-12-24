@@ -6,6 +6,10 @@
   security.rtkit.enable = true;
   hardware.bluetooth.enable = true; # enables support for Bluetooth
   hardware.bluetooth.powerOnBoot = true; # powers up the default Bluetooth controller on boot
+  # BlueZ 5.86 active son propre client mains libres des que Experimental=true. Il
+  # repond aux AT a la place de WirePlumber, puis personne ne prend l'audio : le
+  # noyau refuse alors chaque appel vocal entrant (mesure du 22/12/2026).
+  hardware.bluetooth.disabledPlugins = [ "hfp" ];
   hardware.bluetooth.settings = {
     General = {
       # "dual" = BR/EDR + LE. LE is required for Bluetooth LE HID keyboards
