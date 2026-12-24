@@ -133,6 +133,8 @@ in
       #   wikijs_cmp          Wiki.js 3 image fails every query once ssl: true
       #   capybara            k3s pod (Rust, tokio-postgres NoTls), leaderboard only
       #   deckbridge          k3s pod (Rust, tokio-postgres NoTls), Deck <-> kanban
+      #   syncserver          k3s pod (syncstorage-rs, Diesel rejects ssl* DSN
+      #                      params), tokenserver+storage, own database
       # reactive-resume keeps its own `host` rule further up the file (its DSN
       # carries no sslmode, so it is cleartext too) and is the fifth exception.
       # Everything else on 127.0.0.1 must negotiate TLS or be refused. Sockets
@@ -151,6 +153,10 @@ in
       # and reaches Postgres on 127.0.0.1 with no password, like the other pods.
       host  personal_vault personal_vault 127.0.0.1/32 trust
       host  personal_vault personal_vault ::1/128 trust
+      # syncserver (services/syncserver): k3s pod with hostNetwork, the Rust
+      # driver rejects ssl* DSN parameters, so loopback cleartext trust like
+      # the other NoTls pods. The role password stays set (scram-ready).
+      host  syncserver syncserver 127.0.0.1/32 trust
       hostssl all all 127.0.0.1/32 trust
       hostssl all all ::1/128 trust
 
