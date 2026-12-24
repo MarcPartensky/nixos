@@ -53,20 +53,26 @@
     ../../modules/home/pgcli
     ../../modules/home/gpg
     ../../modules/home/wofi
+    ../../modules/home/walker
     ../../modules/home/dconf
     ../../modules/home/marcbar
-    ../../modules/home/mako
+    ../../modules/home/swaync
     ../../modules/home/gammastep
     ../../modules/home/udiskie
     ../../modules/home/kodi
     ../../modules/home/mpv
     ../../modules/home/zen-browser
     ../../modules/home/supersonic
+    # Prism Launcher (Minecraft 1.21.11): seeded instance + Java path kept
+    # on the pinned jre across nixpkgs updates (modules/home/prism-launcher).
+    ../../modules/home/prism-launcher
 
     # Applications on tower's niri session: the Electron shell of Hermes and the
     # thClaws window on its served instance. Enabled by hostName below.
     ../../modules/home/hermes-desktop
     ../../modules/home/thclaws
+    # Thunderbird (Stalwart mail): enabled on the laptop only below.
+    ../../modules/home/thunderbird
 
     # Ungoogled-Chromium driven over CDP by Hermes (the Zen prefs ported:
     # policies, addons, Catppuccin theme). Enabled on the laptop only, cf
@@ -100,6 +106,11 @@
   # config once (Octo on tower:5274, user aonsoku) and the Hermes theme.
   my.supersonic.enable = hostName == "laptop";
 
+  # Prism Launcher: same seed on every host (tower has the desktop session),
+  # instance 1.21.11, 8 Gio. The Minecraft account stays interactive:
+  # accounts.json is never seeded or rewritten.
+  my.prismLauncher.enable = true;
+
   # Hermes Desktop (Electron shell) and thClaws (WebKitGTK window on its served
   # instance) as applications of the desktop session. Both render the shared
   # agent rather than a second copy of it: cf. the module headers.
@@ -114,6 +125,16 @@
   # keep their interactive sessions untouched.
   my.hermesDesktop.seedGatewaySession = hostName == "laptop";
   my.thclawsDesktop.enable = hostName == "tower";
+
+  # Thunderbird on the laptop desktop: Stalwart account marc@ (IMAP/SMTP on
+  # mail.vps.marcpartensky.com), Catppuccin Mocha theme. The password is
+  # asked once at first launch; nothing secret is declared.
+  my.thunderbird.enable = hostName == "laptop";
+
+  # Walker + elephant daemon launcher on Mod+D (niri bind), replacing wofi.
+  # Enabled wherever the niri home module runs; wofi stays installed as a
+  # fallback (wofi-power-menu and the old bind are kept for rollback).
+  my.walker.enable = hostName != "macos";
 
   # Clipboard sync with the Mac over SSH (pbcopy/pbpaste, no Mac-side agent).
   my.clipsync.enable = hostName != "macos";
@@ -132,6 +153,11 @@
     username = "marc";
     homeDirectory = "/home/marc";
   };
+
+  # Locally built tools live in ~/.local/bin (datap wrapper, uv tools):
+  # same sessionPath as the Mac home (users/mac/home.nix), so plain
+  # `datap` resolves in every shell without a manual PATH export.
+  home.sessionPath = ["$HOME/.local/bin"];
 
   home.sessionVariables = {
     EDITOR = "nvim";

@@ -7,6 +7,30 @@
   # herdr: not yet in nixos-26.05, present in unstable (0.9.0)
   herdrPkg = (import inputs.unstable {system = pkgs.stdenv.hostPlatform.system;}).herdr;
 
+  # electron-mail: nixpkgs 26.05 ships 5.3.8, older than the 5.3.11
+  # release (16/12/2026) that fixes the Dec 15 "Something went wrong"
+  # Proton WebClient breakage. Full copy of the nixpkgs package with
+  # bumped src: overrideAttrs cannot work, wrapType2 derives its
+  # extraction from the original src pname/version.
+  electronMailPkg = pkgs.appimageTools.wrapType2 {
+    pname = "electron-mail";
+    version = "5.3.11";
+    src = pkgs.fetchurl {
+      url = "https://github.com/vladimiry/ElectronMail/releases/download/v5.3.11/electron-mail-5.3.11-linux-x86_64.AppImage";
+      hash = "sha256-A4yao3dL7eFwHF+h3M0hFXkAjvNCG/Aw11OofmgvV8U=";
+    };
+    meta = {
+      description = "Unofficial Electron-based ProtonMail desktop client";
+      mainProgram = "electron-mail";
+      homepage = "https://github.com/vladimiry/ElectronMail";
+      license = lib.licenses.gpl3;
+      maintainers = with lib.maintainers; [ princemachiavelli BatteredBunny ];
+      platforms = [ "x86_64-linux" ];
+      changelog = "https://github.com/vladimiry/ElectronMail/releases/tag/v5.3.11";
+    };
+    extraPkgs = ps: [ ps.libsecret ps.libappindicator-gtk3 ];
+  };
+
   pythonEnv =
     (pkgs.python313.override {
       packageOverrides = self: super: {
@@ -75,7 +99,8 @@ in {
     wev
     cliphist
     playerctl
-    mako
+    # Notification daemon binary: swaync (services.swaync module),
+    # mako removed 22/12/2026 (no animation, no history).
     udiskie
     glib
     dconf
@@ -130,7 +155,7 @@ in {
     slurp
     swappy
     satty
-    electron-mail
+    electronMailPkg
     grimblast
     nwg-dock-hyprland
     nwg-drawer
@@ -202,13 +227,14 @@ in {
     ungoogled-chromium
     netsurf-browser
     bitwarden-desktop
+    # prismlauncher + jre: installed by modules/home/prism-launcher
+    # (my.prismLauncher), which also seeds the 1.21.11 instance.
     feh
-    prismlauncher
     # ventoy-full
     zenity
     mesa-demos
     vulkan-tools
-    jre
+    # jre: installed by modules/home/prism-launcher (pinned Java for Prism)
     playwright
     fjo
     sops
