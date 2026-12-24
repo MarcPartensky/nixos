@@ -44,6 +44,30 @@ def wait_ready():
     raise SystemExit("homeserver not answering")
 
 
+def upload(token, user, png):
+    with open(png, "rb") as handle:
+        return call(token, user, "POST", "/_matrix/media/v3/upload?filename=logo.png",
+                    handle.read(), "image/png")["content_uri"]
+
+
+def set_avatar(token, user, room, local):
+    path = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room)}/state/m.room.avatar/"
+    call(token, user, "PUT", path, {"url": local})
+    print(f"{user}: {room} -> {local}", flush=True)
+
+
+def fill_unset(token, user, room, png):
+    """Set a logo only when the space provably has none (404, not an error)."""
+    path = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room)}/state/m.room.avatar/"
+    try:
+        if call(token, user, "GET", path).get("url"):
+            return
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+    set_avatar(token, user, room, upload(token, user, png))
+
+
 def fix_bot(token, user, remote, png):
     local = None
     for room in call(token, user, "GET", "/_matrix/client/v3/joined_rooms")["joined_rooms"]:
@@ -52,12 +76,8 @@ def fix_bot(token, user, remote, png):
         if state(token, user, room, "m.room.create").get("type") != "m.space":
             continue
         if local is None:
-            with open(png, "rb") as handle:
-                local = call(token, user, "POST", "/_matrix/media/v3/upload?filename=logo.png",
-                             handle.read(), "image/png")["content_uri"]
-        path = f"/_matrix/client/v3/rooms/{urllib.parse.quote(room)}/state/m.room.avatar/"
-        call(token, user, "PUT", path, {"url": local})
-        print(f"{user}: {room} -> {local}", flush=True)
+            local = upload(token, user, png)
+        set_avatar(token, user, room, local)
 
 
 def main():
@@ -67,11 +87,13 @@ def main():
         token = handle.read().strip()
     wait_ready()
     failed = False
-    for bot, media_id, icon in settings["logos"]:
-        user = f"@{bot}:{settings['domain']}"
+    jobs = [(fix_bot, name, f"mxc://maunium.net/{media_id}", icon)
+            for name, media_id, icon in settings["logos"]]
+    jobs += [(fill_unset, name, room, icon) for name, room, icon in settings["unset"]]
+    for job, name, target, icon in jobs:
+        user = f"@{name}:{settings['domain']}"
         try:
-            fix_bot(token, user, f"mxc://maunium.net/{media_id}",
-                    os.path.join(settings["icons"], icon + ".png"))
+            job(token, user, target, os.path.join(settings["icons"], icon + ".png"))
         except (OSError, KeyError, ValueError) as exc:
             failed = True
             detail = exc.read().decode(errors="replace")[:200] if isinstance(exc, urllib.error.HTTPError) else ""

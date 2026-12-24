@@ -13,7 +13,8 @@
 # connecting a new bridge: systemctl start matrix-space-logos
 #
 # Access: the double puppeting appservice token (cf. ../matrix-doublepuppet),
-# which may act as any local user; here only as the bots that own the spaces.
+# which may act as any local user; here only as the bots that own the spaces,
+# and as marc for the spaces listed in `unset`.
 {
   config,
   pkgs,
@@ -28,16 +29,23 @@
     ["messengerbot" "ygtkteZsXnGJLJHRchUwYWak" "fbmessenger"]
   ];
 
+  # Spaces that never had a logo: owner localpart, room id, icon name. Set only
+  # while the space has no avatar at all.
+  unset = [
+    ["marc" "!hCyFOSYLoPhPBXIECI:matrix.marcpartensky.com" "main"]
+  ];
+
   icons = pkgs.runCommand "matrix-space-logos" {nativeBuildInputs = [pkgs.librsvg];} ''
     mkdir -p $out
     for name in signal-desktop discord whatsapp instagram fbmessenger; do
       rsvg-convert -w 256 -h 256 \
         ${pkgs.papirus-icon-theme}/share/icons/Papirus/64x64/apps/$name.svg -o $out/$name.png
     done
+    rsvg-convert -w 256 -h 256 ${./main.svg} -o $out/main.png
   '';
 
   settings = pkgs.writeText "matrix-space-logos.json" (builtins.toJSON {
-    inherit logos;
+    inherit logos unset;
     icons = "${icons}";
     domain = config.services.matrix-synapse.settings.server_name;
   });
