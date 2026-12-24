@@ -61,6 +61,13 @@ creation_rules:
           - *tower
           - *deck
           - *deck-host
+  # Fausse identite de casque JBL sur deck (modules/nixos/bt-sink via
+  # services.btSink) : adresse MAC Harman a usurper. Lu par deck seul.
+  - path_regex: secrets/bose-btsh-deck\.yml$
+    key_groups:
+      - age:
+          - *deck
+          - *deck-host
   - path_regex: secrets/common\.yml$
     key_groups:
       - age:
@@ -497,6 +504,14 @@ creation_rules:
   # tower with the PUBLIC key alone (no age private key needed).
   # Tower only: the server (and its MariaDB) runs there.
   - path_regex: secrets/firefox-sync\.yml$
+    key_groups:
+      - age:
+          - *tower
+  # Postgres password of the syncserver pod (services/syncserver, see there):
+  # a separate file from firefox-sync.yml so the two long-lived secrets are
+  # never rewritten together. Tower only, written from tower with the PUBLIC
+  # age key alone, same rule as above.
+  - path_regex: secrets/firefox-sync-pg\.yml$
     key_groups:
       - age:
           - *tower
