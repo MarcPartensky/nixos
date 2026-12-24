@@ -217,7 +217,10 @@ iso:
 
 mac:
     # darwin-rebuild switch --flake .#macos
-    sudo nix --extra-experimental-features 'flakes nix-command' run nix-darwin -- switch --flake .#macos
+    # datap: declared as path:/home/marc/git/datap (Linux) for the deck, and not in
+    # flake.lock yet, so the Mac has to fetch it even though it does not use it. Point
+    # it at the local clone. Never writes flake.lock.
+    sudo nix --extra-experimental-features 'flakes nix-command' run nix-darwin -- switch --flake .#macos --override-input datap 'git+file://{{parent_directory(justfile_directory())}}/datap'
 
 droid:
     # Devices live in their own flake (droid/): the root flake declares path:

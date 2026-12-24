@@ -6,10 +6,11 @@ let
   # Replaced Paneru on 07/12/2026: Paneru's overview only navigates with the
   # arrow keys and numeric badges, OmniWM takes the same hjkl keymap as niri.
   #
-  # niri's Mod (= Super) becomes Command. The macOS shortcuts taken by apps
-  # (Cmd+V paste, Cmd+C copy, Cmd+Q quit) are NOT hijacked: the corresponding
-  # niri commands sit on Cmd+Shift or Option. The one exception is Mod+Space:
-  # Spotlight's Cmd+Space is disabled on this Mac, so Cmd+Space is niri's
+  # niri's Mod (= Super) becomes Command. Cmd+V paste, Cmd+C copy and Cmd+F find
+  # are NOT hijacked: the corresponding niri commands sit on Cmd+Shift or Option.
+  # Cmd+Q closes the focused window like niri's Mod+Q, not the whole app
+  # (Option+Cmd+Q or the app menu still quits). The one exception is Mod+Space:
+  # Spotlight's Cmd+Space is disabled below (home.activation), so it is niri's
   # toggle-overview.
   #
   # Everything lives in two Luau files, both managed here (read-only links to
@@ -24,9 +25,10 @@ let
     -- OmniWM settings: only what differs from the built-in defaults
     -- (every absent key keeps its default value).
     local settings: OmniWMSettings = {
-      -- niri: no gaps (modules/home/niri has no layout padding)
+      -- niri: layout.gaps is unset in modules/home/niri, so the laptop runs on
+      -- niri's default, 16 px, screen edges included (niri.edgeGaps, on by default).
       gaps = {
-        size = 0,
+        size = 16,
         outer = { top = 0, bottom = 0, left = 0, right = 0 },
       },
       -- niri: layout.focus-ring.enable = false
@@ -39,18 +41,99 @@ let
         containerPrimarySpanPresets = { 0.3333333333333333, 0.5, 0.6666666666666666, 1.0 },
         -- niri: preset-width-increment 5% (OmniWM defaults to 5 as well)
         resizeStepPercent = 5,
+        -- niri: a lone column keeps its own width instead of filling the screen
+        singleWindowFit = "container_primary_span",
       },
-      -- niri: overview.zoom = 0.2, which OmniWM clamps to its 50-150% range
-      overview = { zoom = 0.5 },
+      -- niri: input.focus-follows-mouse.enable = true, pointer never warped.
+      -- edgeNavigation (hover the edge to scroll) does not exist in niri.
+      focus = {
+        followsMouse = true,
+        moveMouseToFocusedWindow = false,
+        -- niri: move-window-to-workspace follows the window (Alt+1..9 takes you
+        -- to its row), and so do the other moves to a workspace.
+        followsWindowToMonitor = true,
+        edgeNavigationEnabled = false,
+      },
+      -- niri touchpad: 3 fingers sideways = columns, 3 fingers up/down =
+      -- workspaces (one empty workspace past the last), 4 fingers up = overview.
+      -- The macOS gestures on the same fingers are off: system.defaults.trackpad
+      -- in profiles/macos AND the per-host copy written by home.activation below.
+      -- OmniWM ports niri's gesture code (16 units to pick an axis, 1200 per
+      -- screen width, 300 per workspace) but measures a swipe as a fraction of
+      -- the pad (500 units edge to edge) where libinput measures millimetres
+      -- (about 10.5 units/mm, estimated). On the Air's pad (about 127 x 80 mm) the
+      -- same finger travel needs roughly x2.7 sideways and x1.7 vertically: these
+      -- two sensitivities are the ones to tune by feel.
+      gestures = {
+        scrollEnabled = true,
+        scrollSensitivity = 2.7,
+        -- niri: touchpad.natural-scroll (niri-flake default), content follows
+        -- the fingers; released, the view lands on a column edge.
+        invertDirection = true,
+        trackpadScrollStyle = "snap",
+        fingerCount = 3,
+        workspaceSwipeEnabled = true,
+        workspaceSwipeFingerCount = 3,
+        workspaceSwipeAxis = "vertical",
+        workspaceSwipeEdgeBehavior = "onePast",
+        workspaceSwipeSensitivity = 1.7,
+        overviewGestureEnabled = true,
+        overviewGestureFingerCount = 4,
+        -- niri: Mod + left drag moves a window, Mod + right drag resizes it, from
+        -- anywhere in the window (Alacritty has no title bar). OmniWM >= 0.9.5.
+        mouseMoveModifier = "command",
+        mouseResizeModifier = "command",
+      },
+      -- niri: overview.zoom = 0.2, which OmniWM clamps to its 50-150% range.
+      -- Backdrop = niri's default grey. The selected card needs its own colour
+      -- since borders are off (Catppuccin Mocha lavender).
+      overview = {
+        zoom = 0.5,
+        backdrop = { red = 0.15, green = 0.15, blue = 0.15, alpha = 1 },
+        matchFocusBorder = false,
+        windowBorders = {
+          normal = { red = 0.3, green = 0.3, blue = 0.35, alpha = 0.5 },
+          hovered = { red = 0.54, green = 0.71, blue = 0.98, alpha = 1 },
+          selected = { red = 0.71, green = 0.75, blue = 1, alpha = 1 },
+        },
+      },
+      -- OmniWM's own default shortcuts are ALL off: a `hotkeys` table unassigns
+      -- every action it does not list (undo/redo excepted, hence the two rows).
+      -- Left on, they swallow keys every app needs: Option+arrows (move by word),
+      -- Option+` (accents), Option+Tab, Option+- ... The keymap is init.luau.
+      hotkeys = {
+        -- Cmd+J/K while the Overview is open. OmniWM ignores workspace commands
+        -- there, but hands a chord over to these two local actions, and only for
+        -- that time: next/previous window, row after row. Cmd+Down/Up jump a whole
+        -- row (they are `focus`, which the Overview accepts), as Cmd+H/L do sideways.
+        { id = "overview.nextSelection", binding = "Command+J" },
+        { id = "overview.previousSelection", binding = "Command+K" },
+        { id = "undo", binding = "Unassigned" },
+        { id = "redo", binding = "Unassigned" },
+      },
+      -- niri's built-in recent-windows switcher (Mod+Tab and Alt+Tab): windows,
+      -- not apps, most recent first, with previews.
+      windowSwitcher = {
+        enabled = true,
+        commandTab = "allWorkspaces",
+        optionTab = "allWorkspaces",
+        order = "lastUsed",
+      },
+      -- The bar itself stays off. This key also drives the Overview: like niri,
+      -- it only lists the workspaces in use, not nine rows of blanks.
+      workspaceBar = { enabled = false, hideEmptyWorkspaces = true },
       general = {
         defaultLayoutType = "niri",
         -- CLI bridge: the only way to query or drive OmniWM from a script
         -- (omniwmctl command|query ...). Without it omniwmctl answers
         -- NSPOSIXErrorDomain Code=2 "No such file or directory".
         ipcEnabled = true,
-        -- Pinned, not left to the default: with nine workspaces, Cmd+J at 9 has
-        -- to land on 1 (verified: next at 9 -> 1, prev at 1 -> 9).
-        workspaceSwitchWrapAround = true,
+        -- niri: the stack has two ends, no wrap-around.
+        workspaceSwitchWrapAround = false,
+        -- niri: workspaces slide vertically (needs Screen Recording, as the
+        -- Overview thumbnails do; instant without it).
+        slideWorkspaceSwitches = true,
+        workspaceSlideDirection = "vertical",
       },
     }
     return settings
@@ -70,6 +153,12 @@ let
     h = builtins.hashString "md5" "omniwm-rule:${ws}:${bundle}";
   in "${builtins.substring 0 8 h}-${builtins.substring 8 4 h}-4${builtins.substring 13 3 h}-8${builtins.substring 17 3 h}-${builtins.substring 20 12 h}";
 
+  # Send each app to its row of the shared table, one family per workspace. Cmd+H/L
+  # then walk the windows of that family, Cmd+J/K go from one family to the next.
+  # An app absent from the table opens on the current row. false = everything opens
+  # side by side on the current row.
+  pinAppsToWorkspaces = true;
+
   workspaceRulesLuau =
     lib.concatMapStrings
     (row:
@@ -80,24 +169,62 @@ let
       (bundle: ''
         omniwm.rule({
           id = "${ruleUuid row.workspace bundle}",
-          bundleId = "${bundle}",
-          assignToWorkspace = "${row.workspace}",
-          assignToWorkspaceForAllWindows = true,${lib.optionalString (row.maximized or false)
+          bundleId = "${bundle}",${lib.optionalString pinAppsToWorkspaces
+            "\n          assignToWorkspace = \"${row.workspace}\",\n          assignToWorkspaceForAllWindows = true,"
+          }${lib.optionalString (row.maximized or false)
             "\n          layout = \"tile\",\n          initialContainerPrimarySpan = 1.0,"
           }
         })
       '')
       row.macBundleIds)
-    desktopWorkspaces;
+    # Unpinned, only the "open maximized" rows still have something to say.
+    (lib.filter (row: pinAppsToWorkspaces || (row.maximized or false)) desktopWorkspaces);
+
+  # Keys an app keeps for itself while one of its windows has focus (OmniWM
+  # `passThrough`). THE place to settle a shortcut conflict: add the chord to the
+  # app's list, `just mac`, done. Bundle id: osascript -e 'id of app "Name"'.
+  # Cmd+arrows = start/end of line and of page: kept where text gets typed.
+  textKeys = ["Command+LeftArrow" "Command+RightArrow" "Command+UpArrow" "Command+DownArrow"];
+  # + new tab, reopen closed tab, bold (web editors)
+  browserKeys = textKeys ++ ["Command+T" "Command+Shift+T" "Command+B"];
+  writingKeys = textKeys ++ ["Command+B"];
+  appKeys = {
+    # No title bar, so no close button for OmniWM to press: the native Cmd+Q
+    # quits that one window (one process per window, see Command+Return).
+    # (Cmd+Shift+C does the same, see programs.alacritty below.)
+    "org.alacritty" = ["Command+Q" "Command+Shift+C"];
+    "org.mozilla.librewolf" = browserKeys;
+    "org.mozilla.firefox" = browserKeys;
+    "app.zen-browser.zen" = browserKeys;
+    "io.ungoogled-software.ungoogled-chromium" = browserKeys;
+    "com.google.Chrome" = browserKeys;
+    "com.openai.atlas" = browserKeys;
+    "com.apple.Safari" = browserKeys;
+    "com.hnc.Discord" = writingKeys;
+    "com.anthropic.claudefordesktop" = writingKeys;
+    "com.nousresearch.hermes" = writingKeys;
+    "com.automattic.beeper.desktop" = writingKeys;
+    "org.mozilla.thunderbird" = writingKeys;
+    "com.microsoft.Word" = writingKeys;
+    "com.microsoft.Excel" = writingKeys;
+    # Remote niri desktop: its own Mod binds must reach it, Overview included.
+    # Leave the window with Cmd+Tab, the mouse or a 3-finger swipe.
+    "com.tigervnc.tigervnc" =
+      map (key: "Command+${key}")
+      (["Space" "Return" "H" "J" "K" "L" "M" "T" "Y" "D" "B" "LeftArrow" "RightArrow" "UpArrow" "DownArrow" "Shift+C"] ++ map toString (lib.range 1 9));
+  };
+  appKeysLuau = lib.concatStrings (lib.mapAttrsToList (bundle: keys: ''
+      omniwm.rule({ id = "${ruleUuid "keys" bundle}", bundleId = "${bundle}", passThrough = { ${lib.concatMapStringsSep ", " (key: "\"${key}\"") keys} } })
+    '')
+    appKeys);
 
   initLuau = pkgs.writeText "omniwm-init.luau" ''
     -- OmniWM keymap: the mirror of marc's niri config
     -- (modules/home/niri/default.nix) and of the former Paneru config
     -- (modules/home-mac/paneru, before 07/12/2026).
     --
-    -- Settings keeps every default (Option+arrows, Option+1..9, Option+Shift+O
-    -- for Overview...); these bindings are added on top, and a script binding
-    -- wins over the same chord in Settings.
+    -- This is the WHOLE keymap: OmniWM's own defaults are unassigned in
+    -- settings.luau, so a chord absent from here belongs to the apps.
 
     -- Load marker: read it with
     --   log show --last 5m --predicate 'subsystem == "com.barut.OmniWM" AND category == "config"'
@@ -105,7 +232,9 @@ let
     pcall(function() omniwm.log("hermes omniwm init.luau loaded") end)
 
     -- --- Applications: niri Mod+Return / Mod+F / Alt+L ---------------------
-    omniwm.keymap.set("Command+Return", omniwm.act.openApp("org.alacritty"))
+    -- niri spawns a new terminal every time. act.openApp would only focus the
+    -- existing one, hence `open -n` (one process per window, as on niri).
+    omniwm.keymap.set("Command+Return", omniwm.act.launch({ "/usr/bin/open", "-n", "-a", "Alacritty" }))
     omniwm.keymap.set("Option+F", omniwm.act.openApp("org.mozilla.librewolf"))
     -- No os.getenv: the Luau sandbox has no os.getenv (nil), which made
     -- Option+L fail with "attempt to call a nil value" (09/12/2026).
@@ -113,11 +242,18 @@ let
     omniwm.keymap.set("Option+L", omniwm.act.launch({ "/usr/bin/open", "-a", "Finder", "/Users/marc" }))
     -- niri Mod+D opens wofi (application launcher): same chord, same job.
     omniwm.keymap.set("Command+D", omniwm.cmd.openCommandPalette("applications"))
+    -- niri Mod+B opens blueberry (Bluetooth): the Bluetooth pane of Settings.
+    omniwm.keymap.set("Command+B", omniwm.act.launch({ "/usr/bin/open", "x-apple.systempreferences:com.apple.BluetoothSettings" }))
+    -- niri Alt+W: next wallpaper, from the same ~/git/wallpapers.
+    omniwm.keymap.set("Option+W", omniwm.act.launch({ "/Users/marc/.local/bin/mac-wallpaper" }))
+    -- niri Mod+R (niri-reset): reconnect Bluetooth, restart the network. On
+    -- Option+R: Cmd+R is "reload" in every macOS app, and a stray one must not
+    -- cut the Wi-Fi.
+    omniwm.keymap.set("Option+R", omniwm.act.launch({ "/Users/marc/.local/bin/mac-reset" }))
 
     -- --- Overview: niri Mod+Space -------------------------------------------
-    -- Spotlight's Cmd+Space is already off on this Mac (com.apple.symbolichotkeys
-    -- id 64, enabled = false), so Cmd+Space is free and becomes niri's
-    -- Mod+Space -> toggle-overview. Cmd+Shift+Space stays as an alias.
+    -- Spotlight's Cmd+Space is turned off by home.activation below.
+    -- Cmd+Shift+Space stays as an alias.
     omniwm.keymap.set("Command+Space", omniwm.cmd.toggleOverview())
     omniwm.keymap.set("Command+Shift+Space", omniwm.cmd.toggleOverview())
 
@@ -125,133 +261,25 @@ let
     -- niri (modules/home/niri/default.nix): Mod+H/L = focus column, Mod+J/K =
     -- workspace down/up, Mod+arrows = same focus, Mod+1..9 = workspace i,
     -- Alt+1..9 = move window to workspace i. Mod = Command here.
-    -- The grid, made total. The workspaces are the rows of the grid, the
-    -- columns inside a workspace the cells. niri's Mod+H/L walk columns and
-    -- Mod+J/K walk workspaces; on this Mac that reads as broken because a
-    -- workspace with a single column makes h/l a no-op, and workspaces 5..9
-    -- are empty so j/k land on a blank screen. So h/l fall back to the
-    -- adjacent workspace at the column edge, and j/k walk the populated
-    -- workspaces in order and WRAP (4 -> 1), never landing on an empty one:
-    -- a key that changes nothing reads as a dead chord. Cmd+1..9 still jumps
-    -- anywhere on purpose, empty workspaces included.
-    local function columnTowards(ctx, side)
-      for _, column in pairs(ctx.columns or {}) do
-        if column.viewport == side then return true end
-      end
-      return false
-    end
+    --
+    -- H/L are the BUILT-IN focus commands on purpose: they stop at the last
+    -- column like niri, and they are the only kind of binding the open Overview
+    -- accepts (a Lua callback is ignored there), so Cmd+H/L walk it too.
+    omniwm.keymap.set("Command+H", omniwm.cmd.focus("left"))
+    omniwm.keymap.set("Command+L", omniwm.cmd.focus("right"))
 
-    local function rectOf(window)
-      local f = window and window.frame
-      if not f then return nil end
-      return { x = f.x, y = f.y, w = f.width, h = f.height }
-    end
-
-    local function sharesRow(a, b)
-      return a.y < b.y + b.h and b.y < a.y + a.h
-    end
-
-    -- Horizontal move = nearest window to the left/right ON THE SAME ROW, by
-    -- geometry, not by column index. `command focus left|right` walks columns,
-    -- so a row of windows that live side by side inside one column, a dwindle
-    -- grid, or a tabbed column whose frames overlap all make the plain command
-    -- a no-op, and the chord then reads as dead. Comparing frames works for
-    -- every layout: niri columns, dwindle cells, and mixed rows.
-    local function focusTowards(ctx, side)
-      local current
-      for _, w in pairs(ctx.workspaceWindows or {}) do
-        if w.id == ctx.windowId then current = w end
-      end
-      local cur = rectOf(current)
-      if not cur then return false end
-      local best, bestScore
-      for _, w in pairs(ctx.workspaceWindows or {}) do
-        -- No `visible` test here: a column scrolled out of the viewport is
-        -- still on this row and focusing it is what scrolls the layout back
-        -- (verified: `window focus <id>` rewrote the frames and brought the
-        -- column on screen). Skip only the other tabs of the same column and
-        -- floating windows, which have no place in the row.
-        if w.id ~= ctx.windowId and w.floating ~= true and w.hiddenReason ~= "tab-inactive" then
-          local r = rectOf(w)
-          if r and sharesRow(cur, r) then
-            local delta = side == "right" and (r.x - cur.x) or (cur.x - r.x)
-            if delta > 1 then
-              -- Nearest edge first, then nearest vertical centre, so a row of
-              -- windows keeps a straight line instead of jumping diagonally.
-              local dy = math.abs((r.y + r.h / 2) - (cur.y + cur.h / 2))
-              local score = delta * 1000 + dy
-              if not bestScore or score < bestScore then
-                best, bestScore = w, score
-              end
-            end
-          end
-        end
-      end
-      if not best then return false end
-      omniwm.dispatch("window", "focus", best.id)
-      return true
-    end
-
-    local function stepWorkspace(ctx, step)
-      local rows = {}
-      for _, row in pairs(ctx.workspaces or {}) do table.insert(rows, row) end
-      table.sort(rows, function(a, b) return (a.number or 0) < (b.number or 0) end)
-      if #rows == 0 then
-        return omniwm.cmd.switchWorkspace(step > 0 and "next" or "prev")
-      end
-      local current
-      for i, row in ipairs(rows) do
-        if row.current == true or row.focused == true then current = i end
-      end
-      if not current then
-        return omniwm.cmd.switchWorkspace(step > 0 and "next" or "prev")
-      end
-      for offset = 1, #rows - 1 do
-        local i = ((current - 1 + offset * step) % #rows) + 1
-        local counts = rows[i].windowCounts
-        if counts and (counts.total or 0) > 0 then
-          return omniwm.cmd.switchWorkspace(rows[i].number or i)
-        end
-      end
-      -- Every other workspace is empty (a single populated workspace, or
-      -- none at all): stay where we are instead of jumping to a blank grid
-      -- row. Cmd+1..9 still reaches an empty workspace on purpose.
-      return omniwm.cmd.switchWorkspace(rows[current].number or current)
-    end
-
-    omniwm.keymap.set("Command+H", function(ctx)
-      if focusTowards(ctx, "left") then
-        return
-      end
-      -- No window to the left on this row: keep the grid walk (previous
-      -- workspace) instead of a dead chord.
-      if columnTowards(ctx, "before") then
-        omniwm.dispatch(omniwm.cmd.focus("left"))
-      else
-        omniwm.dispatch(stepWorkspace(ctx, -1))
-      end
-    end, { reads = { "columns", "workspaceWindows", "workspaces" } })
-
-    omniwm.keymap.set("Command+L", function(ctx)
-      if focusTowards(ctx, "right") then
-        return
-      end
-      if columnTowards(ctx, "after") then
-        omniwm.dispatch(omniwm.cmd.focus("right"))
-      else
-        omniwm.dispatch(stepWorkspace(ctx, 1))
-      end
-    end, { reads = { "columns", "workspaceWindows", "workspaces" } })
-
-    omniwm.keymap.set("Command+J", function(ctx)
-      omniwm.dispatch(stepWorkspace(ctx, 1))
-    end, { reads = { "workspaces" } })
-
-    omniwm.keymap.set("Command+K", function(ctx)
-      omniwm.dispatch(stepWorkspace(ctx, -1))
-    end, { reads = { "workspaces" } })
-    -- Arrows keep niri's extra bindings: left/right columns, up/down windows
-    -- inside the focused column (j/k already own the workspace axis).
+    -- J/K are the BUILT-IN next/previous for the same reason as H/L: fluidity. A Lua
+    -- callback goes through the script worker on every press (8 presses queued at
+    -- most) and aims at the workspace read when the key was hit; the native command
+    -- starts from the one the running slide is heading to, so a held key or quick
+    -- presses chain into one movement. Same spring as niri's workspace-switch.
+    -- Empty workspaces are skipped (workspaceBar.hideEmptyWorkspaces) and both ends
+    -- stop (workspaceSwitchWrapAround = false). The empty workspace niri keeps after
+    -- the last one is reached with a 3-finger swipe or Cmd+number.
+    omniwm.keymap.set("Command+J", omniwm.cmd.switchWorkspace("next"))
+    omniwm.keymap.set("Command+K", omniwm.cmd.switchWorkspace("prev"))
+    -- Arrows: left/right columns, up/down windows inside the focused column (j/k
+    -- own the workspace axis). Apps where text gets typed keep them (textKeys).
     omniwm.keymap.set("Command+LeftArrow", omniwm.cmd.focus("left"))
     omniwm.keymap.set("Command+RightArrow", omniwm.cmd.focus("right"))
     omniwm.keymap.set("Command+UpArrow", omniwm.cmd.focus("up"))
@@ -262,9 +290,11 @@ let
     omniwm.keymap.set("Command+Shift+L", omniwm.cmd.moveColumn("right"))
     omniwm.keymap.set("Command+Shift+J", omniwm.cmd.moveWindowDown())
     omniwm.keymap.set("Command+Shift+K", omniwm.cmd.moveWindowUp())
-    -- Whole column to the workspace below/above (niri move-column-to-workspace).
-    omniwm.keymap.set("Command+Option+J", omniwm.cmd.moveColumnToWorkspace("down"))
-    omniwm.keymap.set("Command+Option+K", omniwm.cmd.moveColumnToWorkspace("up"))
+
+    -- --- Close: niri Mod+Q (close-window) -----------------------------------
+    -- niri also closes on Super+Shift+C. Mod+C stays "copy" on this side.
+    omniwm.keymap.set("Command+Q", omniwm.cmd.closeFocusedWindow())
+    omniwm.keymap.set("Command+Shift+C", omniwm.cmd.closeFocusedWindow())
 
     -- --- Columns: niri Mod+M / Mod+T / Mod+Y / Mod+V -----------------------
     omniwm.keymap.set("Command+M", omniwm.cmd.toggleContainerFullPrimarySpan())
@@ -284,16 +314,18 @@ let
     -- for keymap.set, one indirection less than a callback calling
     -- omniwm.launch, and the same argv list.
     omniwm.keymap.set("Command+Shift+S", omniwm.act.launch({ "/Users/marc/.local/bin/mac-screenshot" }))
+    -- An external PC keyboard sends F13 for Print: same two chords as niri,
+    -- Print = area to file + clipboard, Mod+Print = area, then edit it (Preview).
+    omniwm.keymap.set("F13", omniwm.act.launch({ "/Users/marc/.local/bin/mac-screenshot" }))
+    omniwm.keymap.set("Command+F13", omniwm.act.launch({ "/usr/sbin/screencapture", "-i", "-P", "/tmp/mac-screenshot-edit.png" }))
     omniwm.keymap.set("Command+Shift+M", omniwm.act.launch({ "/usr/bin/open", "-a", "Mission Control" }))
 
     -- --- Numbered workspaces: niri Mod+1..9 / Alt+1..9 ---------------------
     -- niri: Mod+1..9 focuses workspace i, Alt+1..9 moves the window there.
-    -- OmniWM defaults put workspace switching on Option+1..9; the script wins,
-    -- so Option+1..9 becomes niri's move-window-to-workspace instead.
+    -- No Cmd+Shift+1..9 alias: Cmd+Shift+3/4/5 are the macOS screenshots.
     for i = 1, 9 do
       omniwm.keymap.set("Command+" .. i, omniwm.cmd.switchWorkspace(i))
       omniwm.keymap.set("Option+" .. i, omniwm.cmd.moveToWorkspace(i))
-      omniwm.keymap.set("Command+Shift+" .. i, omniwm.cmd.moveToWorkspace(i))
     end
 
     -- --- Native fullscreen workspaces --------------------------------------
@@ -319,6 +351,9 @@ let
 
     ${workspaceRulesLuau}
 
+    -- --- Keys left to the apps (appKeys, in the Nix module) -----------------
+    ${appKeysLuau}
+
     -- Dialogs and floating windows never get tiled (niri/Paneru: floating).
     -- OmniWM refuses a rule with only a subrole matcher ("Set a bundle ID,
     -- app name, or title matcher"), so titleRegex ".*" carries the subrole.
@@ -329,6 +364,34 @@ in {
   xdg.configFile."omniwm/settings.luau".source = settingsLuau;
   xdg.configFile."omniwm/init.luau".source = initLuau;
 
+  # Spotlight off Cmd+Space (symbolic hotkey 64). The entry this Mac had was
+  # malformed: `enabled` was the STRING "false" and the parameters strings too,
+  # which macOS does not have to honour. Written as XML to get real types, with
+  # -dict-add so the other system shortcuts are left alone. Spotlight itself stays
+  # available from the menu bar, and Finder search on Option+Cmd+Space.
+  home.activation.omniwmFreeCmdSpace = lib.hm.dag.entryAfter ["writeBoundary"] ''
+    run /usr/bin/defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add 64 \
+      '<dict><key>enabled</key><false/><key>value</key><dict><key>type</key><string>standard</string><key>parameters</key><array><integer>32</integer><integer>49</integer><integer>1048576</integer></array></dict></dict>'
+  '';
+
+  # Trackpad, the copy nix-darwin does not write: macOS keeps these settings in
+  # THREE places (two com.apple.*Trackpad domains, handled by
+  # system.defaults.trackpad in profiles/macos, plus the per-host global domain).
+  # With the third one left at 2, Mission Control and the Spaces swipe still fired
+  # on OmniWM's fingers (measured 23/12/2026). Same list as profiles/macos.
+  home.activation.omniwmTrackpad = lib.hm.dag.entryAfter ["omniwmFreeCmdSpace"] ''
+    for gesture in threeFingerHorizSwipe threeFingerVertSwipe fourFingerHorizSwipe \
+      fourFingerVertSwipe fourFingerPinchSwipe fiveFingerPinchSwipe; do
+      run /usr/bin/defaults -currentHost write -g "com.apple.trackpad.''${gesture}Gesture" -int 0
+    done
+    for domain in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
+      run /usr/bin/defaults write "$domain" TrackpadFiveFingerPinchGesture -int 0
+    done
+    # Tap to click (niri: touchpad.tap): per-host half of trackpad.Clicking.
+    run /usr/bin/defaults -currentHost write -g com.apple.mouse.tapBehavior -int 1
+    run /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u || true
+  '';
+
   # Cmd+Shift+S: writes the PNG in ~/media/screenshots AND copies it to the
   # clipboard (see the script: `screencapture -c` is exclusive with a file
   # path, it takes two steps). Called by absolute path: OmniWM's PATH is
@@ -337,6 +400,48 @@ in {
     source = ./mac-screenshot.sh;
     executable = true;
   };
+
+  # Alt+W on niri (auto-wallpaper): a random picture of ~/git/wallpapers on every
+  # screen. Through NSWorkspace, so no Automation permission is involved.
+  home.file.".local/bin/mac-wallpaper" = {
+    executable = true;
+    text = ''
+      #!/bin/sh
+      f=$(/usr/bin/find "$HOME/git/wallpapers" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) | /usr/bin/sort -R | /usr/bin/head -n 1)
+      [ -n "$f" ] || exit 1
+      exec /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit");
+      function run(argv) {
+        const ws = $.NSWorkspace.sharedWorkspace, url = $.NSURL.fileURLWithPath(argv[0]), screens = $.NSScreen.screens;
+        for (let i = 0; i < screens.count; i++) ws.setDesktopImageURLForScreenOptionsError(url, screens.objectAtIndex(i), $.NSDictionary.dictionary, null);
+      }' "$f"
+    '';
+  };
+
+  # Mod+R on niri (niri-reset): reconnect every paired Bluetooth device, then
+  # restart the network (here: Wi-Fi off and on, a few seconds without network).
+  home.file.".local/bin/mac-reset" = {
+    executable = true;
+    text = ''
+      #!/bin/sh
+      ${pkgs.blueutil}/bin/blueutil --paired 2>/dev/null | /usr/bin/sed -nE 's/^address: ([0-9a-f-]+),.*/\1/p' | while read -r mac; do
+        ${pkgs.blueutil}/bin/blueutil --connect "$mac" >/dev/null 2>&1 &
+      done
+      dev=$(/usr/sbin/networksetup -listallhardwareports | /usr/bin/awk '/Wi-Fi/ {getline; print $2; exit}')
+      /usr/sbin/networksetup -setairportpower "$dev" off
+      /bin/sleep 1
+      /usr/sbin/networksetup -setairportpower "$dev" on
+    '';
+  };
+
+  # Cmd+Shift+C closes the terminal as on niri (no title bar, so OmniWM cannot).
+  # Merged with the shared module's bindings.
+  programs.alacritty.settings.keyboard.bindings = [
+    {
+      key = "C";
+      mods = "Command|Shift";
+      action = "Quit";
+    }
+  ];
 
   # The app itself is copied to /Applications by profiles/macos (TCC keys the
   # Accessibility and Input Monitoring grants on the bundle path, so it cannot

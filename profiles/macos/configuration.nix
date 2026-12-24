@@ -48,10 +48,10 @@
   # bsdtar, not unzip: unzip breaks the .app code signature.
   omniwm = pkgs.stdenvNoCC.mkDerivation {
     pname = "omniwm";
-    version = "0.9.0";
+    version = "0.9.6";
     src = pkgs.fetchurl {
-      url = "https://github.com/OmniNull/OmniWM/releases/download/v0.9.0/OmniWM-v0.9.0.zip";
-      hash = "sha256-yASw8mAXBvRs58Ue3xcy1Kjh4R0INDnNnsOZqyqCkVc=";
+      url = "https://github.com/OmniNull/OmniWM/releases/download/v0.9.6/OmniWM-v0.9.6.zip";
+      hash = "sha256-MW984DNMTd8l9HUG8Xpg4y9SQWYh6cvoYJOHU1LiuyU=";
     };
     sourceRoot = "OmniWM.app";
     unpackCmd = "bsdtar -xf \"$curSrc\"";
@@ -374,6 +374,26 @@ in {
   # macOS tailscaled client maintains the tunnel; reconnection in ~1 s on
   # wake.
   launchd.daemons.tailscaled.serviceConfig.KeepAlive = true;
+
+  # Free the 3- and 4-finger swipes for OmniWM, which gives them their niri
+  # meaning (modules/home-mac/omniwm: columns, workspaces, overview). Left on,
+  # macOS also fires Mission Control / App Expose / the Spaces swipe.
+  # Mission Control stays on Cmd+Shift+M. Takes effect after a new login.
+  # The per-host copy of these keys is written by modules/home-mac/omniwm.
+  system.defaults.trackpad = {
+    TrackpadThreeFingerHorizSwipeGesture = 0;
+    TrackpadThreeFingerVertSwipeGesture = 0;
+    TrackpadFourFingerHorizSwipeGesture = 0;
+    TrackpadFourFingerVertSwipeGesture = 0;
+    TrackpadFourFingerPinchGesture = 0;
+    # niri: touchpad.tap (niri-flake default): one finger = click, two = right click
+    Clicking = true;
+    TrackpadRightClick = true;
+  };
+  system.defaults.dock = {
+    showMissionControlGestureEnabled = false;
+    showAppExposeGestureEnabled = false;
+  };
 
   # deactivated
   homebrew = {
