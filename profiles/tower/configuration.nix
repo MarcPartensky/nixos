@@ -196,6 +196,11 @@ in {
   # Rust desktop backend, see the hermes-rust-serve import below.
   services.hermes-rust-serve.enable = true;
 
+  # Playerr (services/playerr): the "Radarr of games", headless on loopback
+  # 8090, library in /srv/media/games. Tower only: the module is imported by
+  # the ./services monolith below, and this flag is what turns it on.
+  services.playerr.enable = true;
+
   imports = [
     # Shared tailnet DNS policy (blocklists + short names) for this AdGuard
     # instance and the one on the VPS.

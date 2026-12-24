@@ -12,6 +12,10 @@
     # tunnel. The module carries the three units (filter, tunnel, beef) and the
     # Pangolin resource. See services/beef/default.nix.
     ./beef
+    # CS 1.6 dedicated server (HLDS, SteamCMD app 90) behind a Sablier door:
+    # the control page wakes on HTTP, the game runs on UDP 27015 tailnet-only
+    # and stops itself when empty. See services/cs16/default.nix.
+    ./cs16
     # The in-house MCP servers (shorturl, meetup, mac, roku...) are NOT
     # imported here: their code is mounted by modules/nixos/mcp-host from the
     # .py files, and their binary remains available as a flake output
@@ -55,6 +59,10 @@
     ./bookshelf
     ./radarr
     ./sonarr
+    # Playerr: the "Radarr of games" (upstream .NET binary packaged in
+    # services/playerr/package.nix). Headless on loopback 8090, library in
+    # /srv/media/games, Pangolin SSO on playerr.marcpartensky.com.
+    ./playerr
     ./prowlarr
     ./flaresolverr
     ./qbittorrent
