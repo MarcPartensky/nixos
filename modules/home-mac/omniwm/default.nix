@@ -102,10 +102,9 @@ let
       -- Left on, they swallow keys every app needs: Option+arrows (move by word),
       -- Option+` (accents), Option+Tab, Option+- ... The keymap is init.luau.
       hotkeys = {
-        -- Cmd+J/K while the Overview is open. OmniWM ignores workspace commands
-        -- there, but hands a chord over to these two local actions, and only for
-        -- that time: next/previous window, row after row. Cmd+Down/Up jump a whole
-        -- row (they are `focus`, which the Overview accepts), as Cmd+H/L do sideways.
+        -- Cmd+J/K while the Overview is open: row by row, through overview-keys.c
+        -- (started at the end of init.luau). These two are only the fallback when
+        -- that helper is not running: they walk through every window of a row.
         { id = "overview.nextSelection", binding = "Command+J" },
         { id = "overview.previousSelection", binding = "Command+K" },
         { id = "undo", binding = "Unassigned" },
@@ -217,6 +216,12 @@ let
       omniwm.rule({ id = "${ruleUuid "keys" bundle}", bundleId = "${bundle}", passThrough = { ${lib.concatMapStringsSep ", " (key: "\"${key}\"") keys} } })
     '')
     appKeys);
+
+  # Cmd+J/K in the Overview = one row at a time, as in niri (see the .c file).
+  overviewKeys = pkgs.runCommandCC "omniwm-overview-keys" {} ''
+    mkdir -p $out/bin
+    $CC -O2 -Wall -Wextra ${./overview-keys.c} -framework ApplicationServices -o $out/bin/omniwm-overview-keys
+  '';
 
   initLuau = pkgs.writeText "omniwm-init.luau" ''
     -- OmniWM keymap: the mirror of marc's niri config
@@ -359,6 +364,13 @@ let
     -- app name, or title matcher"), so titleRegex ".*" carries the subrole.
     omniwm.rule({ id = "a9f6fd4c-dce1-4146-99aa-6db389d88386", titleRegex = ".*", axSubrole = "AXDialog", layout = "float" })
     omniwm.rule({ id = "ed0387d9-d9c3-442a-a866-3a278de698db", titleRegex = ".*", axSubrole = "AXFloatingWindow", layout = "float" })
+
+    -- --- Cmd+J/K row by row in the Overview (overview-keys.c) ---------------
+    -- A launch is only allowed inside a callback, hence the one-shot timer. A
+    -- reload starts a new helper, which replaces the previous one.
+    omniwm.timer({ afterSeconds = 1 }, function()
+      omniwm.launch({ "${overviewKeys}/bin/omniwm-overview-keys" })
+    end)
   '';
 in {
   xdg.configFile."omniwm/settings.luau".source = settingsLuau;

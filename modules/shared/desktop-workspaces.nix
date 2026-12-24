@@ -24,7 +24,10 @@
     note = "terminals";
     maximized = true;
     niriAppIds = ["Alacritty"];
-    macBundleIds = ["org.alacritty"];
+    macBundleIds = [
+      "org.alacritty"
+      "net.kovidgoyal.kitty"
+    ];
   }
   {
     workspace = "2";
@@ -33,6 +36,9 @@
     macBundleIds = [
       "org.mozilla.librewolf"
       "org.mozilla.firefox"
+      "app.zen-browser.zen"
+      "com.google.Chrome"
+      "com.openai.atlas"
     ];
   }
   {
@@ -48,6 +54,8 @@
     ];
     macBundleIds = [
       "org.nixos.Supersonic"
+      "com.spotify.client"
+      "com.anthropic.claudefordesktop"
       "com.nousresearch.hermes"
       "com.marcpartensky.thclaws"
     ];
