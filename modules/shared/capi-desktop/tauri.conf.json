@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Capi",
+  "mainBinaryName": "capi",
+  "identifier": "com.marcpartensky.capi",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'",
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": true,
+    "category": "Productivity",
+    "shortDescription": "Shell of Marc's web apps",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/512x512.png", "icons/icon.icns"],
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    },
+    "linux": {
+      "deb": {
+        "desktopTemplate": "capi.desktop"
+      }
+    }
+  }
+}

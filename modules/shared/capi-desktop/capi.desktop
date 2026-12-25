@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Capi
+GenericName=Capi shell
+Comment=Shell of Marc's web apps (capi.intra.marcpartensky.com)
+Exec=capi %u
+Icon=capi
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=capi

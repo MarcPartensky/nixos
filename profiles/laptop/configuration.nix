@@ -41,8 +41,8 @@
     # app, findable as "Claude" in the launcher like on macOS. See module.
     ../../modules/nixos/claude-desktop
     # capi desktop: one window over https://capi.intra.marcpartensky.com, the
-    # tailnet twin (no Pangolin SSO hop, no browser tab). GTK + system
-    # WebKitGTK, no Electron bundle, no compile. See the module.
+    # tailnet twin (no Pangolin SSO hop, no browser tab). Tauri + system
+    # WebKitGTK, no Electron bundle. See the module.
     ../../modules/nixos/capi-desktop
     # Claude Desktop (official Linux .deb, repacked): the consumer Claude
     # app, findable as "Claude" in the launcher like on macOS. See module.

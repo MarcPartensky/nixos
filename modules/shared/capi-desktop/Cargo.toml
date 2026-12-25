@@ -1,0 +1,29 @@
+[package]
+name = "capi"
+version = "0.2.0"
+description = "Desktop window over capi.intra.marcpartensky.com"
+authors = ["Marc Partensky"]
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+# Same versions as the ones Tauri links: they only give access to the GTK
+# window and to the WebKitGTK settings it does not expose.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -212,6 +212,9 @@ in {
     # "Claude 2": second Claude Desktop, own account and indigo icon.
     ./claude-2
 
+    # Capi.app: desktop window over capi.intra.marcpartensky.com.
+    ./capi
+
     # ygg-mesh private network on macOS (yggdrasil daemon + tor client):
     # see services/ygg-mesh/darwin.nix; /etc/yggdrasil.conf to create once.
     ../../services/ygg-mesh/darwin.nix
