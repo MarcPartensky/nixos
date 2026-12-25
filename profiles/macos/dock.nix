@@ -124,6 +124,7 @@ in {
       "/Applications/Firefox.app"
       "/Applications/Zen.app"
       "/Applications/Claude.app"
+      "/Applications/Claude 2.app"
       "/Applications/Hermes.app"
       "${homeDirectory}/Applications/Lightning.app"
       "/Applications/thClaws.app"

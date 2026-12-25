@@ -481,6 +481,23 @@ in {
           )
         ])
         desktopWorkspaces
+        # One border colour per Claude account, same colours as the icons
+        # (modules/nixos/claude-desktop).
+        ++ lib.mapAttrsToList
+        (appId: color: {
+          matches = [{app-id = "^com\\.anthropic\\.${appId}$";}];
+          draw-border-with-background = false;
+          border = {
+            enable = true;
+            width = 3;
+            active.color = color;
+            inactive.color = "${color}80";
+          };
+        })
+        {
+          Claude = "#d97757";
+          Claud2 = "#5b45d9";
+        }
         ++ [
           {
             matches = [{is-active = false;}];

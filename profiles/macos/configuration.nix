@@ -209,6 +209,9 @@ in {
     # Dock declaratif (epingles + reglages) : profiles/macos/dock.nix.
     ./dock.nix
 
+    # "Claude 2": second Claude Desktop, own account and indigo icon.
+    ./claude-2
+
     # ygg-mesh private network on macOS (yggdrasil daemon + tor client):
     # see services/ygg-mesh/darwin.nix; /etc/yggdrasil.conf to create once.
     ../../services/ygg-mesh/darwin.nix

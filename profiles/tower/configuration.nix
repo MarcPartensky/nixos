@@ -219,6 +219,8 @@ in {
     # Element Desktop (Matrix client), homeserver https://matrix (tailnet).
     # Palette of Hermes Desktop on the Mac: Catppuccin Mocha, mauve accent.
     ../../modules/nixos/element-desktop
+    # Claude Desktop, twice: one app per account ("Claude" and "Claude 2").
+    ../../modules/nixos/claude-desktop
     # Fake Bluetooth headset (HFP): `bt-sink on` presents tower as
     # "JBL Tune Buds 3" (alias + headset class + Harman address).
     ../../modules/nixos/bt-sink
