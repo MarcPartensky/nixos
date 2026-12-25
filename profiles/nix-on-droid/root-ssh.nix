@@ -55,6 +55,10 @@ let
     Subsystem sftp internal-sftp
     Match User root
       AuthorizedKeysFile ${authorizedKeysFile}
+      # The first variable skips nix-on-droid's session init (/etc/zshenv): it
+      # forces HOME to the app's, where a root shell would run phone-up as root
+      # and leave root-owned files the app can no longer write.
+      SetEnv __NOD_SESS_INIT_SOURCED=1 PATH=${profileBin}:/bin:/usr/bin:/system/bin:/system/xbin ANDROID_ROOT=/system ANDROID_DATA=/data TZDIR=/etc/zoneinfo NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt
   '';
 
   # Runs on the Android side (mksh + Magisk's busybox), before any /nix exists.
@@ -112,6 +116,10 @@ let
 
   rootSshd = pkgs.writeScriptBin "nod-root-sshd" ''
     #!${pkgs.runtimeShell}
+    # Without a .zshrc, zsh opens its new-user wizard.
+    [ -e ${rootHome}/.zshrc ] || cat > ${rootHome}/.zshrc <<'EOF'
+    PROMPT='%B%F{red}%n@tablet%f %~ #%b '
+    EOF
     exec ${pkgs.openssh}/bin/sshd -D -E ${rootHome}/sshd.log -f ${sshdConfig}
   '';
 in
