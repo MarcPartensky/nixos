@@ -192,6 +192,7 @@
   terminal = "http://127.0.0.1:9122";                # hermes terminal
   termix = "http://127.0.0.1:9160";                  # Termix panel (k3s pod, on demand)
   thclaws = "http://127.0.0.1:8453";               
+  trynix = "http://127.0.0.1:9186";                  # nixpkgs in the browser (services/trynix)
   tunnel = "http://127.0.0.1:9144";                  # tunnel health
   typer = "http://127.0.0.1:9146";                 
   ucpa = "http://127.0.0.1:9175";                    # ucpa app

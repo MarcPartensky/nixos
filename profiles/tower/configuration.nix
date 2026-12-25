@@ -369,6 +369,9 @@ in {
     # served by nginx on loopback, pointed at the local Synapse. Public, no SSO:
     # the Matrix login is the auth and it is the only page a capi tile can frame.
     ../../services/cinny
+    # TryNix (https://trynix, tailnet only): nixpkgs packages in a browser tab,
+    # static files from the `trynix` input, served by nginx on loopback 9186.
+    ../../services/trynix
     # Per-process CPU telemetry (atop 10 s + atop-peaks): tower only,
     # this is where builds and Hermes sessions compete for the CPU.
     ../../services/atop
@@ -711,6 +714,7 @@ in {
   # Matrix client (chat.marcpartensky.com): Cinny pointed at the local Synapse,
   # the tile of the superapp. Static bundle from the upstream release, no build.
   services.cinny.enable = true;
+  services.trynix.enable = true;
   # Login UI of ZITADEL: enabled last so the Pangolin resource (newt
   # blueprint) and the token-file path are in place at the same activation.
   services.zitadelAccountUi.enable = true;

@@ -1077,6 +1077,22 @@
         "type": "github"
       }
     },
+    "nixpkgs_13": {
+      "locked": {
+        "lastModified": 1788404924,
+        "narHash": "sha256-lhEhY8X5EgkQ/eg6IFz4cc8jRuSYSvnxx1al7d1dvZ0=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0968519e14f7aa7d3e9b389682bd74d2b51c8ce8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "nixpkgs_2": {
       "locked": {
         "lastModified": 1791594108,
@@ -1714,6 +1730,7 @@
         "stalwart-mcp": "stalwart-mcp",
         "steam-config-nix": "steam-config-nix",
         "tablet-home": "tablet-home",
+        "trynix": "trynix",
         "typer": "typer",
         "unstable": "unstable",
         "usage": "usage",
@@ -2055,6 +2072,24 @@
       "original": {
         "path": "/home/marc/git/tablet-home",
         "type": "path"
+      }
+    },
+    "trynix": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_13"
+      },
+      "locked": {
+        "lastModified": 1796760610,
+        "narHash": "sha256-XFyfABoJxAw8xM+ExzBakTtVSL4zwm68YPSpmTgpuPM=",
+        "owner": "fzakaria",
+        "repo": "trynix",
+        "rev": "670604710d4e2d3f4079dd11782e31437542da50",
+        "type": "github"
+      },
+      "original": {
+        "owner": "fzakaria",
+        "repo": "trynix",
+        "type": "github"
       }
     },
     "typer": {

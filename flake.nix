@@ -271,6 +271,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # trynix: nixpkgs packages in a browser tab (services/trynix, tower). No
+    # follows on purpose: with its own nixpkgs the site keeps the store path
+    # upstream publishes on trynix.cachix.org; otherwise its guest kernel is
+    # compiled again at every nixpkgs bump.
+    # Bump the deployed build with: nix flake update trynix
+    trynix.url = "github:fzakaria/trynix";
+
     # YouTube Music TUI clients (see modules/home/{ytm-player,yututui,yt-collate,youtube-music-cli})
     ytm-player = {
       url = "github:peternaame-boop/ytm-player";
