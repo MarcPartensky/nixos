@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use std::time::Duration;
 
 use crate::state::{place_label, Device, Kasm, Shared};
-use crate::util::{env_f, env_s, kv, now, now_f, run, run_timeout};
+use crate::util::{env_f, env_s, kv, now, now_f, read, run, run_timeout};
 
 fn ssh_opts(state_dir: &str, persist: bool, timeout_s: u64) -> Vec<String> {
     let mut v: Vec<String> = vec![
@@ -282,9 +282,35 @@ pub fn probe_tailscale(sh: &Shared) {
     *sh.net.lock().unwrap() = out;
 }
 
+const KASM_PORT: u16 = 8443;
+
+/// Established connections on a local port, from the text of /proc/net/tcp*.
+fn established(table: &str, port: u16) -> usize {
+    let suffix = format!(":{port:04X}");
+    table
+        .lines()
+        .skip(1)
+        .filter(|l| {
+            let mut f = l.split_whitespace().skip(1);
+            f.next().is_some_and(|local| local.ends_with(&suffix)) && f.nth(1) == Some("01")
+        })
+        .count()
+}
+
 /// Connected KasmVNC clients and video throughput (bytes sent / s), smoothed.
 pub fn sample_kasm(sh: &Shared) {
-    let (code, out) = run("ss", &["-Hti", "state", "established", "sport = :8443"], 8);
+    // Nobody connected is the usual case: /proc answers it without a fork.
+    // `ss` is only needed for the bytes sent, hence only with a client.
+    let clients: usize = ["/proc/net/tcp", "/proc/net/tcp6"]
+        .iter()
+        .filter_map(|p| read(p))
+        .map(|t| established(&t, KASM_PORT))
+        .sum();
+    let (code, out) = if clients > 0 {
+        run("ss", &["-Hti", "state", "established", &format!("sport = :{KASM_PORT}")], 8)
+    } else {
+        (0, String::new())
+    };
     let mut peers: Vec<String> = Vec::new();
     let mut total: u64 = 0;
     let mut current = false;
@@ -304,7 +330,8 @@ pub fn sample_kasm(sh: &Shared) {
                 }
             } else {
                 let fields: Vec<&str> = line.split_whitespace().collect();
-                if fields.len() >= 4 {
+                // Recv-Q first: anything else is an error message, not a peer
+                if fields.len() >= 4 && fields[0].parse::<u64>().is_ok() {
                     peers.push(fields[3].to_string());
                     current = true;
                 } else {
@@ -318,8 +345,10 @@ pub fn sample_kasm(sh: &Shared) {
     if let Some((pt, ptotal)) = k.prev {
         let dt = (t - pt).max(0.1);
         let bps = total.saturating_sub(ptotal) as f64 / dt;
+        // same smoothing in seconds whatever the tick (0.6 per 2 s)
+        let keep = 0.6f64.powf(dt / 2.0);
         k.ema = Some(match k.ema {
-            Some(e) => 0.6 * e + 0.4 * bps,
+            Some(e) => keep * e + (1.0 - keep) * bps,
             None => bps,
         });
     }
@@ -358,5 +387,21 @@ pub fn phone_off_for(phone: &Device) -> i64 {
         (now() - since).max(0)
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::established;
+
+    #[test]
+    fn counts_established_clients_of_the_port_only() {
+        let t = "  sl  local_address rem_address   st tx_queue\n\
+                 0: 0100007F:20FB 0100007F:C350 01 00000000:00000000\n\
+                 1: 00000000:20FB 00000000:0000 0A 00000000:00000000\n\
+                 2: 0100007F:C350 0100007F:20FB 01 00000000:00000000\n\
+                 3: 0100007F:20FB 0100007F:C351 06 00000000:00000000\n";
+        assert_eq!(established(t, 8443), 1);
+        assert_eq!(established("", 8443), 0);
     }
 }

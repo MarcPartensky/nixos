@@ -7,6 +7,9 @@
 # No extra dependency on the Mac beyond openssh + wl-clipboard on tower:
 # pbcopy/pbpaste are system tools. Pull runs before push in each pass,
 # so a local copy never overwrites an unread remote one.
+# One SSH connection is kept open and shared by every pass (ControlMaster).
+# A new one per second meant a full login each time on the other side (sshd,
+# PAM, logind, journal): 45 per minute measured on tower on 25/12/2026.
 { pkgs, lib, config, ... }:
 
 let
@@ -22,12 +25,23 @@ let
     POLL=1
     MAX_BYTES=''${CLIPSYNC_MAX_BYTES:-10485760}
     TMP=$(mktemp -d "$STATE/tmp.XXXXXX")
-    trap 'rm -rf "$TMP"' EXIT
+    # Shared connection. The keepalive is short on purpose: a pass waiting on a
+    # dead connection (sleep, network change) is stuck until it is noticed.
+    CTL="$STATE/ssh"
+    remote() {
+      local host="$1"
+      shift
+      ssh -o BatchMode=yes -o ConnectTimeout=5 \
+        -o ControlMaster=auto -o ControlPersist=60 -o ControlPath="$CTL" \
+        -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
+        "$host" "$@"
+    }
+    trap 'ssh -o ControlPath="$CTL" -O exit "$TOWER" 2>/dev/null; rm -rf "$TMP"' EXIT
 
     # The tower side needs WAYLAND_DISPLAY; discover it remotely instead of
     # hardcoding wayland-1 (niri picks -0/-1 by socket order).
     tower_get() {
-      ssh -o BatchMode=yes -o ConnectTimeout=5 "$TOWER" \
+      remote "$TOWER" \
         'export XDG_RUNTIME_DIR=/run/user/1000; for s in /run/user/1000/wayland-*; do case "$s" in *.lock) continue;; esac; WAYLAND_DISPLAY=$(basename "$s"); export WAYLAND_DISPLAY; wl-paste --list-types >/dev/null 2>&1 && break; done; wl-paste --type image/png 2>/dev/null || wl-paste --type text 2>/dev/null' \
         > "$TMP/tower.bin" 2>/dev/null
     }
@@ -36,7 +50,7 @@ let
       # command. Do NOT pass it as an ssh argument: ssh joins argv into
       # the remote shell line, which would leave $1 empty remotely and
       # make wl-copy copy "_" instead of stdin.
-      ssh -o BatchMode=yes -o ConnectTimeout=5 "$TOWER" \
+      remote "$TOWER" \
         "export XDG_RUNTIME_DIR=/run/user/1000; for s in /run/user/1000/wayland-*; do case \"\$s\" in *.lock) continue;; esac; WAYLAND_DISPLAY=\$(basename \"\$s\"); export WAYLAND_DISPLAY; wl-paste --list-types >/dev/null 2>&1 && break; done; wl-copy --type '$1'" \
         < "$TMP/push.bin" 2>/dev/null
     }

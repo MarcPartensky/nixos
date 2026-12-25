@@ -1,10 +1,11 @@
 //! Presence service: probes + snapshot + forecast, serves /api/state.
 //!
-//! Built to cost almost nothing: one tick thread (2 s) that reads a few
-//! files, two SSH probe threads that sleep between measurements, a
-//! single-threaded tokio HTTP server that returns an already-serialized string.
+//! Built to cost almost nothing: one tick thread (5 s) that reads a few
+//! files and only the NEW Hermes messages, two SSH probe threads that sleep
+//! between measurements, a single-threaded tokio HTTP server that returns an already-serialized string.
 mod automation;
 mod conf;
+mod hermes;
 mod model;
 mod probes;
 mod snapshot;
@@ -48,17 +49,19 @@ async fn main() {
 
     let sh = Arc::new(Shared::new(&state_dir));
     // initial model: built right away so that the page is not empty
-    let model = model::build_model(std::path::Path::new(&hermes_home));
-    let ctx = snapshot::Ctx {
+    let mut ctx = snapshot::Ctx {
         sh: sh.clone(),
         windows: model::load_windows(),
         overrides: model::load_overrides(),
-        model: Some(model),
-        model_at: util::now(),
+        model: None,
+        model_at: 0,
+        feed: hermes::Feed::new(&hermes_home, &state_dir),
+        labels: model::Labels::new(),
         hermes_home: hermes_home.clone(),
         hint_fresh: env_u("PRESENCE_HINT_FRESH", 180) as i64,
         conf: conf::load(&state_dir),
     };
+    ctx.learn();
 
     // history reloaded at startup (24 h)
     {
@@ -107,7 +110,7 @@ async fn main() {
     {
         let sh = sh.clone();
         let mut ctx = ctx;
-        let tick = env_f("PRESENCE_TICK", 2.0);
+        let tick = env_f("PRESENCE_TICK", 5.0);
         let history_every = env_u("PRESENCE_HISTORY_SECONDS", 60) as i64;
         let sample_every = env_u("PRESENCE_SAMPLE_SECONDS", 5) as i64;
         let mut cpu = model::CpuSampler::default();
@@ -161,7 +164,7 @@ async fn main() {
                         h.drain(0..cut);
                     }
                 }
-                if t - last_timeline >= 30 {
+                if t - last_timeline >= 60 {
                     last_timeline = t;
                     model::timeline(&sh, 24);
                 }
@@ -266,8 +269,8 @@ async fn api_forecast(State(sh): State<Arc<Shared>>) -> impl IntoResponse {
 }
 
 async fn api_timeline(State(sh): State<Arc<Shared>>) -> impl IntoResponse {
-    // The ticker refreshes this body every 30 s: no SQL query in
-    // the tokio runtime (a blocking Postgres client panics there).
+    // The ticker refreshes this body every minute (there is one sample per
+    // minute): no SQL query in the tokio runtime (a blocking Postgres client panics there).
     let body = sh.timeline_body.lock().map(|b| b.clone()).unwrap_or_default();
     if body.is_empty() {
         return (

@@ -13,6 +13,9 @@ pub struct Ctx {
     pub overrides: std::collections::HashMap<String, String>,
     pub model: Option<model::Model>,
     pub model_at: i64,
+    /// New Hermes messages, and the labelled minutes the model learns from.
+    pub feed: crate::hermes::Feed,
+    pub labels: model::Labels,
     pub hermes_home: String,
     pub hint_fresh: i64,
     /// Channels/devices/automation sources: nothing marc-specific hard-coded here.
@@ -21,58 +24,6 @@ pub struct Ctx {
 
 fn dev_json(d: &Device) -> Value {
     Value::Object(d.map.clone())
-}
-
-/// Hermes activity: USER messages only, cron/oneshot/subagent excluded.
-pub fn hermes_activity(hermes_home: &str, conf: &crate::conf::Conf) -> Value {
-    let db = format!("{hermes_home}/.hermes/state.db");
-    // Two safeguards, not one:
-    //  - allow-list of INTERACTIVE channels (comes from presence.json);
-    //  - explicit exclusion of automation sources, and of child sessions
-    //    (parent_session_id), so that a cron writing a user message
-    //    never makes marc present.
-    let sources = conf.interactive_sources_sql();
-    let auto = conf.automation_sources_sql();
-    let q = format!(
-        "select s.source, count(*), sum(case when m.timestamp > strftime('%s','now')-900 then 1 else 0 end), \
-         max(m.timestamp) from messages m join sessions s on s.id=m.session_id \
-         where s.archived=0 and m.role='user' and s.source in ({sources}) \
-         and s.source not in ({auto}) and s.parent_session_id is null \
-         and m.timestamp > strftime('%s','now')-3600 group by s.source order by 4 desc"
-    );
-    // IN-PROCESS read: `sqlite3` started from the sandboxed service
-    // failed (spawn refused) and the page displayed 0 messages without any error.
-    let mut channels: Vec<Value> = Vec::new();
-    let (mut n15, mut n60, mut last_at, mut last_src): (i64, i64, Option<f64>, String) =
-        (0, 0, None, String::new());
-    let mut ok = false;
-    let mut error = Value::Null;
-    match crate::model::db_rows(&db, &q) {
-        Ok(rows) => {
-            ok = true;
-            for (src, n, m15, at) in rows {
-                n60 += n;
-                n15 += m15;
-                if last_at.is_none() {
-                    last_at = Some(at);
-                    last_src = src.clone();
-                }
-                channels.push(json!({"source": src, "at": at, "n": n}));
-            }
-        }
-        Err(e) => error = Value::from(e),
-    }
-    json!({
-        "ok": ok,
-        "error": error,
-        "sessions_15m": if n15 > 0 { 1 } else { 0 },
-        "messages_15m": n15,
-        "messages_60m": n60,
-        "channels": channels,
-        "last_message_at": last_at,
-        "last_user_at": last_at,
-        "last_user_source": if last_src.is_empty() { Value::Null } else { Value::from(last_src) },
-    })
 }
 
 pub fn gateway(hermes_home: &str) -> Value {
@@ -198,13 +149,24 @@ fn where_am_i(
     ("unknown".into(), "no location signal".into())
 }
 
+impl Ctx {
+    /// Refreshes the forecast model from what is new since the last call.
+    pub fn learn(&mut self) {
+        self.feed.poll();
+        let fresh = self.feed.take_fresh();
+        self.labels.update(std::path::Path::new(&self.sh.state_dir), &fresh);
+        self.feed.save();
+        self.model = Some(model::build_model(&self.labels));
+        self.model_at = now();
+    }
+}
+
 /// Full snapshot + writing of devices.json and forecast.json.
 pub fn build(ctx: &mut Ctx) -> Value {
     let t = now();
     let t_f = now_f();
     if t - ctx.model_at > 300 {
-        ctx.model = Some(model::build_model(std::path::Path::new(&ctx.hermes_home)));
-        ctx.model_at = t;
+        ctx.learn();
         ctx.overrides = model::load_overrides();
     }
     probes::sample_kasm(&ctx.sh);
@@ -340,7 +302,8 @@ pub fn build(ctx: &mut Ctx) -> Value {
 
     // Hermes activity + fresh hint (only if it is fresh: a 02:00
     // message must not stick a "on the Mac" presence all night long)
-    let act = hermes_activity(&ctx.hermes_home, &ctx.conf);
+    ctx.feed.poll();
+    let act = ctx.feed.activity(&ctx.conf, t_f);
     let mut active_device = active_device;
     let mut why_active = why_active;
     let mut hint = Value::Null;
