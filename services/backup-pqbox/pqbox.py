@@ -670,6 +670,10 @@ def remote_existing(remote: "Remote", base: str, names: list[str]) -> list[str]:
     (`profiles/discord-bridge/gateway.sock`), while the local branch silently
     ignores both. We reproduce this behavior: names filtered here,
     and `--warning=no-file-ignored` on the tar command.
+
+    The callers also accept exit code 1 of tar ("file changed as we read it"):
+    Hermes keeps writing during the copy and the archive is complete. As an error
+    it threw away the whole run of the laptop (24 and 25/12/2026). 2 stays fatal.
     """
     listing = " ".join(shlex.quote(n) for n in names)
     cmd = (
@@ -818,7 +822,7 @@ def do_tier(tier: str, cfg: dict, outdir: Path, rack: str, mirror: str, no_rack:
                 if present:
                     names = " ".join(shlex.quote(n) for n in present)
                     state_src.stream_to(
-                        f"tar -C {shlex.quote(HERMES_REMOTE_DIR)} -c --warning=no-file-ignored {names}", stage / "hermes-etat.tar"
+                        f"tar -C {shlex.quote(HERMES_REMOTE_DIR)} -c --warning=no-file-ignored {names} || [ $? -eq 1 ]", stage / "hermes-etat.tar"
                     )
                 else:
                     print(f"  !! empty Hermes state on {STATE_REMOTE_HOST}")
@@ -834,7 +838,7 @@ def do_tier(tier: str, cfg: dict, outdir: Path, rack: str, mirror: str, no_rack:
                 if present:
                     names = " ".join(shlex.quote(n) for n in present)
                     state_src.stream_to(
-                        f"tar -C {shlex.quote(HERMES_REMOTE_DIR)} -c --warning=no-file-ignored {names}", stage / "hermes-lourd.tar"
+                        f"tar -C {shlex.quote(HERMES_REMOTE_DIR)} -c --warning=no-file-ignored {names} || [ $? -eq 1 ]", stage / "hermes-lourd.tar"
                     )
                 else:
                     print(f"  !! empty Hermes state on {STATE_REMOTE_HOST}")
