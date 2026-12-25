@@ -31,6 +31,7 @@
     wsSocksPort = 1083;
     wsHttpPort = 1084;
     tailscaleUserspace = true;
+    prootSftp = true;
 
     # Rooted LineageOS: `ssh root@tablet` (see root-ssh.nix).
     rootSshd = true;

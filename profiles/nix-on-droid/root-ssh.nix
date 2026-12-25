@@ -160,6 +160,11 @@ let
     while true; do
       $BB chroot $R /bin/sh -c '[ ! -x ${profileBin}/nod-android-apps ] || exec ${profileBin}/nod-android-apps --if-changed'
       $BB chroot $R /bin/sh -c '[ ! -x ${profileBin}/nod-android-home ] || exec ${profileBin}/nod-android-home --if-changed'
+      # The app may not read the battery (SELinux): nod-power gets it from here.
+      # Only into the file the app made: one made by root has a label it cannot read.
+      if [ -f ${home}/power/battery ]; then
+        echo "$(cat /sys/class/power_supply/battery/capacity) $(cat /sys/class/power_supply/battery/status)" > ${home}/power/battery
+      fi
       sleep 300
     done &
 

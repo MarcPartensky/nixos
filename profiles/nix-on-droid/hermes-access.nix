@@ -121,6 +121,33 @@ let
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower"
   ] ++ config.nod-access.rootAuthorizedKeys;
 
+  # sftp-server exits at once under proot: it insists on being "undumpable"
+  # (prctl), which proot does not grant. It holds no secret, so tell it yes.
+  # (A shim, not a patched openssh: that one takes 40 min to build on a tablet.)
+  prootPrctl = pkgs.runCommandCC "proot-prctl.so" {} ''
+    cat > prctl.c <<'EOF'
+    #include <stdarg.h>
+    #include <sys/prctl.h>
+    #include <sys/syscall.h>
+    #include <unistd.h>
+    int prctl(int option, ...) {
+      unsigned long a[4];
+      va_list ap;
+      if (option == PR_SET_DUMPABLE) return 0;
+      va_start(ap, option);
+      for (int i = 0; i < 4; i++) a[i] = va_arg(ap, unsigned long);
+      va_end(ap);
+      return syscall(SYS_prctl, option, a[0], a[1], a[2], a[3]);
+    }
+    EOF
+    $CC -shared -fPIC -O2 -o $out prctl.c
+  '';
+  prootSftp = pkgs.writeScript "proot-sftp-server" ''
+    #!${pkgs.runtimeShell}
+    export LD_PRELOAD=${prootPrctl}
+    exec ${pkgs.openssh}/libexec/sftp-server "$@"
+  '';
+
   sshdConfig = pkgs.writeText "phone-sshd_config" ''
     Port ${toString sshdPort}
     ListenAddress 0.0.0.0
@@ -134,7 +161,7 @@ let
     AllowUsers ${config.user.userName}
     StrictModes no
     PrintMotd no
-    Subsystem sftp internal-sftp
+    Subsystem sftp ${if config.nod-access.prootSftp then "${prootSftp}" else "internal-sftp"}
   '';
 
   authorizedKeysFile = pkgs.writeText "phone-authorized_keys"
@@ -225,7 +252,12 @@ let
 
     # 1) sshd (retries: startup can fail on a port still occupied)
     if alive ${sshdDir}/sshd.pid sshd; then
-      :
+      # It reads its config only at startup, and an activation rewrites the file.
+      # The reload rewrites the pid file; open sessions stay up.
+      if [ ${sshdDir}/sshd_config -nt ${sshdDir}/sshd.pid ]; then
+        kill -HUP "$($core/cat ${sshdDir}/sshd.pid)"
+        echo "[up $(date 2>/dev/null)] sshd reloaded (new config)" >> ${sshdDir}/up.log
+      fi
     else
       $core/rm -f ${sshdDir}/sshd.pid
       n=0
@@ -367,6 +399,7 @@ in
       type = lib.types.port;
       default = 1082;
     };
+    prootSftp = lib.mkEnableOption "an sftp server that runs under proot, for devices where the stock one exits at once";
     tailscaleUserspace = lib.mkOption {
       type = lib.types.bool;
       default = false;
