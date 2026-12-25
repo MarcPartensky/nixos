@@ -124,12 +124,33 @@
         deck
         memories
         notes
-        user_oidc # OIDC CONSUMER: allows logging into Nextcloud WITH
-        # a zitadel account (auth.marcpartensky.com). The provider config
-        # ("Zitadel", client_id 317450151415316483) is already in the database in
-        # oc_user_oidc_providers; the app being uninstalled, it was
-        # simply unusable. The already-linked accounts are in oc_user_oidc.
         ;
+      # OIDC CONSUMER: allows logging into Nextcloud WITH a zitadel account
+      # (auth.marcpartensky.com). The provider is declared by
+      # nextcloud-oidc-provider below; the linked accounts are in oc_user_oidc.
+      #
+      # Patched: on tower auth.marcpartensky.com resolves to the mesh proxy
+      # (100.64.0.3, see modules/public-hosts.nix) and Nextcloud's SSRF guard
+      # refuses private addresses ("violates local access rules"), so the login
+      # died before reaching Zitadel. The exception covers this single host over
+      # https; `allow_local_remote_servers = true` would lift the guard for every
+      # app and user. --replace-fail breaks the build if upstream moves the code.
+      # signature.json goes away because it cannot match a patched file (the
+      # source stays pinned by its Nix hash).
+      user_oidc = pkgs.runCommand "nextcloud-app-user_oidc-mesh-issuer" {} ''
+        cp -r ${config.services.nextcloud.package.packages.apps.user_oidc} $out
+        chmod -R u+w $out
+        rm $out/appinfo/signature.json
+        substituteInPlace $out/lib/Helper/HttpClientHelper.php \
+          --replace-fail \
+            'return $this->clientService->newClient()->get($url, $options)' \
+            'if (str_starts_with((string)$url, "https://auth.marcpartensky.com/")) { $options["nextcloud"]["allow_local_address"] = true; }
+            return $this->clientService->newClient()->get($url, $options)' \
+          --replace-fail \
+            'return $this->clientService->newClient()->post($url, $options)' \
+            'if (str_starts_with((string)$url, "https://auth.marcpartensky.com/")) { $options["nextcloud"]["allow_local_address"] = true; }
+            return $this->clientService->newClient()->post($url, $options)'
+      '';
       # WARNING: "oidc" (H2CK) is the REVERSE, Nextcloud as an OIDC PROVIDER.
       # Kept because external clients may be registered there (oc_oidc_clients).
       oidc = pkgs.fetchNextcloudApp {
