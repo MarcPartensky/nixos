@@ -9,6 +9,10 @@
 # routes: /logout (ends the ZITADEL session) and /whoami (the login name, read
 # by the apps that greet the person).
 #
+# People recover and manage their own access here too: /password/reset (one-time
+# link, signs in right after), /password/forgot (emails that link) and /account
+# (change password, passkeys).
+#
 # It has to be reachable BEFORE anyone is logged in, hence one Pangolin
 # resource without SSO (SSO in front of the account page would be a login to
 # the account page).
