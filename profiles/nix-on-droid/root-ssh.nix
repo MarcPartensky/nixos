@@ -35,6 +35,7 @@ let
   prefix = config.build.installationDir;
   rootHome = "${prefix}/root";
   sshdDir = "${home}/sshd";
+  appSshdPort = 8023; # sshdPort in hermes-access.nix
   profileBin = "/nix/var/nix/profiles/nix-on-droid/nix-on-droid-path/bin";
 
   authorizedKeysFile = pkgs.writeText "root-authorized_keys"
@@ -94,9 +95,18 @@ let
     if [ "$1" != inner ]; then
       # App data is encrypted until the first unlock after a boot.
       until [ -e "$P/nix/store" ] && [ -f ${sshdDir}/ssh_host_ed25519_key ]; do sleep 5; done
-      # The app data is unlocked: start the app, whose shell runs phone-up.
-      [ "$(getprop sys.boot_completed)" = 1 ] || sleep 20
-      pidof com.termux.nix >/dev/null || am start -n com.termux.nix/com.termux.app.TermuxActivity
+      # The app data is unlocked: open the app, whose shell runs phone-up, until
+      # its sshd answers. A running app process proves nothing: Android starts
+      # one for the boot broadcast, without any shell.
+      (
+        until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
+        n=0
+        while [ $n -lt 15 ] && ! nc -w 3 -z 127.0.0.1 ${toString appSshdPort} 2>/dev/null; do
+          am start -n com.termux.nix/com.termux.app.TermuxActivity
+          n=$((n + 1))
+          sleep 20
+        done
+      ) </dev/null >/dev/null 2>&1 &
       # busybox makes every mount of the new namespace private.
       exec $BB unshare -m /system/bin/sh "$0" inner
     fi
