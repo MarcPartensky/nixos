@@ -42,8 +42,8 @@ let
   #     demote marc's account: the Zitadel role claim
   #     (urn:zitadel:iam:org:project:roles) is a JSON object, not the array the
   #     plugin's role parser expects, so nothing ever matches. Access control
-  #     stays where it is today: projectRoleCheck on the Zitadel project decides
-  #     who may log in, Jellyfin decides what they may do.
+  #     stays with Zitadel, which decides who may log in (a basic app, see
+  #     services/basic-profile); Jellyfin decides what they may do.
   #   DisablePushedAuthorization = true: Zitadel 2.71 serves no PAR endpoint.
   #   CanonicalLinks: the plugin's canonical name is the preferred_username
   #     claim, i.e. marc's Zitadel login (an email address), which does not match

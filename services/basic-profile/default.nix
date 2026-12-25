@@ -1,23 +1,30 @@
 # The "basic" profile: what an ordinary person of the infra may open.
 #
-# Every minute, any ACTIVE HUMAN account of ZITADEL that never received the
-# profile gets it: the ZITADEL roles below, plus a Pangolin account with the
-# Member role. Creating the account in ZITADEL is therefore enough.
+# Nobody receives a role for it. An app is basic when its door lets every active
+# account in:
 #
-# - Each account is handled ONCE per version of the profile (state in
-#   /var/lib/basic-profile). An access removed by hand stays removed; changing
-#   `roles` here applies the profile again to everybody.
+# - An app that signs in through ZITADEL: its project has `projectRoleCheck` off.
+#   Jellyfin, Event, RentScout and Wiki are in that case; `open_projects.py`
+#   flips the setting. People who sign up by themselves are included, on purpose.
+# - An app behind Pangolin alone (Capi, Feishin, Arr...): its resource is
+#   attached to the Member role, once per app.
+#
+# Every other project keeps `projectRoleCheck` on, and its role is what opens it.
+# An app whose users share the same data or rights must stay that way.
+#
+# What is left to do per person is the Pangolin account. Every minute, any ACTIVE
+# HUMAN account of ZITADEL never seen before gets one, with the Member role.
+#
+# - Each account is handled ONCE (state in /var/lib/basic-profile): one removed
+#   by hand stays removed.
 # - More than `maxPerRun` accounts to complete at once is refused and the unit
-#   fails: importing an address book must not open the apps to all of it.
+#   fails. This only protects the apps behind Pangolin: an account imported as
+#   ACTIVE enters the open ZITADEL projects at once, so import people inactive.
 # - Deactivated accounts are ignored: ZITADEL already refuses their sign-in.
-# - Nobody loses anything here: extra roles are left alone, an Admin of Pangolin
-#   is only reported.
+# - Nobody loses anything here: an Admin of Pangolin is only reported.
 #
 # Sonarr, Radarr, Hermes and Duplex are left out on purpose: none of them
 # separates its users.
-#
-# The apps behind Pangolin alone (Capi, Feishin, RentScout, Wiki) are attached to
-# the Member role in Pangolin itself, not here.
 #
 #   journalctl -u basic-profile          what was given, and to whom
 {
@@ -35,22 +42,11 @@
     idpId = 1; # Zitadel
     zitadelTokenFile = "/run/credentials/basic-profile.service/zitadel";
     pangolinKeyFile = "/run/credentials/basic-profile.service/pangolin";
-    inherit (cfg) roles pangolinRoleId exclude excludePrefixes maxPerRun;
+    inherit (cfg) pangolinRoleId exclude excludePrefixes maxPerRun;
   };
 in {
   options.services.basicProfile = {
-    enable = lib.mkEnableOption "the basic profile for every active ZITADEL account";
-
-    roles = lib.mkOption {
-      type = lib.types.attrsOf lib.types.str;
-      default = {
-        jellyfin = "401662258221941036";
-        event = "401835224507351340";
-        rentscout = "403892945939333420";
-        wiki = "399205276126806316"; # project docs-compare
-      };
-      description = "ZITADEL roles of the profile: role key -> project id.";
-    };
+    enable = lib.mkEnableOption "a Pangolin Member account for every active ZITADEL account";
 
     pangolinRoleId = lib.mkOption {
       type = lib.types.int;
@@ -61,13 +57,13 @@ in {
     exclude = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = ["marc" "sso.probe"];
-      description = "Login names that never receive the profile.";
+      description = "Login names that never receive a Pangolin account.";
     };
 
     excludePrefixes = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = ["zz-"];
-      description = "Login name prefixes that never receive the profile (test accounts).";
+      description = "Login name prefixes that never receive a Pangolin account (test accounts).";
     };
 
     maxPerRun = lib.mkOption {
@@ -79,7 +75,7 @@ in {
 
   config = lib.mkIf cfg.enable {
     systemd.services.basic-profile = {
-      description = "Give the basic profile to new ZITADEL accounts";
+      description = "Give a Pangolin account to new ZITADEL accounts";
       after = ["network-online.target"];
       wants = ["network-online.target"];
       serviceConfig = {
