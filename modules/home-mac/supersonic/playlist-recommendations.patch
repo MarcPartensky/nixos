@@ -1,0 +1,538 @@
+diff --git a/backend/playlistrecommendations.go b/backend/playlistrecommendations.go
+new file mode 100644
+index 0000000..a189f1c
+--- /dev/null
++++ b/backend/playlistrecommendations.go
+@@ -0,0 +1,160 @@
++package backend
++
++import (
++	"math/rand/v2"
++	"sort"
++	"strings"
++	"sync"
++
++	"github.com/deluan/sanitize"
++	"github.com/dweymouth/supersonic/backend/mediaprovider"
++)
++
++const (
++	recommendationSeeds       = 10
++	recommendationConcurrency = 3
++	recommendationsPerSeed    = 40
++	recommendationsPerArtist  = 2
++	// Reciprocal rank fusion constant: damps the lead of a first place, so that
++	// being suggested by several seeds outweighs ranking high for only one.
++	recommendationRankDamping = 20
++)
++
++type songRadioProvider interface {
++	GetSongRadio(trackID string, count int) ([]*mediaprovider.Track, error)
++}
++
++// GetPlaylistRecommendations suggests tracks that fit a playlist but are not in it.
++// It asks the server for the song radio of a random sample of the playlist and
++// ranks first the tracks that several of the sampled songs lead to.
++// An error is returned only if every request failed.
++func GetPlaylistRecommendations(server songRadioProvider, playlist []*mediaprovider.Track, count int) ([]*mediaprovider.Track, error) {
++	seeds := pickRecommendationSeeds(playlist, recommendationSeeds)
++	radios := make([][]*mediaprovider.Track, len(seeds))
++	errs := make([]error, len(seeds))
++
++	var wg sync.WaitGroup
++	slots := make(chan struct{}, recommendationConcurrency)
++	for i, seed := range seeds {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			slots <- struct{}{}
++			defer func() { <-slots }()
++			radios[i], errs[i] = server.GetSongRadio(seed.ID, recommendationsPerSeed)
++		}()
++	}
++	wg.Wait()
++
++	failed := 0
++	var lastErr error
++	for _, err := range errs {
++		if err != nil {
++			failed++
++			lastErr = err
++		}
++	}
++	if failed > 0 && failed == len(seeds) {
++		return nil, lastErr
++	}
++	return rankRecommendations(playlist, radios, count), nil
++}
++
++// pickRecommendationSeeds samples up to n tracks, one per artist while it can,
++// so that one dominant artist does not decide for the whole playlist.
++func pickRecommendationSeeds(playlist []*mediaprovider.Track, n int) []*mediaprovider.Track {
++	var seeds, spare []*mediaprovider.Track
++	seenArtists := make(map[string]struct{})
++	seenTracks := make(map[string]struct{})
++	for _, i := range rand.Perm(len(playlist)) {
++		tr := playlist[i]
++		if _, ok := seenTracks[tr.ID]; ok {
++			continue
++		}
++		seenTracks[tr.ID] = struct{}{}
++		artist := recommendationArtistKey(tr)
++		if _, ok := seenArtists[artist]; ok {
++			spare = append(spare, tr)
++			continue
++		}
++		seenArtists[artist] = struct{}{}
++		seeds = append(seeds, tr)
++	}
++	seeds = append(seeds, spare...)
++	return seeds[:min(n, len(seeds))]
++}
++
++func rankRecommendations(playlist []*mediaprovider.Track, radios [][]*mediaprovider.Track, count int) []*mediaprovider.Track {
++	// The same recording can have another ID (other album, or a copy found online),
++	// so tracks are matched by artist and title as well as by ID.
++	ownedIDs := make(map[string]struct{}, len(playlist))
++	ownedKeys := make(map[string]struct{}, len(playlist))
++	for _, tr := range playlist {
++		ownedIDs[tr.ID] = struct{}{}
++		ownedKeys[recommendationTrackKey(tr)] = struct{}{}
++	}
++
++	type candidate struct {
++		track *mediaprovider.Track
++		score float64
++	}
++	byKey := make(map[string]*candidate)
++	var candidates []*candidate
++	for _, radio := range radios {
++		seenInRadio := make(map[string]struct{}, len(radio))
++		for rank, tr := range radio {
++			key := recommendationTrackKey(tr)
++			if _, ok := ownedIDs[tr.ID]; ok {
++				continue
++			}
++			if _, ok := ownedKeys[key]; ok {
++				continue
++			}
++			if _, ok := seenInRadio[key]; ok {
++				continue
++			}
++			seenInRadio[key] = struct{}{}
++			c, ok := byKey[key]
++			if !ok {
++				c = &candidate{track: tr}
++				byKey[key] = c
++				candidates = append(candidates, c)
++			}
++			c.score += 1 / float64(recommendationRankDamping+rank)
++		}
++	}
++	sort.SliceStable(candidates, func(i, j int) bool {
++		return candidates[i].score > candidates[j].score
++	})
++
++	perArtist := make(map[string]int)
++	result := make([]*mediaprovider.Track, 0, count)
++	for _, c := range candidates {
++		if len(result) == count {
++			break
++		}
++		artist := recommendationArtistKey(c.track)
++		if perArtist[artist] == recommendationsPerArtist {
++			continue
++		}
++		perArtist[artist]++
++		result = append(result, c.track)
++	}
++	return result
++}
++
++func recommendationArtistKey(tr *mediaprovider.Track) string {
++	if len(tr.ArtistNames) == 0 {
++		return ""
++	}
++	return strings.ToLower(strings.TrimSpace(sanitize.Accents(tr.ArtistNames[0])))
++}
++
++func recommendationTrackKey(tr *mediaprovider.Track) string {
++	title := strings.ToLower(sanitize.Accents(tr.Title))
++	// drop "(feat. X)", "[Remastered]" and the like
++	if i := strings.IndexAny(title, "(["); i > 0 {
++		title = title[:i]
++	}
++	return recommendationArtistKey(tr) + "\x00" + strings.TrimSpace(title)
++}
+diff --git a/backend/playlistrecommendations_test.go b/backend/playlistrecommendations_test.go
+new file mode 100644
+index 0000000..d4112a0
+--- /dev/null
++++ b/backend/playlistrecommendations_test.go
+@@ -0,0 +1,118 @@
++package backend
++
++import (
++	"errors"
++	"fmt"
++	"sync/atomic"
++	"testing"
++
++	"github.com/dweymouth/supersonic/backend/mediaprovider"
++)
++
++type fakeRadio struct {
++	radios map[string][]*mediaprovider.Track
++	calls  atomic.Int32
++}
++
++func (f *fakeRadio) GetSongRadio(id string, _ int) ([]*mediaprovider.Track, error) {
++	f.calls.Add(1)
++	if r, ok := f.radios[id]; ok {
++		return r, nil
++	}
++	return nil, errors.New("no radio")
++}
++
++func recTrack(id, artist, title string) *mediaprovider.Track {
++	return &mediaprovider.Track{ID: id, Title: title, ArtistNames: []string{artist}}
++}
++
++func TestRecommendationsRankSharedTracksFirst(t *testing.T) {
++	playlist := []*mediaprovider.Track{recTrack("p1", "A", "One"), recTrack("p2", "B", "Two")}
++	shared := recTrack("s", "C", "Shared")
++	f := &fakeRadio{radios: map[string][]*mediaprovider.Track{
++		"p1": {recTrack("x", "D", "Only first"), shared},
++		"p2": {recTrack("y", "E", "Only second"), shared},
++	}}
++	recs, err := GetPlaylistRecommendations(f, playlist, 10)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(recs) != 3 || recs[0].ID != "s" {
++		t.Fatalf("want the shared track first of 3, got %v", recs)
++	}
++}
++
++func TestRecommendationsSkipOwnedAndDuplicates(t *testing.T) {
++	playlist := []*mediaprovider.Track{recTrack("p1", "Beyoncé", "Halo")}
++	f := &fakeRadio{radios: map[string][]*mediaprovider.Track{"p1": {
++		recTrack("p1", "Beyoncé", "Halo"),
++		recTrack("other-id", "Beyonce", "Halo (Live)"),
++		recTrack("n1", "Z", "New"),
++		recTrack("n2", "Z", "New [Remastered]"),
++	}}}
++	recs, err := GetPlaylistRecommendations(f, playlist, 10)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(recs) != 1 || recs[0].ID != "n1" {
++		t.Fatalf("want only n1, got %v", recs)
++	}
++}
++
++func TestRecommendationsLimits(t *testing.T) {
++	var playlist []*mediaprovider.Track
++	radios := map[string][]*mediaprovider.Track{}
++	for i := range 50 {
++		id := fmt.Sprintf("p%d", i)
++		playlist = append(playlist, recTrack(id, id, id))
++		for j := range 40 {
++			radios[id] = append(radios[id], recTrack(fmt.Sprintf("r%d", j), fmt.Sprintf("artist%d", j/5), fmt.Sprintf("t%d", j)))
++		}
++	}
++	f := &fakeRadio{radios: radios}
++	recs, err := GetPlaylistRecommendations(f, playlist, 12)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(recs) != 12 {
++		t.Fatalf("want 12 tracks, got %d", len(recs))
++	}
++	if n := f.calls.Load(); n != recommendationSeeds {
++		t.Fatalf("want %d requests, got %d", recommendationSeeds, n)
++	}
++	perArtist := map[string]int{}
++	for _, r := range recs {
++		if perArtist[r.ArtistNames[0]]++; perArtist[r.ArtistNames[0]] > recommendationsPerArtist {
++			t.Fatalf("too many tracks by %s", r.ArtistNames[0])
++		}
++	}
++}
++
++func TestRecommendationsErrors(t *testing.T) {
++	playlist := []*mediaprovider.Track{recTrack("p1", "A", "One"), recTrack("p2", "B", "Two")}
++	f := &fakeRadio{radios: map[string][]*mediaprovider.Track{"p1": {recTrack("n", "C", "New")}}}
++	if recs, err := GetPlaylistRecommendations(f, playlist, 5); err != nil || len(recs) != 1 {
++		t.Fatalf("one failed seed must not fail the rest: %v %v", recs, err)
++	}
++	if _, err := GetPlaylistRecommendations(&fakeRadio{}, playlist, 5); err == nil {
++		t.Fatal("want an error when every seed fails")
++	}
++	if recs, err := GetPlaylistRecommendations(&fakeRadio{}, nil, 5); err != nil || len(recs) != 0 {
++		t.Fatalf("empty playlist: %v %v", recs, err)
++	}
++}
++
++func TestSeedsPreferDistinctArtists(t *testing.T) {
++	var playlist []*mediaprovider.Track
++	for i := range 30 {
++		playlist = append(playlist, recTrack(fmt.Sprintf("m%d", i), "Main", fmt.Sprintf("m%d", i)))
++	}
++	playlist = append(playlist, recTrack("a", "A", "a"), recTrack("b", "B", "b"))
++	found := map[string]bool{}
++	for _, s := range pickRecommendationSeeds(playlist, 5) {
++		found[s.ArtistNames[0]] = true
++	}
++	if len(found) != 3 {
++		t.Fatalf("want all 3 artists among the seeds, got %v", found)
++	}
++}
+diff --git a/res/translations/en.json b/res/translations/en.json
+index 8002d5d..410f7d8 100644
+--- a/res/translations/en.json
++++ b/res/translations/en.json
+@@ -1,4 +1,8 @@
+ {
++    "Recommendations": "Recommendations",
++    "Recommended for this playlist": "Recommended for this playlist",
++    "Add selected to this playlist": "Add selected to this playlist",
++    "Select one or more tracks first": "Select one or more tracks first",
+     "A new version is available": "A new version is available",
+     "About": "About",
+     "Add Server": "Add Server",
+diff --git a/res/translations/fr.json b/res/translations/fr.json
+index 845ccca..eb20a57 100644
+--- a/res/translations/fr.json
++++ b/res/translations/fr.json
+@@ -1,4 +1,8 @@
+ {
++    "Recommendations": "Recommandations",
++    "Recommended for this playlist": "Recommandés pour cette playlist",
++    "Add selected to this playlist": "Ajouter la sélection à cette playlist",
++    "Select one or more tracks first": "Sélectionnez d'abord un ou plusieurs titres",
+     "A new version is available": "Une version plus récente est disponible",
+     "About": "À propos",
+     "Add Server": "Ajouter un serveur",
+diff --git a/ui/browsing/playlistpage.go b/ui/browsing/playlistpage.go
+index abb413f..441d590 100644
+--- a/ui/browsing/playlistpage.go
++++ b/ui/browsing/playlistpage.go
+@@ -36,6 +36,9 @@ type PlaylistPage struct {
+ 	tracks       []*mediaprovider.Track
+ 	nowPlayingID string
+ 	container    *fyne.Container
++
++	body            *fyne.Container // the tracklist, and the recommendations when shown
++	recommendations *playlistRecommendations
+ }
+ 
+ type playlistPageState struct {
+@@ -108,9 +111,10 @@ func newPlaylistPage(
+ 	// connect tracklist actions
+ 	a.contr.ConnectTracklistActions(a.tracklist)
+ 
++	a.body = container.NewStack(a.tracklist)
+ 	a.container = container.NewBorder(
+ 		container.New(&layout.CustomPaddedLayout{LeftPadding: 15, RightPadding: 15, TopPadding: 15, BottomPadding: 10}, a.header),
+-		nil, nil, nil, container.New(&layout.CustomPaddedLayout{LeftPadding: 15, RightPadding: 15, BottomPadding: 15}, a.tracklist))
++		nil, nil, nil, container.New(&layout.CustomPaddedLayout{LeftPadding: 15, RightPadding: 15, BottomPadding: 15}, a.body))
+ 
+ 	a.tracklist.SetLoading(true)
+ 	go a.load()
+@@ -144,6 +148,9 @@ func (a *PlaylistPage) OnSongChange(item mediaprovider.MediaItem, lastScrobbledI
+ 	a.nowPlayingID = sharedutil.MediaItemIDOrEmptyStr(item)
+ 	a.tracklist.SetNowPlaying(a.nowPlayingID)
+ 	a.tracklist.IncrementPlayCount(sharedutil.MediaItemIDOrEmptyStr(lastScrobbledIfAny))
++	if a.recommendations != nil {
++		a.recommendations.tracklist.SetNowPlaying(a.nowPlayingID)
++	}
+ }
+ 
+ func (a *PlaylistPage) Reload() {
+@@ -196,7 +203,11 @@ func (a *PlaylistPage) load() {
+ 			a.tracklist.ScrollToOffset(a.scroll)
+ 			a.scroll = 0
+ 		}
++		firstLoad := a.header.playlistInfo == nil
+ 		a.header.Update(playlist)
++		if firstLoad && a.recommendations != nil {
++			a.recommendations.load()
++		}
+ 	})
+ }
+ 
+@@ -437,7 +448,12 @@ func NewPlaylistPageHeader(page *PlaylistPage) *PlaylistPageHeader {
+ 		pop.ShowAtPosition(fyne.NewPos(pos.X, pos.Y+menuBtn.Size().Height))
+ 	}
+ 
+-	buttonRow = container.NewHBox(a.editButton, playButton, shuffleBtn, searchBtn, menuBtn)
++	recommendBtn := widget.NewButtonWithIcon(lang.L("Recommendations"), myTheme.AutoplayIcon, func() {
++		a.page.toggleRecommendations()
++	})
++
++	// searchBtn must stay at index 3, its animation replaces it by position
++	buttonRow = container.NewHBox(a.editButton, playButton, shuffleBtn, searchBtn, menuBtn, recommendBtn)
+ 
+ 	a.collapseBtn = widgets.NewHeaderCollapseButton(func() {
+ 		a.Compact = !a.Compact
+@@ -462,6 +478,7 @@ func NewPlaylistPageHeader(page *PlaylistPage) *PlaylistPageHeader {
+ }
+ 
+ func (a *PlaylistPageHeader) Clear() {
++	a.playlistInfo = nil
+ 	a.titleLabel.Segments[0].(*widget.TextSegment).Text = ""
+ 	a.createdAtLabel.Text = ""
+ 	a.descriptionLabel.Text = ""
+diff --git a/ui/browsing/playlistrecommendations.go b/ui/browsing/playlistrecommendations.go
+new file mode 100644
+index 0000000..d688bcc
+--- /dev/null
++++ b/ui/browsing/playlistrecommendations.go
+@@ -0,0 +1,146 @@
++package browsing
++
++import (
++	"log"
++
++	"github.com/dweymouth/supersonic/backend"
++	"github.com/dweymouth/supersonic/backend/mediaprovider"
++	"github.com/dweymouth/supersonic/sharedutil"
++	"github.com/dweymouth/supersonic/ui/widgets"
++
++	"fyne.io/fyne/v2"
++	"fyne.io/fyne/v2/container"
++	"fyne.io/fyne/v2/lang"
++	"fyne.io/fyne/v2/layout"
++	"fyne.io/fyne/v2/theme"
++	"fyne.io/fyne/v2/widget"
++)
++
++const playlistRecommendationCount = 30
++
++// playlistRecommendations is the panel below a playlist that lists tracks which fit it.
++// It has its own tracklist: the playlist's one edits by position in the playlist,
++// so tracks that are not in the playlist must never be shown in it.
++type playlistRecommendations struct {
++	page      *PlaylistPage
++	tracklist *widgets.Tracklist
++	addBtn    *widget.Button
++	container *fyne.Container
++	request   int
++}
++
++func newPlaylistRecommendations(page *PlaylistPage) *playlistRecommendations {
++	r := &playlistRecommendations{page: page}
++
++	_, canRate := page.sm.Server.(mediaprovider.SupportsRating)
++	_, canShare := page.sm.Server.(mediaprovider.SupportsSharing)
++	r.tracklist = widgets.NewTracklist(nil, page.im, false)
++	r.tracklist.SetVisibleColumns(page.conf.TracklistColumns)
++	r.tracklist.Options = widgets.TracklistOptions{
++		AutoNumber:     true,
++		DisableRating:  !canRate,
++		DisableSharing: !canShare,
++	}
++	page.contr.ConnectTracklistActions(r.tracklist)
++	r.tracklist.SetNowPlaying(page.nowPlayingID)
++
++	title := widget.NewLabelWithStyle(lang.L("Recommended for this playlist"),
++		fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
++	playBtn := widget.NewButtonWithIcon(lang.L("Play"), theme.MediaPlayIcon(), func() {
++		if tracks := r.tracklist.GetTracks(); len(tracks) > 0 {
++			page.pm.LoadTracks(tracks, backend.Replace, false)
++			page.pm.PlayFromBeginning()
++		}
++	})
++	r.addBtn = widget.NewButtonWithIcon(lang.L("Add selected to this playlist"), theme.ContentAddIcon(), r.addSelected)
++	refreshBtn := widget.NewButtonWithIcon("", theme.ViewRefreshIcon(), r.load)
++	closeBtn := widget.NewButtonWithIcon("", theme.CancelIcon(), page.toggleRecommendations)
++
++	r.container = container.NewBorder(
++		container.NewHBox(title, layout.NewSpacer(), playBtn, r.addBtn, refreshBtn, closeBtn),
++		nil, nil, nil, r.tracklist)
++	return r
++}
++
++func (r *playlistRecommendations) load() {
++	info := r.page.header.playlistInfo
++	if info == nil {
++		return // playlist not loaded yet: PlaylistPage.load calls again when it is
++	}
++	if info.Owner == r.page.sm.LoggedInUser {
++		r.addBtn.Enable()
++	} else {
++		r.addBtn.Disable()
++	}
++	r.request++
++	request := r.request
++	playlist := r.page.tracks
++	server := r.page.sm.Server
++	r.tracklist.SetLoading(true)
++	go func() {
++		recs, err := backend.GetPlaylistRecommendations(server, playlist, playlistRecommendationCount)
++		fyne.Do(func() {
++			if r.page.disposed || request != r.request {
++				return
++			}
++			r.tracklist.SetLoading(false)
++			if err != nil {
++				log.Printf("error getting playlist recommendations: %s", err.Error())
++				r.page.contr.ToastProvider.ShowErrorToast(lang.L("An error occurred"))
++				return
++			}
++			r.tracklist.UnselectAll()
++			r.tracklist.SetTracks(recs)
++			r.tracklist.SetNowPlaying(r.page.nowPlayingID)
++		})
++	}()
++}
++
++func (r *playlistRecommendations) addSelected() {
++	ids := r.tracklist.SelectedTrackIDs()
++	if len(ids) == 0 {
++		r.page.contr.ToastProvider.ShowErrorToast(lang.L("Select one or more tracks first"))
++		return
++	}
++	r.addBtn.Disable()
++	server := r.page.sm.Server
++	playlistID := r.page.playlistID
++	go func() {
++		err := server.AddPlaylistTracks(playlistID, ids)
++		fyne.Do(func() {
++			if r.page.disposed {
++				return
++			}
++			r.addBtn.Enable()
++			if err != nil {
++				log.Printf("error adding tracks to playlist: %s", err.Error())
++				r.page.contr.ToastProvider.ShowErrorToast(
++					lang.L("An error occurred adding tracks to the playlist"))
++				return
++			}
++			added := sharedutil.ToSet(ids)
++			r.tracklist.UnselectAll()
++			r.tracklist.SetTracks(sharedutil.FilterSlice(r.tracklist.GetTracks(), func(t *mediaprovider.Track) bool {
++				_, ok := added[t.ID]
++				return !ok
++			}))
++			r.page.Reload()
++		})
++	}()
++}
++
++// toggleRecommendations shows or hides the recommendations below the playlist.
++func (a *PlaylistPage) toggleRecommendations() {
++	if a.recommendations != nil {
++		a.recommendations = nil
++		a.body.Objects = []fyne.CanvasObject{a.tracklist}
++		a.body.Refresh()
++		return
++	}
++	a.recommendations = newPlaylistRecommendations(a)
++	split := container.NewVSplit(a.tracklist, a.recommendations.container)
++	split.Offset = 0.5
++	a.body.Objects = []fyne.CanvasObject{split}
++	a.body.Refresh()
++	a.recommendations.load()
++}
