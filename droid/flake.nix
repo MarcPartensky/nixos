@@ -61,6 +61,33 @@
               "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
               "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkrh5qlOm1ywCaAHzZujK9G4S5ivoUt0lmqU1j+ktUb marc@tower"
             ];
+            # Installed by the root service (see android-apps.nix).
+            androidApps = [
+              {
+                # Mesh client for the Android apps: the tailscaled above only
+                # serves Nix-on-Droid. Stay on the tailnet's 1.98 branch (see
+                # tsPkg in hermes-access.nix); there is no 1.98.10 for Android.
+                package = "com.tailscale.ipn";
+                versionCode = 626; # 1.98.8
+                url = "https://pkgs.tailscale.com/stable/tailscale-android-universal-1.98.8.apk";
+                sha256 = "f28edfd184d1db3060d764a79c9aa24da4530951052fb1cf75c92bbc0adfc4b2";
+              }
+              {
+                package = "com.aster";
+                versionCode = 18; # 1.9.0
+                url = "https://github.com/satyajiit/aster-mcp/releases/download/v1.9.0/app-release.apk";
+                sha256 = "86f53620bbb765b4bbf4cada46a2055eeb2de7ede66f9779da7b9e319d9ec2c4";
+              }
+              {
+                # From tower over the mesh, so only once Tailscale is connected.
+                # That URL serves the latest build: after a new Capi release, a
+                # fresh install needs its versionCode and sha256 (/api/apk).
+                package = "com.marcpartensky.capi";
+                versionCode = 29966475; # 18.0.0
+                url = "https://capi.intra.marcpartensky.com/app/capi.apk";
+                sha256 = "a4397c459ca9d8ed3672e7b1c4ed9732834bf15f136a326862f5623bf0172c0f";
+              }
+            ];
           };
         }
       ];

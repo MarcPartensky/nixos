@@ -21,6 +21,11 @@
 #
 #   adb shell su -c "'sh /data/data/com.termux.nix/files/home/sshd/nod-root-sshd.sh install'"
 #
+# To update it later, over SSH (nsenter: from Android's own mount namespace):
+#
+#   ssh root@tablet /data/adb/magisk/busybox nsenter -t 1 -m /system/bin/sh \
+#     /data/data/com.termux.nix/files/home/sshd/nod-root-sshd.sh install
+#
 # SECURITY: /nix and this script belong to the app uid, and root runs them.
 # Anyone who can log in as the app user can therefore become root.
 
@@ -106,6 +111,12 @@ let
     mkdir -p $R/run $R/var/empty ${rootHome}
     chmod 755 $R/var/empty
     chmod 700 ${rootHome}
+
+    # Declared Android apps (android-apps.nix), if this device has any.
+    while true; do
+      $BB chroot $R /bin/sh -c '[ ! -x ${profileBin}/nod-android-apps ] || exec ${profileBin}/nod-android-apps --if-changed'
+      sleep 300
+    done &
 
     while true; do
       # Read from the profile each time: a new generation applies on respawn.
