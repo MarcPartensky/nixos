@@ -174,6 +174,31 @@
       platforms = ["aarch64-darwin"];
     };
   };
+  # Orca (parallel coding agents): signed .app from the official zip, same
+  # version as the Linux hosts (modules/home/orca/release.nix).
+  orcaRelease = import ../../modules/home/orca/release.nix;
+  orca = pkgs.stdenvNoCC.mkDerivation {
+    pname = "orca-ide";
+    inherit (orcaRelease) version;
+    src = pkgs.fetchurl {
+      url = "https://github.com/stablyai/orca/releases/download/v${orcaRelease.version}/Orca-${orcaRelease.version}-arm64-mac.zip";
+      hash = orcaRelease.darwinHash;
+    };
+    sourceRoot = "Orca.app";
+    unpackCmd = "bsdtar -xf \"$curSrc\"";
+    nativeBuildInputs = [pkgs.libarchive];
+    # Any fixup (strip, shebangs) would break the code signature.
+    dontFixup = true;
+    installPhase = ''
+      mkdir -p $out/Applications/Orca.app
+      cp -R . $out/Applications/Orca.app
+    '';
+    meta = {
+      description = "IDE for running coding agents in parallel git worktrees";
+      homepage = "https://orca.dev";
+      platforms = ["aarch64-darwin"];
+    };
+  };
 in {
   imports = [
     inputs.home-manager.darwinModules.home-manager
@@ -498,6 +523,16 @@ in {
       /usr/bin/pkill -x Mactrix 2>/dev/null || true
       /bin/rm -rf /Applications/Mactrix.app
       /bin/cp -R ${mactrix}/Applications/Mactrix.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Orca (IDE for parallel coding agents) --------------------------------
+    stamp=/Applications/.orca-nix-version
+    want="${orca.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x Orca 2>/dev/null || true
+      /bin/rm -rf /Applications/Orca.app
+      /bin/cp -R ${orca}/Applications/Orca.app /Applications/
       /bin/echo "$want" > "$stamp"
     fi
 

@@ -72,6 +72,7 @@
     # thClaws window on its served instance. Enabled by hostName below.
     ../../modules/home/hermes-desktop
     ../../modules/home/thclaws
+    ../../modules/home/orca
     # Thunderbird (Stalwart mail): enabled on the laptop only below.
     ../../modules/home/thunderbird
 
@@ -130,6 +131,9 @@
   # keep their interactive sessions untouched.
   my.hermesDesktop.seedGatewaySession = hostName == "laptop";
   my.thclawsDesktop.enable = hostName == "tower";
+
+  # Orca (parallel coding agents in git worktrees): tower and laptop.
+  my.orca.enable = true;
 
   # Thunderbird on the laptop desktop: Stalwart account marc@ (IMAP/SMTP on
   # mail.vps.marcpartensky.com), Catppuccin Mocha theme. The password is
