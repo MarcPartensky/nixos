@@ -51,19 +51,21 @@ let
   # runs with `--tun=userspace-networking` and republishes the local sshd on
   # the mesh with `tailscale serve --tcp=22` (mesh 22 -> 127.0.0.1:8023).
   #
-  # The binary does not come from nixpkgs: the one pinned by nix-on-droid is
-  # from 2024-02 (tailscale too old for headscale 0.28). It is the upstream
-  # static tarball, pinned here, and ITS VERSION MUST MATCH THE REST OF THE
-  # TAILNET: the post-quantum WireGuard handshake is not interoperable across
-  # the 1.98/1.106 boundary (measured 05/12/2026: a 1.106 client initiates
-  # "hybrid" frames that a 1.98 peer drops silently -- disco ping passes,
-  # every real TCP connection times out). Keep this string equal to the
-  # tailscale version of tower/laptop/mac/vps.
-  tsVersion = "1.98.10";
-  tsDir = pkgs.fetchzip {
-    url = "https://pkgs.tailscale.com/stable/tailscale_${tsVersion}_arm64.tgz";
-    hash = "sha256-JHuc2ziumFAKZzCiRYhkM0DmvBN5dSYHcwWuekM3X50=";
+  # Built from source (tailscale.nix): the nixpkgs pinned by nix-on-droid is from
+  # 2024-02 (tailscale too old for headscale 0.28), and upstream's binary dies on
+  # Android 16 (`netlinkrib: permission denied`). ITS VERSION MUST MATCH THE
+  # REST OF THE TAILNET: the post-quantum WireGuard handshake is not
+  # interoperable across the 1.98/1.106 boundary (measured 05/12/2026: a 1.106
+  # client initiates "hybrid" frames that a 1.98 peer drops silently -- disco
+  # ping passes, every real TCP connection times out). Keep this string equal to
+  # the tailscale version of tower/laptop/mac/vps.
+  tsPkg = import ./tailscale.nix {
+    unstable = inputs.unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+    version = "1.98.10";
+    hash = "sha256-RHnHMS5xHQ2BDn6SiHkmwwwzvHjye7OrB+QRqu3gIU8=";
+    vendorHash = "sha256-oORTAfLmCGhIxgn3lapgvQLmdqxcOMhsdXbzxYeoR0o=";
   };
+  tsDir = "${tsPkg}/bin";
   tsState = "${home}/.tailscale-state";
   tsSocket = "${tsState}/tailscaled.sock";
 
@@ -260,8 +262,7 @@ let
     # 2c) Tailscale userspace node (tablet): a real mesh node on top of the
     # reverse tunnel, so the device is reachable by its mesh IP even when it
     # is not on the home LAN (and not only through rack:2226).
-    # With rootSshd, the root service runs it instead (see root-ssh.nix).
-    if [ "${lib.boolToString (config.nod-access.tailscaleUserspace && !config.nod-access.rootSshd)}" = "true" ]; then
+    if [ "${lib.boolToString config.nod-access.tailscaleUserspace}" = "true" ]; then
       ${tailscaleUp}/bin/tablet-tailscale-up >> ${sshdDir}/up.log 2>&1 9>&- || true
     fi
 
@@ -312,7 +313,7 @@ let
     check tunnel ${sshdDir}/tunnel.pid
     check watchdog ${sshdDir}/watchdog.pid
     check wstunnel ${sshdDir}/wstunnel.pid
-    ${lib.optionalString (config.nod-access.tailscaleUserspace && !config.nod-access.rootSshd) ''
+    ${lib.optionalString config.nod-access.tailscaleUserspace ''
       check tailscale ${sshdDir}/tailscaled.pid
     ''}
     echo "== tunnel.log (5 dernieres lignes)"

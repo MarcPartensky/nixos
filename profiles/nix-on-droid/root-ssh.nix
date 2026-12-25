@@ -13,9 +13,8 @@
 # It listens on the loopback only: root is reachable through the mesh, not from
 # the LAN. The app sshd (8023) and the reverse tunnels are unchanged.
 #
-# The same root service runs the userspace tailscaled: since Android 13 an app
-# may no longer list the network interfaces (`netlinkrib: permission denied`),
-# so tailscaled dies at startup under the app uid.
+# The same root service opens the Nix-on-Droid app after a boot: nothing else
+# starts it, and the tunnels, tailscaled and the app sshd live inside it.
 #
 # Install once, after a switch and with Magisk working. From a computer, as the
 # app's proot cannot run Android's `su` (accept the prompt on the screen):
@@ -80,6 +79,9 @@ let
     if [ "$1" != inner ]; then
       # App data is encrypted until the first unlock after a boot.
       until [ -e "$P/nix/store" ] && [ -f ${sshdDir}/ssh_host_ed25519_key ]; do sleep 5; done
+      # The app data is unlocked: start the app, whose shell runs phone-up.
+      [ "$(getprop sys.boot_completed)" = 1 ] || sleep 20
+      pidof com.termux.nix >/dev/null || am start -n com.termux.nix/com.termux.app.TermuxActivity
       # busybox makes every mount of the new namespace private.
       exec $BB unshare -m /system/bin/sh "$0" inner
     fi
@@ -110,15 +112,7 @@ let
 
   rootSshd = pkgs.writeScriptBin "nod-root-sshd" ''
     #!${pkgs.runtimeShell}
-    core=${pkgs.coreutils}/bin
-    ${lib.optionalString cfg.tailscaleUserspace ''
-      while true; do
-        ${profileBin}/tablet-tailscale-up >> ${rootHome}/tailscale-up.log 2>&1
-        $core/sleep 60
-      done &
-      trap "kill $!" EXIT
-    ''}
-    ${pkgs.openssh}/bin/sshd -D -E ${rootHome}/sshd.log -f ${sshdConfig}
+    exec ${pkgs.openssh}/bin/sshd -D -E ${rootHome}/sshd.log -f ${sshdConfig}
   '';
 in
 {
