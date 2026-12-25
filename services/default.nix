@@ -76,6 +76,7 @@
     ./matrix
     ./matrix-doublepuppet
     ./matrix-space-logos
+    ./matrix-all-chats
     ./matrix-whatsapp
     ./matrix-signal
     ./matrix-discord
