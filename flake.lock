@@ -1713,6 +1713,7 @@
         "spicetify": "spicetify",
         "stalwart-mcp": "stalwart-mcp",
         "steam-config-nix": "steam-config-nix",
+        "tablet-home": "tablet-home",
         "typer": "typer",
         "unstable": "unstable",
         "usage": "usage",
@@ -2041,6 +2042,18 @@
         "owner": "nix-systems",
         "repo": "default",
         "type": "github"
+      }
+    },
+    "tablet-home": {
+      "locked": {
+        "lastModified": 1798177476,
+        "narHash": "sha256-2LaOa5htMyZTSKbOtg7ZAaTaJhBIDWC4P0T5BUUZkBM=",
+        "path": "/home/marc/git/tablet-home",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/marc/git/tablet-home",
+        "type": "path"
       }
     },
     "typer": {
