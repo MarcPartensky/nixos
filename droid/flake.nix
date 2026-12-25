@@ -57,6 +57,8 @@
             tailscaleUserspace = true;
             # Rooted LineageOS: `ssh root@tablet` (see root-ssh.nix).
             rootSshd = true;
+            # Auto-rotation is a quarter turn off on this tablet without it.
+            earlyBootScript = ../profiles/nix-on-droid/tablet-sensors.sh;
             rootAuthorizedKeys = [
               "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMdX5m7b8xWL/9ZUeFRxahB4YY0v2rAV5CCFv8xTOlUh marc@Air-de-Marc"
               "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkrh5qlOm1ywCaAHzZujK9G4S5ivoUt0lmqU1j+ktUb marc@tower"

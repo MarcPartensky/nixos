@@ -78,6 +78,12 @@ let
     if [ "$1" = install ]; then
       mkdir -p /data/adb/service.d && cp "$0" $DST.new && chown 0:0 $DST.new \
         && chmod 700 $DST.new && mv $DST.new $DST || exit 1
+      ${lib.optionalString (cfg.earlyBootScript != null) ''
+        # Takes effect at the next boot.
+        E=/data/adb/post-fs-data.d/nod-early.sh
+        mkdir -p /data/adb/post-fs-data.d && cp ${sshdDir}/nod-early.sh $E.new && chown 0:0 $E.new \
+          && chmod 700 $E.new && mv $E.new $E || exit 1
+      ''}
       pkill -f '[n]od-root-sshd.sh inner'
       pkill -f '[r]oot-sshd_config'
       $BB setsid $DST </dev/null >/dev/null 2>&1 &
@@ -142,6 +148,11 @@ in
       default = 8022;
       description = "Loopback port of the root sshd, published on mesh port 22.";
     };
+    earlyBootScript = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "Device fix run by Magisk as root early in the boot (post-fs-data), installed with the root service.";
+    };
     rootAuthorizedKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -155,6 +166,8 @@ in
     build.activation.rootSshd = ''
       $DRY_RUN_CMD mkdir -p ${sshdDir}
       $DRY_RUN_CMD ${pkgs.coreutils}/bin/install -m 644 ${service} ${sshdDir}/nod-root-sshd.sh
+    '' + lib.optionalString (cfg.earlyBootScript != null) ''
+      $DRY_RUN_CMD ${pkgs.coreutils}/bin/install -m 644 ${cfg.earlyBootScript} ${sshdDir}/nod-early.sh
     '';
 
     # nix-on-droid hardcodes root's shell to /bin/sh, and sshd refuses to start
