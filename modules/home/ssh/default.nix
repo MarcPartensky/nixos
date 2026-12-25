@@ -57,10 +57,11 @@
         Port = 8023;
       };
       # Nix-on-Droid tablet (Lenovo TB-J706F): userspace tailscaled, its sshd
-      # is published on the mesh by `tailscale serve` on port 22.
+      # is published on the mesh by `tailscale serve` on port 22. root is the
+      # Magisk-started sshd (profiles/nix-on-droid/root-ssh.nix).
       "tablet" = {
         HostName = "tablet.ts.marcpartensky.com";
-        User = "nix-on-droid";
+        User = "root";
         Port = 22;
       };
       # Controller, DERP, exit node and AdGuard of the mesh.

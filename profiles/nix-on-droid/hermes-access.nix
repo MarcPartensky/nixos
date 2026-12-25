@@ -51,18 +51,21 @@ let
   # runs with `--tun=userspace-networking` and republishes the local sshd on
   # the mesh with `tailscale serve --tcp=22` (mesh 22 -> 127.0.0.1:8023).
   #
-  # The binary is NOT a nix package on purpose: the nixpkgs pinned by
-  # nix-on-droid is from 2024-02 (tailscale too old for headscale 0.28) and
-  # `nix` itself hangs on registry fetches on this device. It is the upstream
-  # static tarball, unpacked by hand under ${home}/ts (see node-bootstrap
-  # notes), and ITS VERSION MUST MATCH THE REST OF THE TAILNET: the
-  # post-quantum WireGuard handshake is not interoperable across the
-  # 1.98/1.106 boundary (measured 05/12/2026: a 1.106 client initiates
-  # "hybrid" frames that a 1.98 peer drops silently -- disco ping passes,
-  # every real TCP connection times out). Keep this string equal to the
-  # tailscale version of tower/laptop/mac/vps.
-  tsVersion = "1.98.10";
-  tsDir = "${home}/ts/tailscale_${tsVersion}_arm64";
+  # Built from source (tailscale.nix): the nixpkgs pinned by nix-on-droid is from
+  # 2024-02 (tailscale too old for headscale 0.28), and upstream's binary dies on
+  # Android 16 (`netlinkrib: permission denied`). ITS VERSION MUST MATCH THE
+  # REST OF THE TAILNET: the post-quantum WireGuard handshake is not
+  # interoperable across the 1.98/1.106 boundary (measured 05/12/2026: a 1.106
+  # client initiates "hybrid" frames that a 1.98 peer drops silently -- disco
+  # ping passes, every real TCP connection times out). Keep this string equal to
+  # the tailscale version of tower/laptop/mac/vps.
+  tsPkg = import ./tailscale.nix {
+    unstable = inputs.unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+    version = "1.98.10";
+    hash = "sha256-RHnHMS5xHQ2BDn6SiHkmwwwzvHjye7OrB+QRqu3gIU8=";
+    vendorHash = "sha256-oORTAfLmCGhIxgn3lapgvQLmdqxcOMhsdXbzxYeoR0o=";
+  };
+  tsDir = "${tsPkg}/bin";
   tsState = "${home}/.tailscale-state";
   tsSocket = "${tsState}/tailscaled.sock";
 
@@ -73,12 +76,11 @@ let
     #!${pkgs.runtimeShell}
     core=${pkgs.coreutils}/bin
     bin=${tsDir}
-    if [ ! -x "$bin/tailscaled" ]; then
-      exit 0 # not the tablet (or tarball not installed yet)
-    fi
     $core/mkdir -p ${tsState}
     pidfile=${sshdDir}/tailscaled.pid
-    if [ -f "$pidfile" ] && kill -0 "$($core/cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+    # Checked by name: after a reboot the recorded pid may be another process.
+    pid=$($core/cat "$pidfile" 2>/dev/null)
+    if [ -n "$pid" ] && $core/tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | ${pkgs.gnugrep}/bin/grep -q tailscaled; then
       :
     else
       $core/rm -f "$pidfile"
@@ -96,14 +98,28 @@ let
       n=$((n + 1))
       $core/sleep 1
     done
+    # Mesh port 22 goes to the root sshd (root-ssh.nix) when it answers, else to
+    # the app's own sshd.
+    port=${toString sshdPort}
+    ${lib.optionalString config.nod-access.rootSshd ''
+      if (exec 3<>/dev/tcp/127.0.0.1/${toString config.nod-access.rootSshdPort}) 2>/dev/null; then
+        port=${toString config.nod-access.rootSshdPort}
+      fi
+    ''}
     # No-op when the node is not logged in yet; replayed on the next round.
-    "$bin/tailscale" --socket=${tsSocket} serve --bg --tcp=22 tcp://127.0.0.1:${toString sshdPort} >/dev/null 2>&1 || true
+    "$bin/tailscale" --socket=${tsSocket} serve --bg --tcp=22 tcp://127.0.0.1:$port >/dev/null 2>&1 || true
+  '';
+
+  # `tailscale` CLI wired to the userspace daemon's socket (login, status...).
+  tailscaleCli = pkgs.writeScriptBin "tailscale" ''
+    #!${pkgs.runtimeShell}
+    exec ${tsDir}/tailscale --socket=${tsSocket} "$@"
   '';
 
   # Keys authorized on the phone's sshd.
   authorizedKeys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower"
-  ];
+  ] ++ config.nod-access.rootAuthorizedKeys;
 
   sshdConfig = pkgs.writeText "phone-sshd_config" ''
     Port ${toString sshdPort}
@@ -193,51 +209,58 @@ let
         fi
       fi
     fi
+    # Every daemon below is started with `9>&-`: inheriting the lock would keep
+    # it held for as long as the daemon lives, and block all later repairs.
     $core/touch "$running"
     trap '$core/rm -f "$running"' EXIT
 
     alive() {
-      [ -f "$1" ] && kill -0 "$($core/cat "$1" 2>/dev/null)" 2>/dev/null
+      # By name, not only by pid: after a reboot the recorded pid is often
+      # another process (seen: the app itself), and a dead tunnel then passed
+      # for alive and was never restarted.
+      pid=$($core/cat "$1" 2>/dev/null)
+      [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] \
+        && $core/tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q -- "$2"
     }
 
     # 1) sshd (retries: startup can fail on a port still occupied)
-    if alive ${sshdDir}/sshd.pid; then
+    if alive ${sshdDir}/sshd.pid sshd; then
       :
     else
       $core/rm -f ${sshdDir}/sshd.pid
       n=0
       while [ "$n" -lt 3 ]; do
         n=$((n + 1))
-        ${pkgs.openssh}/bin/sshd -f ${sshdDir}/sshd_config >> ${sshdDir}/up.log 2>&1
+        ${pkgs.openssh}/bin/sshd -f ${sshdDir}/sshd_config >> ${sshdDir}/up.log 2>&1 9>&-
         $core/sleep 1
-        if alive ${sshdDir}/sshd.pid; then
+        if alive ${sshdDir}/sshd.pid sshd; then
           echo "[up $(date 2>/dev/null)] sshd started (attempt $n)" >> ${sshdDir}/up.log
           break
         fi
         $core/sleep 2
       done
-      if ! alive ${sshdDir}/sshd.pid; then
+      if ! alive ${sshdDir}/sshd.pid sshd; then
         echo "[up $(date 2>/dev/null)] sshd FAILED after 3 attempts" >> ${sshdDir}/up.log
       fi
     fi
 
     # 2) reverse tunnel (requires the key set at bootstrap)
-    if alive ${sshdDir}/tunnel.pid; then
+    if alive ${sshdDir}/tunnel.pid phone-tunnel-loop; then
       :
     elif [ -f ${relayKey} ]; then
       $core/rm -f ${sshdDir}/tunnel.pid
-      $core/nohup ${tunnelLoop}/bin/phone-tunnel-loop >> ${sshdDir}/tunnel.log 2>&1 &
+      $core/nohup ${tunnelLoop}/bin/phone-tunnel-loop >> ${sshdDir}/tunnel.log 2>&1 9>&- &
       echo $! > ${sshdDir}/tunnel.pid
     fi
 
     # 2b) WebSocket tunnel (wstunnel): independent of the SSH tunnel, it is the
     # path that passes a network that only lets out 443, and it also carries
     # the SOCKS5/HTTP proxies that exit with the phone's IP.
-    if alive ${sshdDir}/wstunnel.pid; then
+    if alive ${sshdDir}/wstunnel.pid phone-wstunnel-loop; then
       :
     else
       $core/rm -f ${sshdDir}/wstunnel.pid
-      $core/nohup ${wsLoop}/bin/phone-wstunnel-loop >> ${sshdDir}/wstunnel.log 2>&1 &
+      $core/nohup ${wsLoop}/bin/phone-wstunnel-loop >> ${sshdDir}/wstunnel.log 2>&1 9>&- &
       echo $! > ${sshdDir}/wstunnel.pid
     fi
 
@@ -245,15 +268,15 @@ let
     # reverse tunnel, so the device is reachable by its mesh IP even when it
     # is not on the home LAN (and not only through rack:2226).
     if [ "${lib.boolToString config.nod-access.tailscaleUserspace}" = "true" ]; then
-      ${tailscaleUp}/bin/tablet-tailscale-up >> ${sshdDir}/up.log 2>&1 || true
+      ${tailscaleUp}/bin/tablet-tailscale-up >> ${sshdDir}/up.log 2>&1 9>&- || true
     fi
 
     # 3) watchdog: replays phone-up in a loop (restarts what is dead)
-    if alive ${sshdDir}/watchdog.pid; then
+    if alive ${sshdDir}/watchdog.pid phone-watchdog; then
       :
     else
       $core/rm -f ${sshdDir}/watchdog.pid
-      $core/nohup ${phoneWatchdog}/bin/phone-watchdog >> ${sshdDir}/watchdog.log 2>&1 &
+      $core/nohup ${phoneWatchdog}/bin/phone-watchdog >> ${sshdDir}/watchdog.log 2>&1 9>&- &
       echo $! > ${sshdDir}/watchdog.pid
     fi
 
@@ -263,7 +286,7 @@ let
     # blocked ALL subsequent relaunches).
     wl=/nix/var/nix/profiles/nix-on-droid/nix-on-droid-path/bin/termux-wake-lock
     if [ -x "$wl" ]; then
-      $core/nohup "$wl" >/dev/null 2>&1 &
+      $core/nohup "$wl" >/dev/null 2>&1 9>&- &
     fi
   '';
 
@@ -285,18 +308,21 @@ let
   phoneStatus = pkgs.writeScriptBin "phone-status" ''
     #!${pkgs.runtimeShell}
     check() {
-      if [ -f "$2" ] && kill -0 "$(cat "$2" 2>/dev/null)" 2>/dev/null; then
-        echo "$1: UP (pid $(cat "$2"))"
+      pid=$(${pkgs.coreutils}/bin/cat "$2" 2>/dev/null)
+      # By name too, for the same reason as in phone-up.
+      if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] \
+        && ${pkgs.coreutils}/bin/tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q -- "$3"; then
+        echo "$1: UP (pid $pid)"
       else
         echo "$1: DOWN"
       fi
     }
-    check sshd ${sshdDir}/sshd.pid
-    check tunnel ${sshdDir}/tunnel.pid
-    check watchdog ${sshdDir}/watchdog.pid
-    check wstunnel ${sshdDir}/wstunnel.pid
+    check sshd ${sshdDir}/sshd.pid sshd
+    check tunnel ${sshdDir}/tunnel.pid phone-tunnel-loop
+    check watchdog ${sshdDir}/watchdog.pid phone-watchdog
+    check wstunnel ${sshdDir}/wstunnel.pid phone-wstunnel-loop
     ${lib.optionalString config.nod-access.tailscaleUserspace ''
-      check tailscale ${sshdDir}/tailscaled.pid
+      check tailscale ${sshdDir}/tailscaled.pid tailscaled
     ''}
     echo "== tunnel.log (5 dernieres lignes)"
     ${pkgs.coreutils}/bin/tail -n 5 ${sshdDir}/tunnel.log 2>/dev/null || true
@@ -316,6 +342,8 @@ let
   '';
 in
 {
+  imports = [ ./root-ssh.nix ./android-apps.nix ];
+
   # Device ports. Default values = those of the phone; each
   # flake instance overrides them to avoid fighting with the other devices.
   options.nod-access = {
@@ -345,8 +373,7 @@ in
       description = ''
         Run a userspace tailscaled (no TUN, `tailscale serve` publishes the
         sshd on port 22 of the node's mesh IP). Enabled on the tablet only:
-        it needs the static tarball under ~/ts, and its version must match
-        the rest of the tailnet.
+        its version must match the rest of the tailnet.
       '';
     };
   };
@@ -363,8 +390,10 @@ in
       phoneWatchdog
       phoneUpdate
       phoneStatus
-      tailscaleUp # userspace mesh node (no-op on devices without the tarball)
       nodBootstrap # (re)provisions the device: switch + phone-up + verification
+    ] ++ lib.optionals config.nod-access.tailscaleUserspace [
+      tailscaleUp # userspace mesh node
+      tailscaleCli
     ];
 
     android-integration = {
