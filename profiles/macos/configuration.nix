@@ -48,10 +48,13 @@
   # bsdtar, not unzip: unzip breaks the .app code signature.
   omniwm = pkgs.stdenvNoCC.mkDerivation {
     pname = "omniwm";
-    version = "0.9.6";
+    # Canary of main (0.9.6 + the Niri animation fixes, OmniWM issue #1628).
+    # Back to stable: next release after 0.9.6. The version string must change
+    # with every canary, it is what triggers the copy to /Applications below.
+    version = "0.9.6-canary-20261224";
     src = pkgs.fetchurl {
-      url = "https://github.com/OmniNull/OmniWM/releases/download/v0.9.6/OmniWM-v0.9.6.zip";
-      hash = "sha256-MW984DNMTd8l9HUG8Xpg4y9SQWYh6cvoYJOHU1LiuyU=";
+      url = "https://github.com/OmniNull/OmniWM/releases/download/canary-20261224-0413-51506611670-1/OmniWM-canary-canary-20261224-0413-51506611670-1.zip";
+      hash = "sha256-pvGeA9FAwBopvIdV2+B/axiTnLwwRirtIW816reBNWw=";
     };
     sourceRoot = "OmniWM.app";
     unpackCmd = "bsdtar -xf \"$curSrc\"";
