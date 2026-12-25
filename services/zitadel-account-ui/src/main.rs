@@ -21,12 +21,16 @@
 //!                                    -> recover or manage one's own access
 //!                                       (see `account.rs`).
 //!
+//!   /social/start, /social/callback  -> sign in through Google, Discord... (see
+//!                                       `social.rs`).
+//!
 //! Applications opt in one by one: ZITADEL app setting "Use new login UI" with
 //! this service as custom base URL. Nothing instance-wide is switched.
 
 use std::sync::Arc;
 
 mod account;
+mod social;
 
 use axum::{
     extract::{Query, State},
@@ -104,6 +108,10 @@ struct ZitadelConfig {
     api: String,
     host_header: String,
     token_file: String,
+    /// Organization whose login policy lists the providers, and where the
+    /// accounts they bring are created. Empty = the instance's default.
+    #[serde(default)]
+    org_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -199,6 +207,8 @@ struct App {
     /// When a reset email last left for a user id, so the public "forgot
     /// password" form cannot be used to flood somebody's mailbox.
     resets: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    /// Sign-in through other providers: the list shown, and the trips under way.
+    social: social::Social,
 }
 
 /// One passkey login in flight: the session ZITADEL created for the challenged
@@ -1139,6 +1149,7 @@ async fn root_page(app: &Arc<App>, headers: &HeaderMap) -> Html<String> {
         None,
         None,
         Some(view::Message::Info(view::welcome(l))),
+        "",
     ))
 }
 
@@ -1176,6 +1187,7 @@ async fn get_login(
                 None,
                 None,
                 Some(view::Message::Error(view::expired(l))),
+                "",
             ))
             .into_response();
         }
@@ -1197,12 +1209,15 @@ async fn get_login(
     }
 
     let csrf = app.csrf(&ar);
+    social::refresh(&app).await;
+    let social = social::strip(&app, l, &ar, &csrf);
     Html(view::page(
         l,
         &app.cfg.brand,
         Some(&ar),
         Some(&csrf),
         None,
+        &social,
     ))
     .into_response()
 }
@@ -1407,6 +1422,7 @@ async fn register_page(
             None,
             None,
             Some(view::Message::Error(view::expired(l))),
+            "",
         ))
         .into_response();
     };
@@ -1733,9 +1749,13 @@ fn logout_target(raw: &str) -> Option<String> {
 
 fn render_error(app: &App, l: &'static str, auth_request: Option<&str>, msg: view::Message) -> Response {
     let csrf = auth_request.map(|ar| app.csrf(ar));
+    let social = match (auth_request, &csrf) {
+        (Some(ar), Some(csrf)) => social::strip(app, l, ar, csrf),
+        _ => String::new(),
+    };
     (
         StatusCode::OK,
-        Html(view::page(l, &app.cfg.brand, auth_request, csrf.as_deref(), Some(msg))),
+        Html(view::page(l, &app.cfg.brand, auth_request, csrf.as_deref(), Some(msg), &social)),
     )
         .into_response()
 }
@@ -1793,6 +1813,7 @@ async fn main() -> anyhow_like::Result<()> {
         countries: std::sync::Mutex::new(std::collections::HashMap::new()),
         pending: std::sync::Mutex::new(std::collections::HashMap::new()),
         resets: std::sync::Mutex::new(std::collections::HashMap::new()),
+        social: social::Social::default(),
     });
 
     let router = Router::new()
@@ -1818,6 +1839,10 @@ async fn main() -> anyhow_like::Result<()> {
         .route("/account", get(account::account_page))
         .route("/account/auth", post(account::account_auth))
         .route("/account/password", post(account::account_password))
+        // Sign in through another provider (see `social.rs`).
+        .route("/social/start", post(social::start))
+        .route("/social/callback", get(social::callback))
+        .route("/social/userinfo/{name}", get(social::userinfo))
         .route("/healthz", get(healthz))
         .route("/icon.svg", get(icon))
         // Digital Asset Links: binds the capi Android app to this domain, the
@@ -1833,6 +1858,10 @@ async fn main() -> anyhow_like::Result<()> {
     info!(%listen, "zitadel-account-ui listening");
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+fn hex_id() -> String {
+    hex::encode(random_key())
 }
 
 fn random_key() -> Vec<u8> {
@@ -1918,6 +1947,7 @@ mod view {
         auth_request: Option<&str>,
         csrf: Option<&str>,
         message: Option<Message>,
+        social: &str,
     ) -> String {
         let (
             welcome,
@@ -2041,7 +2071,7 @@ mod view {
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <title>{title} · {welcome}</title>
 <style>
-{style}
+{style}{social_style}
 </style>
 </head>
 <body>
@@ -2051,6 +2081,7 @@ mod view {
     <p class="sub">{welcome}{sub_dot}</p>
     {banner}
     {form}
+    {social}
     <div class="foot">{hint}{footer}</div>
   </main>
   {viewport_script}
@@ -2083,6 +2114,8 @@ mod view {
             },
             banner = banner,
             form = form,
+            social = social,
+            social_style = super::social::STYLE,
             hint = hint,
             footer = footer,
             viewport_script = format!("<script>{}</script>", VIEWPORT_BODY),

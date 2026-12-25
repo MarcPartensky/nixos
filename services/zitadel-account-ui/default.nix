@@ -13,6 +13,9 @@
 # link, signs in right after), /password/forgot (emails that link) and /account
 # (change password, passkeys).
 #
+# The providers ACTIVE in ZITADEL's login policy show up as a strip of buttons
+# under the form (`src/social.rs`). A first visit creates the account.
+#
 # It has to be reachable BEFORE anyone is logged in, hence one Pangolin
 # resource without SSO (SSO in front of the account page would be a login to
 # the account page).
@@ -33,6 +36,7 @@
       api = cfg.zitadelApi;
       host_header = cfg.zitadelHostHeader;
       token_file = cfg.tokenFile;
+      org_id = cfg.organizationId;
     };
     brand = {
       title = cfg.brandTitle;
@@ -111,6 +115,16 @@ in {
         File holding the PAT of the ZITADEL service user that carries the
         IAM_LOGIN_CLIENT role. Read on every request, so a PAT rotation needs
         no restart.
+      '';
+    };
+
+    organizationId = lib.mkOption {
+      type = lib.types.str;
+      default = "314403750724829190";
+      description = ''
+        ZITADEL organization whose login policy lists the providers shown on the
+        page (Google, Discord...), and where the accounts they bring are created.
+        Add one with `add_provider.py`.
       '';
     };
 
