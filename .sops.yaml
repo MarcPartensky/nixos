@@ -361,6 +361,17 @@ creation_rules:
     key_groups:
       - age:
           - *tower
+  # Capi Android app (com.marcpartensky.capi): APK signing key (JKS keystore in
+  # base64, alias "capi") + its password. No service reads this file: it is the
+  # backup of ~hermes/.keys on the laptop, where android/build.sh signs. Losing
+  # the key forces every phone to uninstall Capi, since Android refuses an
+  # update signed by another one.
+  - path_regex: secrets/capi-android\.yml$
+    key_groups:
+      - age:
+          - *laptop
+          - *tower
+          - *mac
   # Termix API key (technical account "hermes-agent" created in the panel).
   # Consumed by services/termix-mcp (mcp-host MCP). Tower only: the
   # panel exists only on tower and the key is valid only for it.

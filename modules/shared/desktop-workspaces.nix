@@ -31,6 +31,7 @@
     note = "the browser marc reads in (niri: zen)";
     niriAppIds = ["^zen"];
     macBundleIds = [
+      "app.zen-browser.zen"
       "org.mozilla.librewolf"
       "org.mozilla.firefox"
     ];
@@ -44,6 +45,7 @@
       # in its .desktop, so the app_id is the binary name. Same row as its
       # macOS bundle id below.
       "Supersonic"
+      "(?i)^feishin$"
       # Hermes Desktop: Electron sets its app_id to the StartupWMClass of the
       # XDG entry, com.nousresearch.hermes.
       "(?i)^(com\\.nousresearch\\.)?hermes"

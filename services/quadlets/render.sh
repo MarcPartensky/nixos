@@ -36,14 +36,36 @@ else
   wanted=default.target
 fi
 
-# A single eval, and only the flake's deploy.containers output: the host's
-# NixOS conf is never evaluated.
-# Without --impure deliberately: this output is pure (containers.nix is
-# only an attrs of attrs), so the eval is cacheable and goes from ~18 s to ~1 s once
-# the cache is warm. --impure would disable this cache.
-json=$(nix eval --json "path:$repo#deploy.containers.$name")
+# A single eval of containers.nix, a plain attrs with no argument: the host's
+# NixOS conf is never evaluated. The file directly and not
+# `path:$repo#deploy.containers`: that one copies the whole tree to the store,
+# .git included, and fails for hermes as soon as marc's shell leaves a private
+# .git/.gitstatus.* directory there.
+json=$(nix eval --json --file "$repo/services/quadlets/containers.nix" "$name")
 mkdir -p "$dir"
 unit=$dir/$name.container
+
+# GC roots for the volumes mounted from the store (`${./feishin/...}`). Nothing
+# else references these paths: no generation contains them, so nix-gc deleted
+# them under the running container and the next start died on "statfs ... no such
+# file or directory" (feishin, 24/12/2026). Rebuilt on every render, so the paths
+# of the previous version become collectable again.
+if [ "$scope" = system ]; then
+  roots=/nix/var/nix/gcroots/quadlets/$name
+else
+  roots=${XDG_STATE_HOME:-$HOME/.local/state}/quadlets/gcroots/$name
+fi
+rm -rf "$roots"
+mkdir -p "$roots"
+printf '%s' "$json" | python3 -c '
+import json, re, sys
+for v in json.load(sys.stdin).get("volumes") or []:
+    m = re.match(r"/nix/store/[^/:]+", v)
+    if m:
+        print(m.group(0))
+' | while read -r path; do
+  nix-store --realise "$path" --add-root "$roots/$(basename "$path")" >/dev/null
+done
 
 # The JSON goes through a file: `python3 - <<EOF` reads the PROGRAM from stdin,
 # so a pipe cannot serve as both code and data.
@@ -156,5 +178,8 @@ talk daemon-reload
 # explicit pull: a rolling tag (aonsoku:latest, shlink:stable) does not update
 # by itself.
 podman pull -q "$(field 's["image"]')" >/dev/null
+# A unit that crash-looped into StartLimitBurst refuses the very restart that
+# would fix it: clear the counter first.
+talk reset-failed "$name.service" 2>/dev/null || true
 talk restart "$name.service"
 talk --no-pager --lines=0 status "$name.service" || true

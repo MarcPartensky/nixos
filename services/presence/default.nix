@@ -2,9 +2,10 @@
 #
 # Replaces the old Python dashboard (systemd --user presence-dashboard, which
 # burned ~40% of a core scanning /proc and journalctl every 5 s).
-# The Rust service does the same job for ~0.1% CPU: a tick thread
-# that reads a few files, two sleeping SSH probe threads, a single-threaded
-# tokio server that returns an already serialized JSON.
+# The Rust service is built to cost next to nothing: a tick thread (5 s)
+# that reads a few files and, in Hermes' state.db, only the rows added since
+# the last read (cursor kept in hermes_cursor.json, see rust/src/hermes.rs),
+# two sleeping SSH probe threads, a single-threaded tokio server that returns an already serialized JSON.
 #
 # What it produces, and which remains the CONTRACT with the rest of the system:
 #   - /var/lib/hermes/presence-dashboard/devices.json: state of each
@@ -188,7 +189,9 @@ in {
         ProtectSystem = "full";
         ReadWritePaths = [cfg.stateDir];
         # ssh to the Mac and the phone: hermes user's key
-        RestrictAddressFamilies = ["AF_INET" "AF_INET6" "AF_UNIX"];
+        # AF_NETLINK: `ss` cannot list sockets without it. It failed silently and
+        # its error message was counted as a KasmVNC client.
+        RestrictAddressFamilies = ["AF_INET" "AF_INET6" "AF_UNIX" "AF_NETLINK"];
       };
     };
 

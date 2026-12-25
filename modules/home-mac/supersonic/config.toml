@@ -21,7 +21,7 @@ SaveQueueToServer = false
 
 [[Servers]]
 ServerType = "Subsonic"
-Hostname = "http://tower:4533"
+Hostname = "http://tower:5274"
 Username = "aonsoku"
 ID = "12104c40-2c17-43e5-aa85-4f73f17c47c3"
 Nickname = "Tower (tailnet)"

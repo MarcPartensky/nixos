@@ -57,6 +57,14 @@
 
     zen-browser.url = "github:youwen5/zen-browser-flake";
     zen-browser.inputs.nixpkgs.follows = "nixpkgs";
+    # Mac only: the flake above has no darwin package, this one ships the signed
+    # upstream .app for aarch64-darwin. Linux hosts stay on `zen-browser`.
+    # Update: `nix flake update zen-browser-darwin`.
+    zen-browser-darwin = {
+      url = "github:0xc000022070/zen-browser-flake";
+      inputs.nixpkgs.follows = "nixpkgs-darwin";
+      inputs.home-manager.follows = "home-manager";
+    };
 
     spicetify.url = "github:Gerg-L/spicetify-nix";
     spicetify.inputs.nixpkgs.follows = "nixpkgs";

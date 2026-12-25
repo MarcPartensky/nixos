@@ -271,6 +271,7 @@ impl Conf {
         self.automation_sources.iter().any(|s| s == source)
     }
 
+    #[cfg(test)]
     /// SQL list of user sources, for the `in (...)` clause.
     pub fn interactive_sources_sql(&self) -> String {
         let list: Vec<String> = self
@@ -287,6 +288,7 @@ impl Conf {
         }
     }
 
+    #[cfg(test)]
     /// SQL list of automation sources, for the `not in (...)` clause.
     pub fn automation_sources_sql(&self) -> String {
         let list: Vec<String> = self

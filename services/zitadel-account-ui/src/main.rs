@@ -17,10 +17,16 @@
 //!                                       for that address (an app's sign-out)
 //!                                       or for the portal.
 //!
+//!   /password/reset, /password/forgot, /account
+//!                                    -> recover or manage one's own access
+//!                                       (see `account.rs`).
+//!
 //! Applications opt in one by one: ZITADEL app setting "Use new login UI" with
 //! this service as custom base URL. Nothing instance-wide is switched.
 
 use std::sync::Arc;
+
+mod account;
 
 use axum::{
     extract::{Query, State},
@@ -190,6 +196,9 @@ struct App {
     /// Passkey ceremonies in flight, keyed by an opaque id handed to the page.
     /// The ZITADEL session token itself never leaves this process.
     pending: std::sync::Mutex<std::collections::HashMap<String, Pending>>,
+    /// When a reset email last left for a user id, so the public "forgot
+    /// password" form cannot be used to flood somebody's mailbox.
+    resets: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
 
 /// One passkey login in flight: the session ZITADEL created for the challenged
@@ -1783,6 +1792,7 @@ async fn main() -> anyhow_like::Result<()> {
         csrf_key: key,
         countries: std::sync::Mutex::new(std::collections::HashMap::new()),
         pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+        resets: std::sync::Mutex::new(std::collections::HashMap::new()),
     });
 
     let router = Router::new()
@@ -1802,6 +1812,12 @@ async fn main() -> anyhow_like::Result<()> {
         .route("/passkeys/remove", post(passkeys_remove))
         .route("/passkeys/register/begin", post(passkeys_register_begin))
         .route("/passkeys/register/finish", post(passkeys_register_finish))
+        // Recover or manage one's own access (see `account.rs`).
+        .route("/password/reset", get(account::reset_page).post(account::reset_submit))
+        .route("/password/forgot", get(account::forgot_page).post(account::forgot_submit))
+        .route("/account", get(account::account_page))
+        .route("/account/auth", post(account::account_auth))
+        .route("/account/password", post(account::account_password))
         .route("/healthz", get(healthz))
         .route("/icon.svg", get(icon))
         // Digital Asset Links: binds the capi Android app to this domain, the
@@ -1876,6 +1892,9 @@ mod view {
             "The password is right, but this page may not finalize the sign-in (IAM_LOGIN_CLIENT role missing)."
         }
     }
+    pub fn forgot_label(l: &str) -> &'static str {
+        if l == "fr" { "Mot de passe oublié ?" } else { "Forgot password?" }
+    }
     /// Shown on `/` when there is no auth request to serve.
     pub fn welcome(l: &str) -> &'static str {
         if l == "fr" {
@@ -1885,7 +1904,7 @@ mod view {
         }
     }
 
-    fn esc(s: &str) -> String {
+    pub fn esc(s: &str) -> String {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
@@ -1968,6 +1987,7 @@ mod view {
             </div>
           </div>
           <button type="submit">{submit}</button>
+          <a class="alt small forgot" href="/password/forgot">{forgot}</a>
           <div class="or"><span>{or_label}</span></div>
           <button type="button" id="passkey-btn" class="passkey secondary">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -1990,6 +2010,7 @@ mod view {
                 or_label = or_label,
                 open_label = open_label,
                 show_pw = show_pw,
+                forgot = forgot_label(l),
             ),
             _ => String::new(),
         };
@@ -2169,11 +2190,10 @@ const PK = {
 
     /// Password field: an eye button that reveals what was typed, and hides it
     /// again. The state lives on `aria-pressed` so the icon and the label agree.
-    const PASSWORD_BODY: &str = r#"
-(function () {
-  const input = document.getElementById('password');
-  const btn = document.getElementById('pw-toggle');
-  if (!input || !btn) return;
+    pub const PASSWORD_BODY: &str = r#"
+document.querySelectorAll('.eye').forEach(function (btn) {
+  const input = document.getElementById(btn.getAttribute('aria-controls'));
+  if (!input) return;
   function paint(shown) {
     input.type = shown ? 'text' : 'password';
     btn.setAttribute('aria-pressed', shown ? 'true' : 'false');
@@ -2186,44 +2206,72 @@ const PK = {
     paint(input.type === 'password');
     input.focus();
   });
-})();
+});
 "#;
 
-    /// Mobile keyboard: a phone keyboard covers half the screen, and iOS keeps
-    /// the layout viewport at full height, so the buttons end up behind it. The
-    /// visual viewport is the only source of truth; its height becomes --vvh
-    /// (used for body's min-height) and `kb-open` compacts the card.
-    const VIEWPORT_BODY: &str = r#"
+    /// Mobile keyboard: it covers half the screen, and nothing on the page may
+    /// hide behind it. Three cases, because engines disagree:
+    ///   - Android browsers shrink the page (`interactive-widget`);
+    ///   - iOS keeps the page at full height and only shrinks the visual
+    ///     viewport, whose height becomes --vvh;
+    ///   - some WebViews report nothing at all.
+    /// So a touched field always moves the card to the top (`typing`) with room
+    /// to scroll below, then the field AND its button are scrolled into what is
+    /// left of the screen. `kb-open`, only when the keyboard was measured, also
+    /// drops what is not needed while typing.
+    pub const VIEWPORT_BODY: &str = r#"
 (function () {
   var vv = window.visualViewport;
-  if (!vv) return;
   var root = document.documentElement, body = document.body;
-  var raf = 0, wasKb = false, peak = vv.height;
+  var timer = 0, wasKb = false, kb = false, touched = false;
+  function height() { return vv ? vv.height : window.innerHeight; }
+  var peak = height();
+  function field() {
+    var a = document.activeElement;
+    return a && a.matches && a.matches('input:not([type=hidden]):not([readonly])') ? a : null;
+  }
   function apply() {
-    raf = 0;
-    var h = Math.round(vv.height);
+    timer = 0;
+    var h = Math.round(height());
     if (h > peak) peak = h;
     root.style.setProperty('--vvh', h + 'px');
     // A keyboard eats 250 px or more, browser toolbars never 150: the gap is
     // measured against the tallest viewport seen, so chrome collapsing does
     // not look like a keyboard.
-    var kb = (peak - h) > 150;
+    kb = (peak - h) > 150;
     body.classList.toggle('kb-open', kb);
-    if (kb && !wasKb) {
-      // Land on the top of the card once the keyboard animation is done.
-      setTimeout(function () {
-        var card = document.querySelector('.card');
-        if (card) card.scrollIntoView({ block: 'start' });
-      }, 260);
-    }
-    if (!kb && wasKb && window.scrollY > 0) window.scrollTo(0, 0);
+    // `touched`: autofocus on load opens no keyboard, the card stays centred.
+    body.classList.toggle('typing', touched && !!field());
+    if (!kb && wasKb && !field() && window.scrollY > 0) window.scrollTo(0, 0);
     wasKb = kb;
   }
-  function schedule() { if (!raf) raf = setTimeout(apply, 16); }
-  vv.addEventListener('resize', schedule);
-  vv.addEventListener('scroll', schedule);
-  window.addEventListener('orientationchange', function () { peak = vv.height; schedule(); });
-  document.addEventListener('focusin', schedule);
+  function reveal() {
+    var a = field();
+    if (!a || !touched) return;
+    var scope = a.closest('form') || a.closest('.card');
+    var btn = scope && scope.querySelector('button[type=submit], button.passkey');
+    var label = a.id && document.querySelector('label[for="' + a.id + '"]');
+    var top = (label || a).getBoundingClientRect().top - 10;
+    var bottom = (btn || a).getBoundingClientRect().bottom + 12;
+    var from = vv ? vv.offsetTop : 0;
+    // Keyboard not reported: assume it takes the lower half.
+    var to = from + (kb ? height() : height() * 0.5);
+    var move = 0;
+    if (bottom > to) move = Math.min(bottom - to, top - from);
+    else if (top < from) move = top - from;
+    if (Math.abs(move) > 1) window.scrollBy(0, move);
+  }
+  function schedule() { if (!timer) timer = setTimeout(apply, 16); }
+  function settle() { schedule(); setTimeout(reveal, 60); setTimeout(reveal, 350); }
+  document.addEventListener('pointerdown', function (e) {
+    if (e.pointerType !== 'mouse') touched = true;
+  }, true);
+  if (vv) {
+    vv.addEventListener('resize', settle);
+    vv.addEventListener('scroll', schedule);
+  }
+  window.addEventListener('orientationchange', function () { peak = 0; settle(); });
+  document.addEventListener('focusin', settle);
   document.addEventListener('focusout', schedule);
   apply();
 })();
@@ -2382,6 +2430,7 @@ const PK = {
         let body = match &identity {
             None => format!(
                 r#"<p class="sub">{sub_out}</p>
+    {msg_html}
     <form method="post" action="/passkeys/auth" autocomplete="on">
       <div class="field">
         <label for="login_name">{id_label}</label>
@@ -2395,6 +2444,7 @@ const PK = {
       <button type="submit">{submit}</button>
     </form>"#,
                 sub_out = sub_out,
+                msg_html = msg_html,
                 id_label = id_label,
                 pw_label = pw_label,
                 submit = submit,
@@ -2801,7 +2851,7 @@ const PK = {
     }
 
     /// Catppuccin Mocha, the same card the desktop app shows.
-    const STYLE: &str = r#"  :root {
+    pub const STYLE: &str = r#"  :root {
     --bg:#1e1e2e; --mantle:#181825; --crust:#11111b;
     --surface0:#313244; --surface1:#45475a;
     --text:#cdd6f4; --subtext:#a6adc8; --overlay:#6c7086;
@@ -2809,7 +2859,9 @@ const PK = {
     --red:#f38ba8; --green:#a6e3a1; --yellow:#f9e2af;
   }
   * { box-sizing:border-box; }
-  html { height:100%; scroll-padding-bottom:96px; }
+  /* Own background: without it the body's gradient tiles on a page taller than
+     the screen. */
+  html { height:100%; scroll-padding-bottom:96px; background:var(--bg); }
   body {
     min-height:100%;
     /* --vvh is the visual viewport height, kept up to date by VIEWPORT_BODY:
@@ -2898,6 +2950,14 @@ const PK = {
   .or::before, .or::after { content:""; flex:1; height:1px; background:linear-gradient(90deg, transparent, rgba(69,71,90,.9), transparent); }
   #passkey-note { margin:10px 0 0; }
   .small { display:block; margin-top:12px; font-size:12px; text-align:center; }
+  .rules { margin:-4px 0 14px; font-size:12px; line-height:1.45; color:var(--overlay); }
+  .links { display:flex; flex-direction:column; gap:2px; }
+  .links a {
+    padding:9px 10px; border-radius:9px; font-size:13.5px;
+    color:var(--subtext); text-decoration:none;
+  }
+  .links a:hover { background:rgba(69,71,90,.32); color:var(--accent); }
+  input[readonly] { color:var(--overlay); }
   .done { margin:18px 0 4px; font-size:14px; line-height:1.5; color:var(--green); }
   /* Password field + its eye button. */
   .pw { position:relative; display:block; }
@@ -2919,6 +2979,10 @@ const PK = {
     outline:2px solid rgba(180,190,254,.8); outline-offset:2px;
   }
   .eye:focus-visible { outline-offset:-3px; }
+  /* A field was touched: the card goes up at once, with room below to scroll it
+     above a keyboard, even one the browser does not report. */
+  body.typing { padding-bottom:50vh; }
+  body.typing > .card { margin-top:0; margin-bottom:0; }
   /* Keyboard open: nothing stays behind the keyboard. The card moves to the top
      of the visible band, and what is not needed while typing gives way, so the
      identifier, the password and the button always fit above the keyboard. */
@@ -2932,6 +2996,9 @@ const PK = {
   body.kb-open .field { margin-bottom:10px; }
   body.kb-open #login-form .or,
   body.kb-open #login-form .passkey,
+  body.kb-open .forgot,
+  body.kb-open .links,
+  body.kb-open .sep,
   body.kb-open #passkey-note,
   body.kb-open #passkey-open,
   body.kb-open .foot { display:none; }

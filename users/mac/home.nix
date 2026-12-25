@@ -49,9 +49,13 @@
     # Mac stays the default browser target of the tunnels and scripts
     # (modules/home-mac/chrome-hermes is now unused, left for reference).
     ../../modules/home/chromium-hermes
+    ../../modules/home/orca
   ];
 
   my.chromiumHermes.enable = true;
+
+  # Orca: `orca` CLI (the .app is copied by profiles/macos).
+  my.orca.enable = true;
 
   # Menu bar: Claude session window, DeepSeek and OpenRouter balances (plugin
   # in modules/home-mac/statusbar, data from tower's usage dashboard).
@@ -63,7 +67,7 @@
   # Clipboard sync with the tower (Wayland) over SSH: pbpaste/pbcopy here,
   # wl-paste/wl-copy there. Mirror of modules/home/clipsync.
   my.clipsyncMac.enable = true;
-  # Zen: profile + add-ons + prefs (Zen.app from upstream, no darwin package).
+  # Zen: profile + add-ons + prefs (Zen.app: profiles/macos).
   my.zenBrowser.enable = true;
 
   home.username = "marc";

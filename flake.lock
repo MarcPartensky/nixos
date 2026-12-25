@@ -1721,7 +1721,8 @@
         "vault-share": "vault-share",
         "ytm-player": "ytm-player",
         "yututui": "yututui",
-        "zen-browser": "zen-browser"
+        "zen-browser": "zen-browser",
+        "zen-browser-darwin": "zen-browser-darwin"
       }
     },
     "scss-reset": {
@@ -2409,6 +2410,29 @@
       },
       "original": {
         "owner": "youwen5",
+        "repo": "zen-browser-flake",
+        "type": "github"
+      }
+    },
+    "zen-browser-darwin": {
+      "inputs": {
+        "home-manager": [
+          "home-manager"
+        ],
+        "nixpkgs": [
+          "nixpkgs-darwin"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798123618,
+        "narHash": "sha256-98XLyk/pMRWQTxp8QLXclya7BVyh93wDihsD/ldkYVE=",
+        "owner": "0xc000022070",
+        "repo": "zen-browser-flake",
+        "rev": "69251743bd1dba9b347f2017d9c5d43ec271854f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "0xc000022070",
         "repo": "zen-browser-flake",
         "type": "github"
       }

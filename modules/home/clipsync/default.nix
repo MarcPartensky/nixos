@@ -7,6 +7,9 @@
 # wl-clipboard (C) is used, not wl-clipboard-rs: the Rust build stops
 # serving the selection ~5s after wl-copy exits, while the C build keeps
 # owning it until the clipboard is replaced.
+# One SSH connection is kept open and shared by every pass (ControlMaster).
+# A new one per second meant a full login each time on the other side (sshd,
+# PAM, logind, journal): 45 per minute measured on tower on 25/12/2026.
 { pkgs, lib, config, ... }:
 
 let
@@ -22,14 +25,25 @@ let
     POLL=1
     MAX_BYTES=''${CLIPSYNC_MAX_BYTES:-10485760}
     TMP=$(mktemp -d "$STATE/tmp.XXXXXX")
-    trap 'rm -rf "$TMP"' EXIT
+    # Shared connection. The keepalive is short on purpose: a pass waiting on a
+    # dead connection (sleep, network change) is stuck until it is noticed.
+    CTL="$STATE/ssh"
+    remote() {
+      local host="$1"
+      shift
+      ssh -o BatchMode=yes -o ConnectTimeout=5 \
+        -o ControlMaster=auto -o ControlPersist=60 -o ControlPath="$CTL" \
+        -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
+        "$host" "$@"
+    }
+    trap 'ssh -o ControlPath="$CTL" -O exit "$MAC" 2>/dev/null; rm -rf "$TMP"' EXIT
 
     mac_get_png() {
-      ssh -o BatchMode=yes -o ConnectTimeout=5 "$MAC" \
+      remote "$MAC" \
         "pbpaste -Prefer png" > "$TMP/mac.bin" 2>/dev/null
     }
     mac_set() {
-      ssh -o BatchMode=yes -o ConnectTimeout=5 "$MAC" pbcopy \
+      remote "$MAC" pbcopy \
         < "$TMP/push.bin" 2>/dev/null
     }
     hash_file() { sha256sum "$1" | cut -d' ' -f1; }

@@ -48,10 +48,13 @@
   # bsdtar, not unzip: unzip breaks the .app code signature.
   omniwm = pkgs.stdenvNoCC.mkDerivation {
     pname = "omniwm";
-    version = "0.9.6";
+    # Canary of main (0.9.6 + the Niri animation fixes, OmniWM issue #1628).
+    # Back to stable: next release after 0.9.6. The version string must change
+    # with every canary, it is what triggers the copy to /Applications below.
+    version = "0.9.6-canary-20261224";
     src = pkgs.fetchurl {
-      url = "https://github.com/OmniNull/OmniWM/releases/download/v0.9.6/OmniWM-v0.9.6.zip";
-      hash = "sha256-MW984DNMTd8l9HUG8Xpg4y9SQWYh6cvoYJOHU1LiuyU=";
+      url = "https://github.com/OmniNull/OmniWM/releases/download/canary-20261224-0413-51506611670-1/OmniWM-canary-canary-20261224-0413-51506611670-1.zip";
+      hash = "sha256-pvGeA9FAwBopvIdV2+B/axiTnLwwRirtIW816reBNWw=";
     };
     sourceRoot = "OmniWM.app";
     unpackCmd = "bsdtar -xf \"$curSrc\"";
@@ -174,12 +177,46 @@
       platforms = ["aarch64-darwin"];
     };
   };
+  # Orca (parallel coding agents): signed .app from the official zip, same
+  # version as the Linux hosts (modules/home/orca/release.nix).
+  orcaRelease = import ../../modules/home/orca/release.nix;
+  orca = pkgs.stdenvNoCC.mkDerivation {
+    pname = "orca-ide";
+    inherit (orcaRelease) version;
+    src = pkgs.fetchurl {
+      url = "https://github.com/stablyai/orca/releases/download/v${orcaRelease.version}/Orca-${orcaRelease.version}-arm64-mac.zip";
+      hash = orcaRelease.darwinHash;
+    };
+    sourceRoot = "Orca.app";
+    unpackCmd = "bsdtar -xf \"$curSrc\"";
+    nativeBuildInputs = [pkgs.libarchive];
+    # Any fixup (strip, shebangs) would break the code signature.
+    dontFixup = true;
+    installPhase = ''
+      mkdir -p $out/Applications/Orca.app
+      cp -R . $out/Applications/Orca.app
+    '';
+    meta = {
+      description = "IDE for running coding agents in parallel git worktrees";
+      homepage = "https://orca.dev";
+      platforms = ["aarch64-darwin"];
+    };
+  };
+  # Zen Browser: signed upstream .app, from the mac-only flake input. The
+  # profile (prefs, add-ons) is modules/home-mac/zen-browser.
+  zen = inputs.zen-browser-darwin.packages.aarch64-darwin.beta;
 in {
   imports = [
     inputs.home-manager.darwinModules.home-manager
 
     # Dock declaratif (epingles + reglages) : profiles/macos/dock.nix.
     ./dock.nix
+
+    # "Claude 2": second Claude Desktop, own account and indigo icon.
+    ./claude-2
+
+    # Capi.app: desktop window over capi.intra.marcpartensky.com.
+    ./capi
 
     # ygg-mesh private network on macOS (yggdrasil daemon + tor client):
     # see services/ygg-mesh/darwin.nix; /etc/yggdrasil.conf to create once.
@@ -498,6 +535,33 @@ in {
       /usr/bin/pkill -x Mactrix 2>/dev/null || true
       /bin/rm -rf /Applications/Mactrix.app
       /bin/cp -R ${mactrix}/Applications/Mactrix.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Orca (IDE for parallel coding agents) --------------------------------
+    stamp=/Applications/.orca-nix-version
+    want="${orca.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x Orca 2>/dev/null || true
+      /bin/rm -rf /Applications/Orca.app
+      /bin/cp -R ${orca}/Applications/Orca.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Zen Browser (profile: modules/home-mac/zen-browser) ------------------
+    # The flake names the bundle "Zen Browser (Beta).app"; installed under the
+    # upstream name, which the Dock pin uses (dock.nix). SIGTERM is a clean quit
+    # for Gecko, but give it time to exit before its bundle is replaced.
+    stamp=/Applications/.zen-nix-version
+    want="${zen.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x zen 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        /usr/bin/pgrep -x zen >/dev/null || break
+        /bin/sleep 1
+      done
+      /bin/rm -rf /Applications/Zen.app
+      /bin/cp -R "${zen}/Applications/${zen.applicationName}.app" /Applications/Zen.app
       /bin/echo "$want" > "$stamp"
     fi
 

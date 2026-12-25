@@ -63,6 +63,7 @@
     ../../modules/home/mpv
     ../../modules/home/zen-browser
     ../../modules/home/supersonic
+    ../../modules/home/feishin
     # Prism Launcher (Minecraft 1.21.11): seeded instance + Java path kept
     # on the pinned jre across nixpkgs updates (modules/home/prism-launcher).
     ../../modules/home/prism-launcher
@@ -71,6 +72,7 @@
     # thClaws window on its served instance. Enabled by hostName below.
     ../../modules/home/hermes-desktop
     ../../modules/home/thclaws
+    ../../modules/home/orca
     # Thunderbird (Stalwart mail): enabled on the laptop only below.
     ../../modules/home/thunderbird
 
@@ -106,6 +108,10 @@
   # config once (Octo on tower:5274, user aonsoku) and the Hermes theme.
   my.supersonic.enable = hostName == "laptop";
 
+  # Feishin, tower's desktop client for the same server. The password is asked
+  # once at first launch; nothing secret is declared.
+  my.feishin.enable = hostName == "tower";
+
   # Prism Launcher: same seed on every host (tower has the desktop session),
   # instance 1.21.11, 8 Gio. The Minecraft account stays interactive:
   # accounts.json is never seeded or rewritten.
@@ -125,6 +131,9 @@
   # keep their interactive sessions untouched.
   my.hermesDesktop.seedGatewaySession = hostName == "laptop";
   my.thclawsDesktop.enable = hostName == "tower";
+
+  # Orca (parallel coding agents in git worktrees): tower and laptop.
+  my.orca.enable = true;
 
   # Thunderbird on the laptop desktop: Stalwart account marc@ (IMAP/SMTP on
   # mail.vps.marcpartensky.com), Catppuccin Mocha theme. The password is

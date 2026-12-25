@@ -1,7 +1,7 @@
 //! Declared windows, presence verdict, forecast and activity log.
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::state::Shared;
 use crate::util::{capture, env_s, local_tm, now, now_f, read, write_atomic, ymd};
@@ -330,134 +330,132 @@ impl Model {
     }
 }
 
-fn state_dir() -> PathBuf {
-    PathBuf::from(env_s("PRESENCE_STATE_DIR", "/var/lib/hermes/presence-dashboard"))
-}
-
 /// Labelled minutes: Hermes user messages, Mac screen, activity
 /// log, old history.jsonl (after the cleanup date).
 
-/// Aggregation query per channel (source, total, 15 min, last message).
-/// IN-PROCESS read: see `db_messages` (the sqlite3 CLI failed under
-/// systemd).
-pub fn db_rows(db: &str, query: &str) -> Result<Vec<(String, i64, i64, f64)>, String> {
-    let con = rusqlite::Connection::open_with_flags(
-        db,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("{db}: {e}"))?;
-    let _ = con.busy_timeout(std::time::Duration::from_secs(5));
-    let mut stmt = con.prepare(query).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, f64>(3)?,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(rows.flatten().collect())
+/// Minutes labelled present / absent, kept in memory and fed incrementally.
+///
+/// The model used to be rebuilt every 5 min from scratch: the whole Hermes
+/// history plus 20 MB of JSON lines parsed again to learn five new minutes.
+/// A label only ever goes from absent to present, whatever the order, so
+/// adding the new lines gives exactly the same map as reading everything.
+pub struct Labels {
+    map: HashMap<i64, bool>,
+    /// Log name -> bytes already consumed.
+    logs: [(&'static str, u64); 2],
+    mac_mtime: Option<std::time::SystemTime>,
+    /// Oldest labelled minute, and the range where the gaps are filled.
+    first: i64,
+    filled: Option<(i64, i64)>,
+    clean_since: i64,
 }
 
-/// Timestamps of the Hermes USER messages (interactive sources only).
-/// Opens state.db read-only with a busy timeout: the agent writes into
-/// that database continuously.
-pub fn db_messages(hermes_home: &Path) -> Result<Vec<i64>, String> {
-    let db = hermes_home.join(".hermes/state.db");
-    let con = rusqlite::Connection::open_with_flags(
-        &db,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("{}: {e}", db.display()))?;
-    let _ = con.busy_timeout(std::time::Duration::from_secs(5));
-    let sources = "'desktop','matrix','local','cli','tui','api_server','discord','telegram','signal','whatsapp'";
-    let q = format!(
-        "select cast(m.timestamp as integer) from messages m join sessions s on s.id=m.session_id \
-         where m.role='user' and s.source in ({sources})"
-    );
-    let mut stmt = con.prepare(&q).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, i64>(0))
-        .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    for r in rows.flatten() {
-        out.push(r);
+impl Labels {
+    pub fn new() -> Self {
+        Labels {
+            map: HashMap::new(),
+            logs: [("history.jsonl", 0), ("activity.jsonl", 0)],
+            mac_mtime: None,
+            first: i64::MAX,
+            filled: None,
+            // history.jsonl written before 2026-11-20 23:00 EST is polluted (presence
+            // "stuck" after a night-time message): we do not learn from it.
+            clean_since: env_s("PRESENCE_CLEAN_SINCE", "1795234800").parse().unwrap_or(0),
+        }
     }
-    Ok(out)
-}
 
-fn labelled(hermes_home: &Path) -> HashMap<i64, bool> {
-    let mut lab: HashMap<i64, bool> = HashMap::new();
-    // history.jsonl written before 2026-11-20 23:00 EST is polluted (presence
-    // "stuck" after a night-time message): we do not learn from it.
-    let clean_since: i64 = env_s("PRESENCE_CLEAN_SINCE", "1795234800").parse().unwrap_or(0);
-    // IN-PROCESS read (rusqlite): the `sqlite3` binary failed under the
-    // systemd sandbox (spawn refused), which emptied the model silently.
-    match db_messages(hermes_home) {
-        Ok(timestamps) => {
-            for ts in timestamps {
-                let m = ts / 60;
-                for k in (m - 5)..=(m + 5) {
-                    lab.insert(k, true);
-                }
+    fn mark(&mut self, minute: i64, active: bool) {
+        self.first = self.first.min(minute);
+        if active {
+            self.map.insert(minute, true);
+        } else {
+            self.map.entry(minute).or_insert(false);
+        }
+    }
+
+    /// Adds what appeared since the last call. `messages`: minutes of new
+    /// Hermes user messages.
+    pub fn update(&mut self, dir: &Path, messages: &[i64]) {
+        for m in messages {
+            for k in (m - 5)..=(m + 5) {
+                self.mark(k, true);
             }
         }
-        Err(e) => eprintln!("[presence] state.db unreadable: {e} (the model loses the messages)"),
+        self.mac_display(&dir.join("mac_display.json"));
+        for i in 0..self.logs.len() {
+            let (name, from) = self.logs[i];
+            self.logs[i].1 = self.tail(&dir.join(name), from);
+        }
+        self.fill_gaps(now() / 60);
     }
-    // Mac screen on (pmset intervals)
-    if let Some(raw) = read(&state_dir().join("mac_display.json").to_string_lossy()) {
-        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            if let Some(evs) = v["events"].as_array() {
-                let mut on: Option<i64> = None;
-                for e in evs {
-                    let Some(t) = e.get(0).and_then(|x| x.as_i64()) else { continue };
-                    let kind = e.get(1).and_then(|x| x.as_str()).unwrap_or("");
-                    if kind == "on" {
-                        on = on.or(Some(t));
-                    } else if let Some(s) = on.take() {
-                        if t - s < 16 * 3600 {
-                            for m in (s / 60)..=(t / 60) {
-                                lab.insert(m, true);
-                            }
-                        }
+
+    /// Mac screen on (pmset intervals).
+    fn mac_display(&mut self, path: &Path) {
+        let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        if mtime.is_none() || mtime == self.mac_mtime {
+            return;
+        }
+        self.mac_mtime = mtime;
+        let Some(raw) = read(&path.to_string_lossy()) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else { return };
+        let Some(evs) = v["events"].as_array() else { return };
+        let mut on: Option<i64> = None;
+        for e in evs {
+            let Some(t) = e.get(0).and_then(|x| x.as_i64()) else { continue };
+            let kind = e.get(1).and_then(|x| x.as_str()).unwrap_or("");
+            if kind == "on" {
+                on = on.or(Some(t));
+            } else if let Some(s) = on.take() {
+                if t - s < 16 * 3600 {
+                    for m in (s / 60)..=(t / 60) {
+                        self.mark(m, true);
                     }
                 }
             }
         }
     }
-    for name in ["history.jsonl", "activity.jsonl"] {
-        let path = state_dir().join(name);
-        let Ok(fh) = std::fs::File::open(&path) else { continue };
-        use std::io::BufRead;
-        for line in std::io::BufReader::new(fh).lines().map_while(Result::ok) {
-            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+
+    /// Reads the complete lines written past `from`, returns the new offset.
+    fn tail(&mut self, path: &Path, from: u64) -> u64 {
+        use std::io::{BufRead, Seek, SeekFrom};
+        let Ok(mut fh) = std::fs::File::open(path) else { return from };
+        let len = fh.metadata().map(|m| m.len()).unwrap_or(0);
+        // shorter than what we read: the log was compacted, start over
+        let mut at = if len < from { 0 } else { from };
+        if len == at || fh.seek(SeekFrom::Start(at)).is_err() {
+            return at;
+        }
+        let mut rd = std::io::BufReader::with_capacity(1 << 16, fh);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match rd.read_until(b'\n', &mut line) {
+                Ok(n) if n > 0 && line.last() == Some(&b'\n') => at += n as u64,
+                // end of file, or a line still being written: next time
+                _ => return at,
+            }
+            let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
             let Some(t) = v["t"].as_i64() else { continue };
-            if t < clean_since {
-                continue;
-            }
-            let m = t / 60;
-            let active = v["state"].as_str().map(is_interactive).unwrap_or(false);
-            if active {
-                lab.insert(m, true);
-            } else {
-                lab.entry(m).or_insert(false);
+            if t >= self.clean_since {
+                self.mark(t / 60, v["state"].as_str().map(is_interactive).unwrap_or(false));
             }
         }
     }
-    // gaps = absent (inside the covered period)
-    if let Some(first) = lab.keys().min().copied() {
-        let last = now() / 60;
-        for m in first..last {
-            lab.entry(m).or_insert(false);
+
+    /// gaps = absent (inside the covered period)
+    fn fill_gaps(&mut self, last: i64) {
+        if self.first == i64::MAX {
+            return;
         }
+        let (lo, hi) = self.filled.unwrap_or((self.first, self.first));
+        for m in (self.first..lo).chain(hi..last) {
+            self.map.entry(m).or_insert(false);
+        }
+        self.filled = Some((self.first.min(lo), last.max(hi)));
     }
-    lab
 }
 
-pub fn build_model(hermes_home: &Path) -> Model {
-    let lab = labelled(hermes_home);
+pub fn build_model(lab: &Labels) -> Model {
     let mut m = Model {
         week: vec![[0.0, 0.0]; SLOTS_WEEK as usize],
         day: vec![[0.0, 0.0]; SLOTS_DAY as usize * 2],
@@ -465,7 +463,7 @@ pub fn build_model(hermes_home: &Path) -> Model {
     };
     let lam = std::f64::consts::LN_2 / (HALF_LIFE_DAYS * 86400.0);
     let n = now();
-    for (minute, act) in &lab {
+    for (minute, act) in &lab.map {
         let t = minute * 60;
         let w = (-lam * (n - t).max(0) as f64).exp();
         let slot = slot_of(t);
@@ -724,11 +722,17 @@ pub fn log_activity(sh: &Shared, snap: &Value, sample: &Value) {
     }
     if let Ok(meta) = std::fs::metadata(&path) {
         if meta.len() > 40_000_000 {
-            // compaction: we keep the last 200,000 lines
+            // compaction: we keep the last 30 MB, cut on a line boundary. A line
+            // count (200,000) weighed MORE than the 40 MB limit: past it, the
+            // whole file would have been rewritten every minute.
             if let Some(txt) = read(&path) {
-                let keep: Vec<&str> = txt.lines().rev().take(200_000).collect();
-                let joined: Vec<&str> = keep.into_iter().rev().collect();
-                write_atomic(&path, &(joined.join("\n") + "\n"));
+                let mut cut = txt.len().saturating_sub(30_000_000);
+                while !txt.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                if let Some(nl) = txt[cut..].find('\n') {
+                    write_atomic(&path, &txt[cut + nl + 1..]);
+                }
             }
         }
     }
@@ -919,4 +923,56 @@ pub fn timeline(sh: &Shared, hours: i64) -> String {
         *body = out.clone();
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn append(dir: &Path, name: &str, txt: &str) {
+        let mut fh = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(name)).unwrap();
+        fh.write_all(txt.as_bytes()).unwrap();
+    }
+
+    fn line(minute: i64, state: &str) -> String {
+        format!("{{\"t\":{},\"state\":\"{state}\"}}\n", minute * 60)
+    }
+
+    /// Fed step by step = built once from everything.
+    #[test]
+    fn incremental_labels_match_a_full_build() {
+        let dir = std::env::temp_dir().join(format!("presence-labels-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = now() / 60 - 3000;
+        let mut inc = Labels::new();
+        let mut messages = Vec::new();
+        for step in 0..20i64 {
+            let m = base + step * 100;
+            append(&dir, "history.jsonl", &line(m, if step % 3 == 0 { "at_mac" } else { "home_idle" }));
+            append(&dir, "activity.jsonl", &line(m, if step % 4 == 0 { "at_tower" } else { "away_out" }));
+            // a line cut in the middle, completed on the next step
+            let l = line(m + 7, "at_phone");
+            append(&dir, "activity.jsonl", &l[..9]);
+            let msg = if step == 11 { base - 500 } else { m + 30 };
+            messages.push(msg);
+            inc.update(&dir, &[msg]);
+            append(&dir, "activity.jsonl", &l[9..]);
+        }
+        let ev = format!("{{\"events\":[[{},\"on\"],[{},\"off\"]]}}", base * 60, (base + 40) * 60);
+        std::fs::write(dir.join("mac_display.json"), ev).unwrap();
+        inc.update(&dir, &[]);
+        let mut full = Labels::new();
+        full.update(&dir, &messages);
+        full.fill_gaps(now() / 60);
+        inc.fill_gaps(now() / 60);
+        assert_eq!(inc.map, full.map);
+        assert!(inc.map[&(base + 7)] && inc.map[&(base + 20)] && !inc.map[&(base + 190)]);
+        // compaction: the file shrinks, nothing is lost and new lines are seen
+        std::fs::write(dir.join("activity.jsonl"), line(base + 2990, "at_mac")).unwrap();
+        inc.update(&dir, &[]);
+        assert!(inc.map[&(base + 2990)] && inc.map[&(base + 7)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
