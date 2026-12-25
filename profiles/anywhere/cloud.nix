@@ -46,10 +46,6 @@ in
   # needs the wildcard listener.
   services.postgresql.settings.listen_addresses = lib.mkForce "127.0.0.1";
 
-  # 46 G disk, and /root is 0700: pg_dump cannot write there. The module
-  # default is tower's /root/backup/nextcloud (see services/postgres).
-  services.postgresqlBackup.location = "/var/backup/postgresql";
-
   # networking.wireguard.enable = true;
   # networking.wireguard.interfaces = {
   #   wg0 = {

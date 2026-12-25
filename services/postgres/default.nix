@@ -197,11 +197,10 @@ in
 
   services.postgresqlBackup = {
     enable = true;
-    # mkDefault: this is tower's path (/root is traversable by the backup
-    # units). anywhere has a 46 G disk and a postgres that cannot walk /root
-    # (0700), so it overrides it with /var/backup/postgresql in
-    # profiles/anywhere/cloud.nix. A host-specific path must not be forced here.
-    location = lib.mkDefault "/root/backup/nextcloud";
+    # Not under /root: the dumps run as postgres and /root is 0700 everywhere, so
+    # every one of them failed on tower with "Permission denied" (25/12/2026).
+    # The module creates this directory, 0700 postgres.
+    location = "/var/backup/postgresql";
     databases = [ "nextcloud" ];
     # time to start backup in systemd.time format
     startAt = "*-*-* 5:00:00";
