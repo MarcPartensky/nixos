@@ -13,8 +13,14 @@
 # It listens on the loopback only: root is reachable through the mesh, not from
 # the LAN. The app sshd (8023) and the reverse tunnels are unchanged.
 #
-# Install once, after the first switch and with Magisk working (accept the
-# superuser prompt on the screen): `nod-root-install`.
+# The same root service runs the userspace tailscaled: since Android 13 an app
+# may no longer list the network interfaces (`netlinkrib: permission denied`),
+# so tailscaled dies at startup under the app uid.
+#
+# Install once, after a switch and with Magisk working. From a computer, as the
+# app's proot cannot run Android's `su` (accept the prompt on the screen):
+#
+#   adb shell su -c "'sh /data/data/com.termux.nix/files/home/sshd/nod-root-sshd.sh install'"
 #
 # SECURITY: /nix and this script belong to the app uid, and root runs them.
 # Anyone who can log in as the app user can therefore become root.
@@ -59,6 +65,17 @@ let
     BB=/data/adb/magisk/busybox
     P=${prefix}
     R=/data/adb/nod-root
+    DST=/data/adb/service.d/nod-root-sshd.sh
+
+    if [ "$1" = install ]; then
+      mkdir -p /data/adb/service.d && cp "$0" $DST.new && chown 0:0 $DST.new \
+        && chmod 700 $DST.new && mv $DST.new $DST || exit 1
+      pkill -f '[n]od-root-sshd.sh inner'
+      pkill -f '[r]oot-sshd_config'
+      $BB setsid $DST </dev/null >/dev/null 2>&1 &
+      echo "installed: $DST"
+      exit 0
+    fi
 
     if [ "$1" != inner ]; then
       # App data is encrypted until the first unlock after a boot.
@@ -93,18 +110,15 @@ let
 
   rootSshd = pkgs.writeScriptBin "nod-root-sshd" ''
     #!${pkgs.runtimeShell}
-    exec ${pkgs.openssh}/bin/sshd -D -E ${rootHome}/sshd.log -f ${sshdConfig}
-  '';
-
-  install = pkgs.writeScriptBin "nod-root-install" ''
-    #!${pkgs.runtimeShell}
-    # Copies the boot script to Magisk's service.d and starts it now.
-    src=${prefix}${service}
-    dst=/data/adb/service.d/nod-root-sshd.sh
-    /system/bin/su -c "mkdir -p /data/adb/service.d \
-      && cp $src $dst.new && chown 0:0 $dst.new && chmod 700 $dst.new && mv $dst.new $dst \
-      && { pkill -f '[n]od-root-sshd.sh inner'; pkill -f '[r]oot-sshd_config'; \
-           setsid $dst </dev/null >/dev/null 2>&1 & }"
+    core=${pkgs.coreutils}/bin
+    ${lib.optionalString cfg.tailscaleUserspace ''
+      while true; do
+        ${profileBin}/tablet-tailscale-up >> ${rootHome}/tailscale-up.log 2>&1
+        $core/sleep 60
+      done &
+      trap "kill $!" EXIT
+    ''}
+    ${pkgs.openssh}/bin/sshd -D -E ${rootHome}/sshd.log -f ${sshdConfig}
   '';
 in
 {
@@ -123,7 +137,12 @@ in
   };
 
   config = lib.mkIf cfg.rootSshd {
-    environment.packages = [ rootSshd install ];
+    environment.packages = [ rootSshd ];
+
+    build.activation.rootSshd = ''
+      $DRY_RUN_CMD mkdir -p ${sshdDir}
+      $DRY_RUN_CMD ${pkgs.coreutils}/bin/install -m 644 ${service} ${sshdDir}/nod-root-sshd.sh
+    '';
 
     # nix-on-droid hardcodes root's shell to /bin/sh, and sshd refuses to start
     # as root without its privilege separation user.

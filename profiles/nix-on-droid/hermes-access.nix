@@ -76,7 +76,9 @@ let
     bin=${tsDir}
     $core/mkdir -p ${tsState}
     pidfile=${sshdDir}/tailscaled.pid
-    if [ -f "$pidfile" ] && kill -0 "$($core/cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+    # Checked by name: after a reboot the recorded pid may be another process.
+    pid=$($core/cat "$pidfile" 2>/dev/null)
+    if [ -n "$pid" ] && $core/tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | ${pkgs.gnugrep}/bin/grep -q tailscaled; then
       :
     else
       $core/rm -f "$pidfile"
@@ -205,6 +207,8 @@ let
         fi
       fi
     fi
+    # Every daemon below is started with `9>&-`: inheriting the lock would keep
+    # it held for as long as the daemon lives, and block all later repairs.
     $core/touch "$running"
     trap '$core/rm -f "$running"' EXIT
 
@@ -220,7 +224,7 @@ let
       n=0
       while [ "$n" -lt 3 ]; do
         n=$((n + 1))
-        ${pkgs.openssh}/bin/sshd -f ${sshdDir}/sshd_config >> ${sshdDir}/up.log 2>&1
+        ${pkgs.openssh}/bin/sshd -f ${sshdDir}/sshd_config >> ${sshdDir}/up.log 2>&1 9>&-
         $core/sleep 1
         if alive ${sshdDir}/sshd.pid; then
           echo "[up $(date 2>/dev/null)] sshd started (attempt $n)" >> ${sshdDir}/up.log
@@ -238,7 +242,7 @@ let
       :
     elif [ -f ${relayKey} ]; then
       $core/rm -f ${sshdDir}/tunnel.pid
-      $core/nohup ${tunnelLoop}/bin/phone-tunnel-loop >> ${sshdDir}/tunnel.log 2>&1 &
+      $core/nohup ${tunnelLoop}/bin/phone-tunnel-loop >> ${sshdDir}/tunnel.log 2>&1 9>&- &
       echo $! > ${sshdDir}/tunnel.pid
     fi
 
@@ -249,15 +253,16 @@ let
       :
     else
       $core/rm -f ${sshdDir}/wstunnel.pid
-      $core/nohup ${wsLoop}/bin/phone-wstunnel-loop >> ${sshdDir}/wstunnel.log 2>&1 &
+      $core/nohup ${wsLoop}/bin/phone-wstunnel-loop >> ${sshdDir}/wstunnel.log 2>&1 9>&- &
       echo $! > ${sshdDir}/wstunnel.pid
     fi
 
     # 2c) Tailscale userspace node (tablet): a real mesh node on top of the
     # reverse tunnel, so the device is reachable by its mesh IP even when it
     # is not on the home LAN (and not only through rack:2226).
-    if [ "${lib.boolToString config.nod-access.tailscaleUserspace}" = "true" ]; then
-      ${tailscaleUp}/bin/tablet-tailscale-up >> ${sshdDir}/up.log 2>&1 || true
+    # With rootSshd, the root service runs it instead (see root-ssh.nix).
+    if [ "${lib.boolToString (config.nod-access.tailscaleUserspace && !config.nod-access.rootSshd)}" = "true" ]; then
+      ${tailscaleUp}/bin/tablet-tailscale-up >> ${sshdDir}/up.log 2>&1 9>&- || true
     fi
 
     # 3) watchdog: replays phone-up in a loop (restarts what is dead)
@@ -265,7 +270,7 @@ let
       :
     else
       $core/rm -f ${sshdDir}/watchdog.pid
-      $core/nohup ${phoneWatchdog}/bin/phone-watchdog >> ${sshdDir}/watchdog.log 2>&1 &
+      $core/nohup ${phoneWatchdog}/bin/phone-watchdog >> ${sshdDir}/watchdog.log 2>&1 9>&- &
       echo $! > ${sshdDir}/watchdog.pid
     fi
 
@@ -275,7 +280,7 @@ let
     # blocked ALL subsequent relaunches).
     wl=/nix/var/nix/profiles/nix-on-droid/nix-on-droid-path/bin/termux-wake-lock
     if [ -x "$wl" ]; then
-      $core/nohup "$wl" >/dev/null 2>&1 &
+      $core/nohup "$wl" >/dev/null 2>&1 9>&- &
     fi
   '';
 
@@ -307,7 +312,7 @@ let
     check tunnel ${sshdDir}/tunnel.pid
     check watchdog ${sshdDir}/watchdog.pid
     check wstunnel ${sshdDir}/wstunnel.pid
-    ${lib.optionalString config.nod-access.tailscaleUserspace ''
+    ${lib.optionalString (config.nod-access.tailscaleUserspace && !config.nod-access.rootSshd) ''
       check tailscale ${sshdDir}/tailscaled.pid
     ''}
     echo "== tunnel.log (5 dernieres lignes)"
