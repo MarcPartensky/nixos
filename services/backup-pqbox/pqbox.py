@@ -573,6 +573,7 @@ class Remote:
 COEUR_DBS = [
     "nextcloud", "ffsync", "taskq", "postgres", "zitadel", "gitea", "vaultwarden",
     "windmill", "gotify", "hermes", "music", "website", "resume", "reactive-resume", "shlink",
+    "presence",
 ]
 
 # Databases that NO LONGER live on tower: we dump them remotely over ssh, and the
