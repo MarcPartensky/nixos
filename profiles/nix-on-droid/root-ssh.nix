@@ -41,6 +41,31 @@ let
   authorizedKeysFile = pkgs.writeText "root-authorized_keys"
     (lib.concatStringsSep "\n" cfg.rootAuthorizedKeys + "\n");
 
+  # `ssh nix-on-droid@<device>` also lands on the root sshd (mesh port 22), but
+  # must not run there: outside the app, new files get an SELinux label without
+  # the app's categories, and the app can no longer read them (a switch run that
+  # way broke its sshd and its tunnels). So hand the session to the app's sshd.
+  appKey = "${home}/.ssh/app_ed25519";
+  appShell = pkgs.writeScript "nod-app-shell" ''
+    #!${pkgs.runtimeShell}
+    run() {
+      exec ${pkgs.openssh}/bin/ssh -q -p ${toString appSshdPort} -i ${appKey} \
+        -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        "$@"
+    }
+    to=${config.user.userName}@127.0.0.1
+    if ! (exec 3<>/dev/tcp/127.0.0.1/${toString appSshdPort}) 2>/dev/null; then
+      echo "Nix-on-Droid is not running: open the app, or log in as root." >&2
+      exit 1
+    fi
+    case "$SSH_ORIGINAL_COMMAND" in
+      "") run -t "$to" ;;
+      internal-sftp) run -s "$to" sftp ;;
+      *) run ''${SSH_TTY:+-t} "$to" -- "$SSH_ORIGINAL_COMMAND" ;;
+    esac
+  '';
+
   # Same host key as the app sshd: the name `tablet` keeps one identity,
   # whichever of the two answers on mesh port 22.
   sshdConfig = pkgs.writeText "root-sshd_config" ''
@@ -65,6 +90,8 @@ let
       # forces HOME to the app's, where a root shell would run phone-up as root
       # and leave root-owned files the app can no longer write.
       SetEnv __NOD_SESS_INIT_SOURCED=1 PATH=${profileBin}:/bin:/usr/bin:/system/bin:/system/xbin ANDROID_ROOT=/system ANDROID_DATA=/data TZDIR=/etc/zoneinfo NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt
+    Match User ${config.user.userName}
+      ForceCommand ${appShell}
   '';
 
   # Runs on the Android side (mksh + Magisk's busybox), before any /nix exists.
@@ -175,6 +202,9 @@ in
 
     build.activation.rootSshd = ''
       $DRY_RUN_CMD mkdir -p ${sshdDir}
+      if [ ! -f ${appKey} ]; then
+        $DRY_RUN_CMD ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C app@loopback -f ${appKey}
+      fi
       $DRY_RUN_CMD ${pkgs.coreutils}/bin/install -m 644 ${service} ${sshdDir}/nod-root-sshd.sh
     '' + lib.optionalString (cfg.earlyBootScript != null) ''
       $DRY_RUN_CMD ${pkgs.coreutils}/bin/install -m 644 ${cfg.earlyBootScript} ${sshdDir}/nod-early.sh

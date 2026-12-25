@@ -126,7 +126,7 @@ let
     ListenAddress 0.0.0.0
     HostKey ${sshdDir}/ssh_host_ed25519_key
     PidFile ${sshdDir}/sshd.pid
-    AuthorizedKeysFile ${home}/.ssh/authorized_keys
+    AuthorizedKeysFile ${home}/.ssh/authorized_keys${lib.optionalString config.nod-access.rootSshd " ${home}/.ssh/app_ed25519.pub"}
     PubkeyAuthentication yes
     PasswordAuthentication no
     KbdInteractiveAuthentication no
