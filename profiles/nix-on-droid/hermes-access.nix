@@ -51,18 +51,19 @@ let
   # runs with `--tun=userspace-networking` and republishes the local sshd on
   # the mesh with `tailscale serve --tcp=22` (mesh 22 -> 127.0.0.1:8023).
   #
-  # The binary is NOT a nix package on purpose: the nixpkgs pinned by
-  # nix-on-droid is from 2024-02 (tailscale too old for headscale 0.28) and
-  # `nix` itself hangs on registry fetches on this device. It is the upstream
-  # static tarball, unpacked by hand under ${home}/ts (see node-bootstrap
-  # notes), and ITS VERSION MUST MATCH THE REST OF THE TAILNET: the
-  # post-quantum WireGuard handshake is not interoperable across the
-  # 1.98/1.106 boundary (measured 05/12/2026: a 1.106 client initiates
+  # The binary does not come from nixpkgs: the one pinned by nix-on-droid is
+  # from 2024-02 (tailscale too old for headscale 0.28). It is the upstream
+  # static tarball, pinned here, and ITS VERSION MUST MATCH THE REST OF THE
+  # TAILNET: the post-quantum WireGuard handshake is not interoperable across
+  # the 1.98/1.106 boundary (measured 05/12/2026: a 1.106 client initiates
   # "hybrid" frames that a 1.98 peer drops silently -- disco ping passes,
   # every real TCP connection times out). Keep this string equal to the
   # tailscale version of tower/laptop/mac/vps.
   tsVersion = "1.98.10";
-  tsDir = "${home}/ts/tailscale_${tsVersion}_arm64";
+  tsDir = pkgs.fetchzip {
+    url = "https://pkgs.tailscale.com/stable/tailscale_${tsVersion}_arm64.tgz";
+    hash = "sha256-JHuc2ziumFAKZzCiRYhkM0DmvBN5dSYHcwWuekM3X50=";
+  };
   tsState = "${home}/.tailscale-state";
   tsSocket = "${tsState}/tailscaled.sock";
 
@@ -73,9 +74,6 @@ let
     #!${pkgs.runtimeShell}
     core=${pkgs.coreutils}/bin
     bin=${tsDir}
-    if [ ! -x "$bin/tailscaled" ]; then
-      exit 0 # not the tablet (or tarball not installed yet)
-    fi
     $core/mkdir -p ${tsState}
     pidfile=${sshdDir}/tailscaled.pid
     if [ -f "$pidfile" ] && kill -0 "$($core/cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
@@ -96,14 +94,28 @@ let
       n=$((n + 1))
       $core/sleep 1
     done
+    # Mesh port 22 goes to the root sshd (root-ssh.nix) when it answers, else to
+    # the app's own sshd.
+    port=${toString sshdPort}
+    ${lib.optionalString config.nod-access.rootSshd ''
+      if (exec 3<>/dev/tcp/127.0.0.1/${toString config.nod-access.rootSshdPort}) 2>/dev/null; then
+        port=${toString config.nod-access.rootSshdPort}
+      fi
+    ''}
     # No-op when the node is not logged in yet; replayed on the next round.
-    "$bin/tailscale" --socket=${tsSocket} serve --bg --tcp=22 tcp://127.0.0.1:${toString sshdPort} >/dev/null 2>&1 || true
+    "$bin/tailscale" --socket=${tsSocket} serve --bg --tcp=22 tcp://127.0.0.1:$port >/dev/null 2>&1 || true
+  '';
+
+  # `tailscale` CLI wired to the userspace daemon's socket (login, status...).
+  tailscaleCli = pkgs.writeScriptBin "tailscale" ''
+    #!${pkgs.runtimeShell}
+    exec ${tsDir}/tailscale --socket=${tsSocket} "$@"
   '';
 
   # Keys authorized on the phone's sshd.
   authorizedKeys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKF3huPUXHP6P6SBXHHw9k7HGh6Cs8ntoRk2pnqrG2Hc hermes@tower"
-  ];
+  ] ++ config.nod-access.rootAuthorizedKeys;
 
   sshdConfig = pkgs.writeText "phone-sshd_config" ''
     Port ${toString sshdPort}
@@ -316,6 +328,8 @@ let
   '';
 in
 {
+  imports = [ ./root-ssh.nix ];
+
   # Device ports. Default values = those of the phone; each
   # flake instance overrides them to avoid fighting with the other devices.
   options.nod-access = {
@@ -345,8 +359,7 @@ in
       description = ''
         Run a userspace tailscaled (no TUN, `tailscale serve` publishes the
         sshd on port 22 of the node's mesh IP). Enabled on the tablet only:
-        it needs the static tarball under ~/ts, and its version must match
-        the rest of the tailnet.
+        its version must match the rest of the tailnet.
       '';
     };
   };
@@ -363,8 +376,10 @@ in
       phoneWatchdog
       phoneUpdate
       phoneStatus
-      tailscaleUp # userspace mesh node (no-op on devices without the tarball)
       nodBootstrap # (re)provisions the device: switch + phone-up + verification
+    ] ++ lib.optionals config.nod-access.tailscaleUserspace [
+      tailscaleUp # userspace mesh node
+      tailscaleCli
     ];
 
     android-integration = {
