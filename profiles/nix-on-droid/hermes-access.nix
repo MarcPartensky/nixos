@@ -342,7 +342,7 @@ let
   '';
 in
 {
-  imports = [ ./root-ssh.nix ./android-apps.nix ];
+  imports = [ ./root-ssh.nix ./android-apps.nix ./android-home.nix ];
 
   # Device ports. Default values = those of the phone; each
   # flake instance overrides them to avoid fighting with the other devices.

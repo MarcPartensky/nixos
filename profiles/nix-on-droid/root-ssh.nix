@@ -155,9 +155,11 @@ let
     chmod 755 $R/var/empty
     chmod 700 ${rootHome}
 
-    # Declared Android apps (android-apps.nix), if this device has any.
+    # Declared Android apps and home screen (android-apps.nix, android-home.nix),
+    # if this device has any.
     while true; do
       $BB chroot $R /bin/sh -c '[ ! -x ${profileBin}/nod-android-apps ] || exec ${profileBin}/nod-android-apps --if-changed'
+      $BB chroot $R /bin/sh -c '[ ! -x ${profileBin}/nod-android-home ] || exec ${profileBin}/nod-android-home --if-changed'
       sleep 300
     done &
 
