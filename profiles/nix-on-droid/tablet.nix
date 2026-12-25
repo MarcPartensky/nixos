@@ -9,6 +9,8 @@
 #   * userspace tailscaled (no TUN on Android), real root over ssh, the
 #     auto-rotation fix and the declared Android apps (root-ssh.nix /
 #     android-apps.nix, moved here from droid/flake.nix);
+#   * NOT the home screen and its app list: private, they come from the
+#     `tablet-home` input of the system flake, so only that output has them;
 #   * nod-power (wakelock + battery guard): the tablet is a server, so it must
 #     stay awake for datap/relay/tailscale;
 #   * user.uid / user.gid: PINNED to the device's real values. An on-device
