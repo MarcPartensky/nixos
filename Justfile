@@ -254,7 +254,21 @@ droid-tablet:
     # tablet also carries feat/tablet-root-ssh + tablet-home, so COORDINATE a
     # single common switch; keep generation 11 as the known-good fallback.
     set -euo pipefail
-    nixos="{{justfile_directory()}}"; datap="$(dirname "$nixos")/datap"
+    nixos="{{justfile_directory()}}"
+    # datap source: the `datap` flake input is `path:/home/marc/git/datap`,
+    # MUTABLE and NOT rev-pinned in flake.lock, so the version shipped is
+    # WHATEVER working tree we point at -- not what flake.lock records. The
+    # canonical clone ~/git/datap may lag (it sat at 3.0.0 while 3.2.0 lived only
+    # in the ephemeral /tmp/datap). So resolve it explicitly and PRINT the
+    # version; set DATAP_SRC to point elsewhere, DATAP_VERSION to require one.
+    # Keep ~/git/datap itself bumped to the version you intend to ship.
+    datap="${DATAP_SRC:-$(dirname "$nixos")/datap}"
+    [ -d "$datap" ] || { echo "datap source not found: $datap (set DATAP_SRC)"; exit 1; }
+    ver="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$datap/Cargo.toml" | head -n1)"
+    echo ">> datap source: $datap (version ${ver:-unknown})"
+    if [ -n "${DATAP_VERSION:-}" ] && [ "$ver" != "$DATAP_VERSION" ]; then
+      echo "datap version mismatch: want $DATAP_VERSION, $datap is ${ver:-unknown}"; exit 1
+    fi
     host="${TABLET_SSH:-tabletrelay}"   # tabletrelay or root@<8023>; NEVER port 22
     drv="$(nix --extra-experimental-features 'nix-command flakes' eval --impure --raw \
       "$nixos#nixOnDroidConfigurations.tablet.activationPackage.drvPath" \
