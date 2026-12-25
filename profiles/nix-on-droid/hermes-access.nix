@@ -215,11 +215,16 @@ let
     trap '$core/rm -f "$running"' EXIT
 
     alive() {
-      [ -f "$1" ] && kill -0 "$($core/cat "$1" 2>/dev/null)" 2>/dev/null
+      # By name, not only by pid: after a reboot the recorded pid is often
+      # another process (seen: the app itself), and a dead tunnel then passed
+      # for alive and was never restarted.
+      pid=$($core/cat "$1" 2>/dev/null)
+      [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] \
+        && $core/tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q -- "$2"
     }
 
     # 1) sshd (retries: startup can fail on a port still occupied)
-    if alive ${sshdDir}/sshd.pid; then
+    if alive ${sshdDir}/sshd.pid sshd; then
       :
     else
       $core/rm -f ${sshdDir}/sshd.pid
@@ -228,19 +233,19 @@ let
         n=$((n + 1))
         ${pkgs.openssh}/bin/sshd -f ${sshdDir}/sshd_config >> ${sshdDir}/up.log 2>&1 9>&-
         $core/sleep 1
-        if alive ${sshdDir}/sshd.pid; then
+        if alive ${sshdDir}/sshd.pid sshd; then
           echo "[up $(date 2>/dev/null)] sshd started (attempt $n)" >> ${sshdDir}/up.log
           break
         fi
         $core/sleep 2
       done
-      if ! alive ${sshdDir}/sshd.pid; then
+      if ! alive ${sshdDir}/sshd.pid sshd; then
         echo "[up $(date 2>/dev/null)] sshd FAILED after 3 attempts" >> ${sshdDir}/up.log
       fi
     fi
 
     # 2) reverse tunnel (requires the key set at bootstrap)
-    if alive ${sshdDir}/tunnel.pid; then
+    if alive ${sshdDir}/tunnel.pid phone-tunnel-loop; then
       :
     elif [ -f ${relayKey} ]; then
       $core/rm -f ${sshdDir}/tunnel.pid
@@ -251,7 +256,7 @@ let
     # 2b) WebSocket tunnel (wstunnel): independent of the SSH tunnel, it is the
     # path that passes a network that only lets out 443, and it also carries
     # the SOCKS5/HTTP proxies that exit with the phone's IP.
-    if alive ${sshdDir}/wstunnel.pid; then
+    if alive ${sshdDir}/wstunnel.pid phone-wstunnel-loop; then
       :
     else
       $core/rm -f ${sshdDir}/wstunnel.pid
@@ -267,7 +272,7 @@ let
     fi
 
     # 3) watchdog: replays phone-up in a loop (restarts what is dead)
-    if alive ${sshdDir}/watchdog.pid; then
+    if alive ${sshdDir}/watchdog.pid phone-watchdog; then
       :
     else
       $core/rm -f ${sshdDir}/watchdog.pid
@@ -303,18 +308,21 @@ let
   phoneStatus = pkgs.writeScriptBin "phone-status" ''
     #!${pkgs.runtimeShell}
     check() {
-      if [ -f "$2" ] && kill -0 "$(cat "$2" 2>/dev/null)" 2>/dev/null; then
-        echo "$1: UP (pid $(cat "$2"))"
+      pid=$(${pkgs.coreutils}/bin/cat "$2" 2>/dev/null)
+      # By name too, for the same reason as in phone-up.
+      if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] \
+        && ${pkgs.coreutils}/bin/tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q -- "$3"; then
+        echo "$1: UP (pid $pid)"
       else
         echo "$1: DOWN"
       fi
     }
-    check sshd ${sshdDir}/sshd.pid
-    check tunnel ${sshdDir}/tunnel.pid
-    check watchdog ${sshdDir}/watchdog.pid
-    check wstunnel ${sshdDir}/wstunnel.pid
+    check sshd ${sshdDir}/sshd.pid sshd
+    check tunnel ${sshdDir}/tunnel.pid phone-tunnel-loop
+    check watchdog ${sshdDir}/watchdog.pid phone-watchdog
+    check wstunnel ${sshdDir}/wstunnel.pid phone-wstunnel-loop
     ${lib.optionalString config.nod-access.tailscaleUserspace ''
-      check tailscale ${sshdDir}/tailscaled.pid
+      check tailscale ${sshdDir}/tailscaled.pid tailscaled
     ''}
     echo "== tunnel.log (5 dernieres lignes)"
     ${pkgs.coreutils}/bin/tail -n 5 ${sshdDir}/tunnel.log 2>/dev/null || true
