@@ -227,6 +227,36 @@ droid:
     # inputs a device cannot fetch. NOD_DEVICE picks the profile (default=phone).
     nix-on-droid switch --flake 'github:MarcPartensky/nixos?dir=droid#{{env("NOD_DEVICE", "default")}}' --option tarball-ttl 0
 
+droid-tablet:
+    #!/usr/bin/env bash
+    # Deploy the tablet's datap server (profiles/nix-on-droid/datap.nix). It is
+    # the SYSTEM flake's `nixOnDroidConfigurations.tablet` (not droid/flake.nix),
+    # because it needs the PRIVATE `datap` input; and the system flake has `path:`
+    # inputs that only resolve on tower, so it must be EVALUATED on tower.
+    #
+    #   1. build the tablet's activationPackage here (datap from the local clone;
+    #      it is NOT on Gitea as a git repo -- the Gitea PAT is for the PyPI wheel
+    #      registry only). Use `path:` if you want an uncommitted working tree.
+    #   2. copy the closure to the tablet and run its activate script.
+    #
+    # RUN THIS FROM TOWER, with the tablet reachable at ssh `tablet` (its tunnels
+    # / `tailscale serve --tcp=22` must be UP; check with `datap-status`/`phone-up`
+    # on the device). tower is x86_64 with NO aarch64 builder, so provide one:
+    #   * easiest: boot.binfmt.emulatedSystems = [ "aarch64-linux" ] on tower
+    #     (qemu, slow first build), then this recipe needs no extra flag; OR
+    #   * register the tablet in nix.buildMachines (aarch64-linux) and build as a
+    #     trusted user (root/hermes -- `marc` is NOT a trusted-user on tower, so a
+    #     CLI --builders from marc is ignored).
+    set -euo pipefail
+    nixos="{{justfile_directory()}}"; datap="$(dirname "$nixos")/datap"
+    nix --extra-experimental-features 'nix-command flakes' build \
+      "$nixos#nixOnDroidConfigurations.tablet.activationPackage" \
+      --override-input datap "git+file://$datap" \
+      --impure --no-write-lock-file --out-link /tmp/tablet-gen
+    P="$(readlink -f /tmp/tablet-gen)"
+    nix --extra-experimental-features 'nix-command flakes' copy --no-check-sigs --to ssh-ng://tablet "$P"
+    ssh tablet "$P/activate"
+
 install:
     nix-shell -p disko --run "disko -f .#laptop -m disko --argstr device /dev/diskname"
     nixos-install --root /mnt --flake .#laptop

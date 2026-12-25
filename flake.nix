@@ -57,6 +57,14 @@
 
     zen-browser.url = "github:youwen5/zen-browser-flake";
     zen-browser.inputs.nixpkgs.follows = "nixpkgs";
+    # Mac only: the flake above has no darwin package, this one ships the signed
+    # upstream .app for aarch64-darwin. Linux hosts stay on `zen-browser`.
+    # Update: `nix flake update zen-browser-darwin`.
+    zen-browser-darwin = {
+      url = "github:0xc000022070/zen-browser-flake";
+      inputs.nixpkgs.follows = "nixpkgs-darwin";
+      inputs.home-manager.follows = "home-manager";
+    };
 
     spicetify.url = "github:Gerg-L/spicetify-nix";
     spicetify.inputs.nixpkgs.follows = "nixpkgs";
@@ -389,6 +397,26 @@
           ./vms/dev.nix
         ];
       };
+    };
+
+    # Nix-on-Droid: the TABLET as a datap server. It lives in THIS (system)
+    # flake, not droid/flake.nix, because it needs the PRIVATE `datap` input --
+    # and a flake fetches every input before evaluating any output, so a private
+    # input in the public device flake would break phone/phone2's on-device
+    # `just droid`. droid/flake.nix still builds a public, datap-less `tablet`
+    # (relay + tailscale only); this output adds nod-datap on top of the same
+    # profile + tablet identity. Built OFF-DEVICE and pushed as a closure with
+    # `just droid-tablet` (datap resolved from the local clone on tower, or from
+    # Gitea with tower's token via --override-input). aarch64-linux only.
+    nixOnDroidConfigurations.tablet = inputs.nix-on-droid.lib.nixOnDroidConfiguration {
+      pkgs = import inputs.nix-on-droid.inputs.nixpkgs {system = "aarch64-linux";};
+      extraSpecialArgs = {inherit inputs;};
+      modules = [
+        ./profiles/nix-on-droid/configuration.nix
+        ./profiles/nix-on-droid/tablet.nix
+        ./profiles/nix-on-droid/datap.nix
+        {nod-datap.enable = true;}
+      ];
     };
 
     # Dev VM runners, launchable directly: `nix run .#dev`.
