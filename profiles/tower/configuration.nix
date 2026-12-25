@@ -164,16 +164,6 @@ in {
   };
   nix.optimise.automatic = true;
 
-  # aarch64 emulation (qemu-user, static binfmt), so tower's own daemon can
-  # build aarch64-linux derivations locally. This is what lets a plain
-  # `nix build` of the Nix-on-Droid TABLET generation
-  # (nixOnDroidConfigurations.tablet, see `just droid-tablet`) compile here and
-  # be pushed as a closure to the device: there is no native aarch64 builder in
-  # the fleet, and the x86_64 builders (laptop/deck) advertise no aarch64. NB:
-  # this applies to ad-hoc `nix build`; the "tower does not compile" policy of
-  # nixos-rebuild-gated (above) governs SYSTEM switches only, not this.
-  boot.binfmt.emulatedSystems = ["aarch64-linux"];
-
   nix.buildMachines = [
     {
       hostName = "laptop";

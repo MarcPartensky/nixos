@@ -24,9 +24,10 @@
 #
 # DEPLOYMENT: datap is a PRIVATE input, so the device's own `just droid` (which
 # fetches the PUBLIC github flake) cannot build this. Deploy with `just
-# droid-tablet` instead: it builds the generation off-device with `datap`
-# overridden to the local clone, using the tablet as an aarch64 remote builder,
-# then copies the closure over and activates it. See the Justfile recipe.
+# droid-tablet` instead: tower EVALUATES the generation (datap overridden to the
+# local clone), the DERIVATION is copied to the tablet, and the tablet realises
+# it NATIVELY -- datap's `snow` crate SIGSEGVs under qemu, so tower cannot
+# cross-build it. Never over port 22 (SELinux). See the Justfile recipe.
 
 let
   inherit (config.user) home;

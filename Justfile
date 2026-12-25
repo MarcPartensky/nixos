@@ -229,33 +229,39 @@ droid:
 
 droid-tablet:
     #!/usr/bin/env bash
-    # Deploy the tablet's datap server (profiles/nix-on-droid/datap.nix). It is
-    # the SYSTEM flake's `nixOnDroidConfigurations.tablet` (not droid/flake.nix),
-    # because it needs the PRIVATE `datap` input; and the system flake has `path:`
-    # inputs that only resolve on tower, so it must be EVALUATED on tower.
+    # Deploy the tablet's datap server (nod-datap) + nod-power. It is the SYSTEM
+    # flake's `nixOnDroidConfigurations.tablet` (not droid/flake.nix): it needs
+    # the PRIVATE `datap` input, and the system flake has `path:` inputs that
+    # only resolve on tower, so it MUST be EVALUATED on tower.
     #
-    #   1. build the tablet's activationPackage here (datap from the local clone;
-    #      it is NOT on Gitea as a git repo -- the Gitea PAT is for the PyPI wheel
-    #      registry only). Use `path:` if you want an uncommitted working tree.
-    #   2. copy the closure to the tablet and run its activate script.
+    # tower cannot BUILD it: datap's `snow` crate SIGSEGVs under qemu, so binfmt
+    # is out, and the android `proot-termux` is not buildable off nix-on-droid's
+    # cache. So the work is split -- tower evaluates, the tablet (native
+    # aarch64-linux, no qemu; it already holds proot-termux and datap's deps)
+    # builds and activates:
+    #   1. tower evaluates the generation .drv (private inputs + datap override);
+    #   2. copy the DERIVATION (not an output closure) to the tablet;
+    #   3. the tablet realises it natively, then switches to it.
     #
-    # RUN THIS FROM TOWER, with the tablet reachable at ssh `tablet` (its tunnels
-    # / `tailscale serve --tcp=22` must be UP; check with `datap-status`/`phone-up`
-    # on the device). tower is x86_64 with NO aarch64 builder, so provide one:
-    #   * easiest: boot.binfmt.emulatedSystems = [ "aarch64-linux" ] on tower
-    #     (qemu, slow first build), then this recipe needs no extra flag; OR
-    #   * register the tablet in nix.buildMachines (aarch64-linux) and build as a
-    #     trusted user (root/hermes -- `marc` is NOT a trusted-user on tower, so a
-    #     CLI --builders from marc is ignored).
+    # RUN THIS FROM TOWER, relay UP (phone-up on the device). Reach the tablet
+    # ONLY via `tabletrelay` (rack) or the app's 8023 sshd -- NEVER port 22: the
+    # port-22 sshd is `tailscale serve --tcp=22`, and store paths created over it
+    # get an SELinux label the Nix-on-Droid app cannot read. Override with
+    # TABLET_SSH=root@... if you use the 8023 root sshd.
+    #
+    # Step 3 is a SWITCH: it replaces the live generation and can drop sshd if
+    # the config is wrong (uid/gid, rootAuthorizedKeys -- see tablet.nix). The
+    # tablet also carries feat/tablet-root-ssh + tablet-home, so COORDINATE a
+    # single common switch; keep generation 11 as the known-good fallback.
     set -euo pipefail
     nixos="{{justfile_directory()}}"; datap="$(dirname "$nixos")/datap"
-    nix --extra-experimental-features 'nix-command flakes' build \
-      "$nixos#nixOnDroidConfigurations.tablet.activationPackage" \
-      --override-input datap "git+file://$datap" \
-      --impure --no-write-lock-file --out-link /tmp/tablet-gen
-    P="$(readlink -f /tmp/tablet-gen)"
-    nix --extra-experimental-features 'nix-command flakes' copy --no-check-sigs --to ssh-ng://tablet "$P"
-    ssh tablet "$P/activate"
+    host="${TABLET_SSH:-tabletrelay}"   # tabletrelay or root@<8023>; NEVER port 22
+    drv="$(nix --extra-experimental-features 'nix-command flakes' eval --impure --raw \
+      "$nixos#nixOnDroidConfigurations.tablet.activationPackage.drvPath" \
+      --override-input datap "path:$datap")"
+    nix --extra-experimental-features 'nix-command flakes' copy --derivation --to "ssh-ng://$host" "$drv"
+    out="$(ssh "$host" "nix-store --realise $drv")"
+    ssh "$host" "nix-env -p /nix/var/nix/profiles/nix-on-droid --set '$out' && '$out'/activate"
 
 install:
     nix-shell -p disko --run "disko -f .#laptop -m disko --argstr device /dev/diskname"
