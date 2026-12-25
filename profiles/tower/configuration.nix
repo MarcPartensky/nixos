@@ -977,6 +977,13 @@ in {
       file = "usage_token";
       owner = "hermes";
     }
+    # The datap server (user service of marc) announces which client connects and
+    # which one leaves: gotify.token_file in ~/.config/datap/config.yml.
+    {
+      name = "datap";
+      file = "datap_token";
+      owner = "marc";
+    }
   ];
 
   # Zitadel admin PAT (encrypted in secrets/zitadel.yml, tower recipient)

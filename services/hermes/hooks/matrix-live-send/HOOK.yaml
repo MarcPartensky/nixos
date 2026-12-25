@@ -1,0 +1,4 @@
+name: matrix-live-send
+description: Local socket through which `hermes send` reuses the gateway's own Matrix E2EE session
+events:
+  - gateway:startup
