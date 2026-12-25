@@ -31,6 +31,7 @@
     note = "the browser marc reads in (niri: zen)";
     niriAppIds = ["^zen"];
     macBundleIds = [
+      "app.zen-browser.zen"
       "org.mozilla.librewolf"
       "org.mozilla.firefox"
     ];

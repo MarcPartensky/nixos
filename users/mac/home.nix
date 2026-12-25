@@ -67,7 +67,7 @@
   # Clipboard sync with the tower (Wayland) over SSH: pbpaste/pbcopy here,
   # wl-paste/wl-copy there. Mirror of modules/home/clipsync.
   my.clipsyncMac.enable = true;
-  # Zen: profile + add-ons + prefs (Zen.app from upstream, no darwin package).
+  # Zen: profile + add-ons + prefs (Zen.app: profiles/macos).
   my.zenBrowser.enable = true;
 
   home.username = "marc";

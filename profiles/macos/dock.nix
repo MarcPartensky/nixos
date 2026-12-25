@@ -122,6 +122,7 @@ in {
       "/Applications/Thunderbird.app"
       "/Applications/LibreWolf.app"
       "/Applications/Firefox.app"
+      "/Applications/Zen.app"
       "/Applications/Claude.app"
       "/Applications/Hermes.app"
       "${homeDirectory}/Applications/Lightning.app"

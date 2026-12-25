@@ -5,9 +5,10 @@
 #
 #   1. the application. `inputs.zen-browser` (youwen5/zen-browser-flake) only
 #      declares `supportedSystems = [ "x86_64-linux" "aarch64-linux" ]`, so
-#      there is no darwin package to wrap: Zen.app has to come from upstream
-#      (zen-browser.app, .dmg), exactly like the LibreWolf .app. This module
-#      therefore owns the profile, never the binary.
+#      the Mac takes Zen.app from another input, `inputs.zen-browser-darwin`
+#      (0xc000022070/zen-browser-flake), copied to /Applications by
+#      profiles/macos/configuration.nix. This module owns the profile, never
+#      the binary.
 #   2. `wrapFirefox` is what made the tower config elegant: policies and
 #      `lockPref` were baked into a wrapped browser, hence real locks. On macOS
 #      we cannot wrap an app we did not build, so the same preferences land in
@@ -70,6 +71,13 @@ let
 
   profileDir = "${cfg.appDir}/Profiles/${cfg.profilePath}";
 
+  # Gecko's id for the installation at /Applications/Zen.app (a hash of that
+  # path, so the same on every Mac). Without an [Install...] section naming it,
+  # the first run ignores `Default=1`, creates an empty "Default (release)"
+  # profile and locks itself onto it. If the app ever moves, the new id is in
+  # the [Install...] section that Zen adds to profiles.ini.
+  installId = "6ED35B3CA1B5D3AF";
+
   prefs = {
     # Dark theme
     "ui.systemUsesDarkTheme" = 1;
@@ -106,6 +114,10 @@ let
     "toolkit.telemetry.enabled" = false;
     "toolkit.telemetry.unified" = false;
 
+    # No first-run wizard: it locks the window at 1200x720 until completed, so
+    # OmniWM tiles it but cannot resize it (looks like a floating window).
+    "zen.welcome-screen.seen" = true;
+
     # Interface and misc
     "extensions.autoDisableScopes" = 0;
     "toolkit.legacyUserProfileCustomizations.stylesheets" = true;
@@ -123,6 +135,27 @@ let
       name: value: ''user_pref("${name}", ${builtins.toJSON value});''
     ) prefs
   );
+
+  # Links from other apps open as tabs in the current window, not each in its
+  # own "Little Zen" window (Zen's default). This is no pref: Zen keeps it in
+  # <profile>/zen-space-routing.jsonlz4, "mozLz40\0" + size + lz4 block.
+  spaceRouting =
+    pkgs.runCommand "zen-space-routing.jsonlz4"
+      {
+        nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.lz4 ])) ];
+        json = builtins.toJSON {
+          routes = [ ];
+          defaultRouteExternal = "most-recent-space";
+        };
+      }
+      ''
+        python3 -c '
+        import lz4.block, os
+        data = os.environ["json"].encode()
+        with open(os.environ["out"], "wb") as f:
+            f.write(b"mozLz40\0" + lz4.block.compress(data, store_size=True))
+        '
+      '';
 in
 {
   options.my.zenBrowser = {
@@ -160,10 +193,23 @@ in
       Path=Profiles/${cfg.profilePath}
       Default=1
 
+      [Install${installId}]
+      Default=Profiles/${cfg.profilePath}
+      Locked=1
+
       [General]
       StartWithLastProfile=1
       Version=2
       INI
+      fi
+    '';
+
+    # Same seeding for the link routing: Zen rewrites this file when a rule is
+    # changed in its settings. Zen only reads it at startup.
+    home.activation.zenBrowserSpaceRouting = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      if [[ ! -e "$HOME/${profileDir}/zen-space-routing.jsonlz4" ]]; then
+        $DRY_RUN_CMD mkdir -p "$HOME/${profileDir}"
+        $DRY_RUN_CMD install -m 600 ${spaceRouting} "$HOME/${profileDir}/zen-space-routing.jsonlz4"
       fi
     '';
 
@@ -180,7 +226,13 @@ in
       // lib.listToAttrs (
         map (addon: {
           name = "${profileDir}/extensions/${addon.addonId}.xpi";
-          value.source = "${addon}/share/mozilla/extensions/{ec8030f7-c20a-464f-9b0e-13a3a9e97384}/${addon.addonId}.xpi";
+          value = {
+            source = "${addon}/share/mozilla/extensions/{ec8030f7-c20a-464f-9b0e-13a3a9e97384}/${addon.addonId}.xpi";
+            # Zen updates its add-ons by replacing the link with a real file.
+            # Without `force`, the second such update aborts the switch (the
+            # .bak of the first one is in the way).
+            force = true;
+          };
         }) addons
       );
   };

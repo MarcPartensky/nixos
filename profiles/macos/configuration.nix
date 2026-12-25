@@ -199,6 +199,9 @@
       platforms = ["aarch64-darwin"];
     };
   };
+  # Zen Browser: signed upstream .app, from the mac-only flake input. The
+  # profile (prefs, add-ons) is modules/home-mac/zen-browser.
+  zen = inputs.zen-browser-darwin.packages.aarch64-darwin.beta;
 in {
   imports = [
     inputs.home-manager.darwinModules.home-manager
@@ -533,6 +536,23 @@ in {
       /usr/bin/pkill -x Orca 2>/dev/null || true
       /bin/rm -rf /Applications/Orca.app
       /bin/cp -R ${orca}/Applications/Orca.app /Applications/
+      /bin/echo "$want" > "$stamp"
+    fi
+
+    # --- Zen Browser (profile: modules/home-mac/zen-browser) ------------------
+    # The flake names the bundle "Zen Browser (Beta).app"; installed under the
+    # upstream name, which the Dock pin uses (dock.nix). SIGTERM is a clean quit
+    # for Gecko, but give it time to exit before its bundle is replaced.
+    stamp=/Applications/.zen-nix-version
+    want="${zen.version}"
+    if [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$want" ]; then
+      /usr/bin/pkill -x zen 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        /usr/bin/pgrep -x zen >/dev/null || break
+        /bin/sleep 1
+      done
+      /bin/rm -rf /Applications/Zen.app
+      /bin/cp -R "${zen}/Applications/${zen.applicationName}.app" /Applications/Zen.app
       /bin/echo "$want" > "$stamp"
     fi
 
