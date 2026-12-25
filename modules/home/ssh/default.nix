@@ -9,7 +9,8 @@
 #
 #   tower -> tower.ts...    deck -> deck.ts...     laptop -> laptop.ts...
 #   mac   -> mac.ts...      phone -> phone.ts...   vps    -> vps.ts...
-#   tablet -> root on the tablet (tablet.ts...); tabletnix -> its Nix-on-Droid user
+#   tablet -> root on the tablet; tabletnix -> its Nix-on-Droid user (both through
+#   tablet-android.ts...); tabletmesh -> root through tablet.ts...
 #
 # The non-mesh aliases (LAN, public bootstrap, reverse tunnels) stay at the
 # bottom as fallbacks.
@@ -56,23 +57,34 @@
         User = "nix-on-droid";
         Port = 8023;
       };
-      # Nix-on-Droid tablet (Lenovo TB-J706F): userspace tailscaled, its sshd
-      # is published on the mesh by `tailscale serve` on port 22. root is the
-      # Magisk-started sshd (profiles/nix-on-droid/root-ssh.nix).
+      # Nix-on-Droid tablet (Lenovo TB-J706F). It is on the tailnet twice: the
+      # Tailscale app (tablet-android) and the userspace tailscaled inside
+      # Nix-on-Droid (tablet). The second one sends to the Mac at 10 KB/s against
+      # 2 MB/s for the first (measured 2026-12-25, tower is fine with both), so
+      # the everyday aliases go through the app.
+      #
+      # root: the Magisk-started sshd (profiles/nix-on-droid/root-ssh.nix), which
+      # only listens on the tablet's loopback.
       "tablet" = {
+        HostName = "127.0.0.1";
+        User = "root";
+        Port = 8022;
+        ProxyJump = "tabletnix";
+        HostKeyAlias = "tablet.ts.marcpartensky.com";
+      };
+      # The Nix-on-Droid user, inside the app: the one to use for a switch
+      # (never as root).
+      "tabletnix" = {
+        HostName = "tablet-android.ts.marcpartensky.com";
+        User = "nix-on-droid";
+        Port = 8023;
+        HostKeyAlias = "tablet.ts.marcpartensky.com";
+      };
+      # root through the userspace tailscaled, when the Tailscale app is off.
+      "tabletmesh" = {
         HostName = "tablet.ts.marcpartensky.com";
         User = "root";
         Port = 22;
-      };
-      # Same tablet, as the Nix-on-Droid user, inside the app: the one to use for
-      # `nix-on-droid switch` (never as root). Goes through the root sshd to the
-      # app's own one (8023), so it works away from the LAN too.
-      "tabletnix" = {
-        HostName = "127.0.0.1";
-        User = "nix-on-droid";
-        Port = 8023;
-        ProxyJump = "tablet";
-        HostKeyAlias = "tablet.ts.marcpartensky.com";
       };
       # Controller, DERP, exit node and AdGuard of the mesh.
       "vps" = {
