@@ -9,7 +9,7 @@
 #
 #   tower -> tower.ts...    deck -> deck.ts...     laptop -> laptop.ts...
 #   mac   -> mac.ts...      phone -> phone.ts...   vps    -> vps.ts...
-#   tablet -> tablet.ts...  (userspace tailscaled on the Nix-on-Droid tablet)
+#   tablet -> root on the tablet (tablet.ts...); tabletnix -> its Nix-on-Droid user
 #
 # The non-mesh aliases (LAN, public bootstrap, reverse tunnels) stay at the
 # bottom as fallbacks.
@@ -63,6 +63,16 @@
         HostName = "tablet.ts.marcpartensky.com";
         User = "root";
         Port = 22;
+      };
+      # Same tablet, as the Nix-on-Droid user, inside the app: the one to use for
+      # `nix-on-droid switch` (never as root). Goes through the root sshd to the
+      # app's own one (8023), so it works away from the LAN too.
+      "tabletnix" = {
+        HostName = "127.0.0.1";
+        User = "nix-on-droid";
+        Port = 8023;
+        ProxyJump = "tablet";
+        HostKeyAlias = "tablet.ts.marcpartensky.com";
       };
       # Controller, DERP, exit node and AdGuard of the mesh.
       "vps" = {
@@ -169,6 +179,14 @@
         User = "nix-on-droid";
         Port = 2226;
         ProxyJump = "rack";
+      };
+      # Same fallback over the WebSocket tunnel (wstunnel, rack:2227).
+      "tabletws" = {
+        HostName = "localhost";
+        User = "nix-on-droid";
+        Port = 2227;
+        ProxyJump = "rack";
+        HostKeyAlias = "tablet.ts.marcpartensky.com";
       };
       # wstunnel entry point of the VPS (services/wstunnel), for networks that
       # only let 443/WSS out.
