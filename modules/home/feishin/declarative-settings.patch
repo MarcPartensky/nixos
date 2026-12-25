@@ -1,0 +1,54 @@
+diff --git a/src/preload/index.ts b/src/preload/index.ts
+index adef215..ac419c8 100644
+--- a/src/preload/index.ts
++++ b/src/preload/index.ts
+@@ -42,6 +42,12 @@ export type PreloadApi = typeof api;
+ if (process.contextIsolated) {
+     try {
+         contextBridge.exposeInMainWorld('api', api);
++
++        // Declarative configuration, set by the Nix wrapper.
++        for (const key of ['ANALYTICS_DISABLED', 'FEISHIN_SETTINGS']) {
++            const value = process.env[key];
++            if (value) contextBridge.exposeInMainWorld(key, value);
++        }
+     } catch (error) {
+         console.error(error);
+     }
+diff --git a/src/renderer/store/settings.store.ts b/src/renderer/store/settings.store.ts
+index 433c8b4..4072a66 100644
+--- a/src/renderer/store/settings.store.ts
++++ b/src/renderer/store/settings.store.ts
+@@ -2274,6 +2274,22 @@ const initialState: SettingsState = {
+     },
+ };
+ 
++// Settings owned by Nix (FEISHIN_SETTINGS, a JSON object shaped like this store).
++// Applied after the persisted state, so they win on every launch.
++const applyDeclarativeSettings = <T extends object>(state: T): T => {
++    const raw = (window as unknown as { FEISHIN_SETTINGS?: string }).FEISHIN_SETTINGS;
++    if (!raw) return state;
++
++    try {
++        return mergeWith(state, JSON.parse(raw), (_original, declared) =>
++            Array.isArray(declared) ? declared : undefined,
++        );
++    } catch (error) {
++        console.error('Invalid FEISHIN_SETTINGS', error);
++        return state;
++    }
++};
++
+ const initialStateWithEnv = mergeWith(
+     cloneDeep(initialState),
+     getEnvSettingsOverrides(),
+@@ -2436,7 +2452,8 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
+             { name: 'store_settings' },
+         ),
+         {
+-            merge: mergeOverridingColumns,
++            merge: (persistedState, currentState) =>
++                applyDeclarativeSettings(mergeOverridingColumns(persistedState, currentState)),
+             migrate(persistedState, version) {
+                 const state = persistedState as SettingsSlice;
+ 
