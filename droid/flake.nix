@@ -23,6 +23,13 @@
   inputs.unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.nix-on-droid.url = "github:nix-community/nix-on-droid/master";
 
+  # NB: datap (the tablet's sound-encrypted shell server) is a PRIVATE input and
+  # deliberately NOT declared here. A flake fetches EVERY input before evaluating
+  # ANY output, so a private input would break phone/phone2's on-device `just
+  # droid` (public github fetch, no credentials). The tablet therefore lives in
+  # the SYSTEM flake (../flake.nix, tower-only) as `nixOnDroidConfigurations.tablet`
+  # and is deployed off-device with `just droid-tablet` (build + closure push).
+
   outputs = {
     self,
     nixpkgs,
@@ -46,18 +53,10 @@
 
       # Tablet: relay 2226, sshd published by wstunnel 2227, proxies 1083/1084.
       # Also a real mesh node: userspace tailscaled (no TUN on Android),
-      # sshd on port 22 of its mesh IP via `tailscale serve`.
-      tablet = mkNod [
-        {
-          nod-access = {
-            relayPort = 2226;
-            wsSshdPort = 2227;
-            wsSocksPort = 1083;
-            wsHttpPort = 1084;
-            tailscaleUserspace = true;
-          };
-        }
-      ];
+      # sshd on port 22 of its mesh IP via `tailscale serve`. This PUBLIC
+      # variant carries NO datap (private input): the datap server is added by
+      # the system flake's own `tablet` output, deployed via `just droid-tablet`.
+      tablet = mkNod [../profiles/nix-on-droid/tablet.nix];
 
       # Second phone: relay 2228, sshd published by wstunnel 2229, proxies 1085/1086.
       phone2 = mkNod [
