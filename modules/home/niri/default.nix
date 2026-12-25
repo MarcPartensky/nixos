@@ -131,6 +131,62 @@ in {
     Install.WantedBy = ["graphical-session.target"];
   };
 
+  # A TV is read from the couch, so it needs a bigger zoom than a desk monitor
+  # of the same resolution. This watcher recognises one by the physical size it
+  # announces (EDID), whatever the machine (tower, laptop) and the connector
+  # (HDMI, or DP through a USB-C adapter), then derives the scale from its
+  # resolution to get about 1920x1080 logical, so text keeps the same apparent
+  # size: 4K -> 2, 1440p -> 1.25, 1080p -> 1 (4 in 4K is far too big for marc
+  # on his 55", 24/12/2026). The video mode is never touched. A fixed block per
+  # connector does not work: the same TV is HDMI-A-1 on tower and HDMI-A-4 on
+  # the laptop.
+  #   - 40" and more: TV.
+  #   - no usable size (projector, or EDID giving only an aspect ratio, which
+  #     reads as a few inches): TV when on HDMI.
+  #   - anything else, built-in panels included: left to niri and to the
+  #     `outputs` below. The 32S331 has its own block there.
+  # It enforces the value: to try another scale by hand, stop the unit first.
+  systemd.user.services.tv-auto-scale = {
+    Unit = {
+      Description = "Zoom TVs according to their size and resolution";
+      After = ["graphical-session.target"];
+      PartOf = ["graphical-session.target"];
+    };
+    Service = {
+      ExecStart = "${pkgs.writeShellScript "tv-auto-scale" ''
+        while :; do
+          socket=$(ls "$XDG_RUNTIME_DIR"/niri.wayland-*.sock 2>/dev/null | head -n 1)
+          if [ -n "$socket" ]; then
+            export NIRI_SOCKET=$socket
+            # Prints "<output> <scale>" for the TVs whose scale is wrong.
+            ${niriPkg}/bin/niri msg --json outputs 2>/dev/null | ${pkgs.jq}/bin/jq -r '
+              .[]
+              | select(.name | test("^(eDP|LVDS|DSI|Virtual)") | not)
+              | select(.model != "32S331")
+              | select(.current_mode != null and .logical != null)
+              | (.physical_size // [0, 0]) as $mm
+              | (($mm[0] * $mm[0] + $mm[1] * $mm[1] | sqrt) / 25.4) as $inches
+              | select($inches >= 40
+                  or ($inches < 10 and (.name | startswith("HDMI"))))
+              | .modes[.current_mode] as $m
+              | ([$m.width / 1920, $m.height / 1080] | min) as $raw
+              | ([($raw * 4 | round) / 4, 1] | max) as $scale
+              | select(.logical.scale != $scale)
+              | "\(.name) \($scale)"
+            ' | while read -r output scale; do
+              echo "$output: scale $scale"
+              ${niriPkg}/bin/niri msg output "$output" scale "$scale" > /dev/null
+            done
+          fi
+          sleep 3
+        done
+      ''}";
+      Restart = "always";
+      RestartSec = 2;
+    };
+    Install.WantedBy = ["graphical-session.target"];
+  };
+
   # Restore the brightness saved by brightness-step at login (laptop only:
   # tower has no backlight device, the script exits 0 without one). Runs
   # before niri starts; a missing state file is seeded with the value the
@@ -212,11 +268,8 @@ in {
           scale = 1.5;
         };
 
-        # Physical HDMI monitor of tower (Beyond TV 4K): scale 1 renders 3840x2160
-        # worth of pixels, UI text becomes unreadable.
-        "HDMI-A-1" = {
-          scale = 2;
-        };
+        # No entry for the TVs: their scale is computed from the screen plugged
+        # in, see systemd.user.services.tv-auto-scale.
       };
 
       prefer-no-csd = true; # no bar
