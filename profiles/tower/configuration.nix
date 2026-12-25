@@ -438,12 +438,16 @@ in {
     # Relay playback goes to the TV over HDMI (card 0 device 3,
     # "Beyond TV"), not the analog Line Out (hw:1,0).
     hardwarePlaybackDevice = "hw:0,3";
-    # SCO voice feeds the btsh hub (hfpip modem) instead of the relay
-    hfpModem.enable = true;
+    # Off since 24/12/2026: btsh.hfpip_server left ~/git/btsh/client with the
+    # Rust rewrite, so the unit crashed every 3 s.
+    hfpModem.enable = false;
     # Persistent presentation: `bt-sink autostart on` marks the state
     # dir; the bt-sink units then come up at boot (see default.nix).
     autostart = true;
   };
+  # Without the modem, bt-sink autostarts the call relay (local mic to the
+  # phone, call recording): keep it for an explicit `bt-sink on`.
+  systemd.services.bt-sink-hfp-relay.wantedBy = lib.mkForce [];
   # Earbuds-shaped PipeWire Bluetooth surface on every user session:
   # A2DP sink only with an SBC/AAC/aptX codec set (no LDAC, no A2DP
   # source), HFP AG for the btsh modem. Without this a stray session
