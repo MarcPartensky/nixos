@@ -293,6 +293,8 @@ in {
     # every OIDC client points its loginV2 there, so this one form + its
     # `zaccount_session` cookie answers for every app afterwards.
     ../../services/zitadel-account-ui
+    # Every new active ZITADEL account receives the "basic" profile by itself.
+    ../../services/basic-profile
     # single-node k3s, WITHOUT Rancher (2026-11-20): the Rancher chart, its
     # themed nginx front and its Pangolin resource were removed from
     # services/k3s/default.nix. Measurement before removal: 1.5 core continuously
@@ -712,6 +714,7 @@ in {
   # Login UI of ZITADEL: enabled last so the Pangolin resource (newt
   # blueprint) and the token-file path are in place at the same activation.
   services.zitadelAccountUi.enable = true;
+  services.basicProfile.enable = true;
 
   # Paperclip (paperclip.marcpartensky.com): self-hosted orchestration of AI
   # agents, the app from NetworkChuck's video. Official ghcr image pulled by
