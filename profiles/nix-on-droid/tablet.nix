@@ -69,6 +69,26 @@
         url = "https://capi.intra.marcpartensky.com/app/capi.apk";
         sha256 = "a4397c459ca9d8ed3672e7b1c4ed9732834bf15f136a326862f5623bf0172c0f";
       }
+      # microG: free stand-in for Google Play services, for the apps that refuse
+      # to start without them. LineageOS lets it pass for Google by itself, but
+      # only when signed by microg.org. Take both files from the same release:
+      # https://github.com/microg/GmsCore/releases
+      # After a fresh install, open microG Settings > Self-Check to exempt it from
+      # battery optimization; the Google account is added there by hand.
+      {
+        package = "com.google.android.gms";
+        versionCode = 252432038; # 0.3.19
+        url = "https://github.com/microg/GmsCore/releases/download/v0.3.19.252432/com.google.android.gms-252432038.apk";
+        sha256 = "9538d04e2a9dec0d4bc6bf1fdc6f10fa1d538633b5c2bef828f4225ab3fe2390";
+      }
+      {
+        # microG Companion, in the place of the Play Store (it is not a store).
+        # Fails to install over Google's own: uninstall that one first.
+        package = "com.android.vending";
+        versionCode = 85222538; # 0.3.19
+        url = "https://github.com/microg/GmsCore/releases/download/v0.3.19.252432/com.android.vending-85222538.apk";
+        sha256 = "8d4cd000ea32321e6a26f5aa81781d38f9a245420a46061122564b7d284fc82e";
+      }
     ];
   };
 
