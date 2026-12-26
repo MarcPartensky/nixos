@@ -9,12 +9,18 @@
 # wrapper, so every game launched from the session must go through
 # `nvidia-offload`, otherwise it silently lands on the iGPU.
 {pkgs, lib, ...}: {
+  imports = [../../modules/nixos/steam-external];
+
   # Steam: the licence follows the ACCOUNT, so the copy already owned on the
   # Deck installs here too. localNetworkGameTransfers lets the Deck serve the
   # ~60 GB over the LAN instead of re-downloading them from the internet.
   programs.steam = {
     enable = true;
     localNetworkGameTransfers.openFirewall = true;
+    # Games of a plugged SSD, played from it (see the module).
+    externalLibraries.enable = true;
+    # Fallback for the games Valve's Proton does not run well.
+    extraCompatPackages = [pkgs.proton-ge-bin];
   };
 
   # Sunshine, the stream host: a USER service bound to graphical-session.target,

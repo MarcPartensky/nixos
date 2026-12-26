@@ -440,6 +440,11 @@
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
+      # Only that SSD: another drive can carry the same "exfat" label (the one
+      # with the Steam games does), and it must stay mounted.
+      ExecCondition = pkgs.writeShellScript "is-the-models-ssd" ''
+        [ "$(${pkgs.util-linux}/bin/findmnt -no UUID /run/media/marc/exfat)" = "EFFF-FBB3" ]
+      '';
       ExecStart = "${pkgs.util-linux}/bin/umount -l /run/media/marc/exfat";
     };
   };
