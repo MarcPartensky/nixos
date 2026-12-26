@@ -6,13 +6,6 @@
   ...
 }: {
   # ---------------------------------------------------------------------------
-  # ACME SECRETS (certificate) - injected into /etc/stalwart/ for the stalwart module
-  # ---------------------------------------------------------------------------
-  environment.etc = {
-    "stalwart/acme-secret".text = config.sops.secrets."stalwart/acme".path;
-  };
-
-  # ---------------------------------------------------------------------------
   # SECRETS SOPS
   # ---------------------------------------------------------------------------
   sops.secrets = {
@@ -160,7 +153,7 @@
         ];
         provider = "cloudflare";
         # References the systemd credential injected above
-        secret = "%{file:/etc/stalwart/acme-secret}%";
+        secret = "%{file:/run/credentials/stalwart.service/acme-secret}%";
       };
 
       session.auth = {
