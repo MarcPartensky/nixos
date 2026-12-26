@@ -24,6 +24,27 @@
  * feishin.marcpartensky.com is the ONLY authentication left. Never turn it off.
  */
 "use strict";
+// Android's WebView (the Capi app) has no Media Session API. The Feishin bundle
+// reads navigator.mediaSession at load time and calls setActionHandler on it
+// without a check, so the whole app crashed there and left an empty black page.
+// Give it an inert stand-in; real browsers keep their own. Must stay above the
+// autologin below, which returns early on most visits.
+(function () {
+    if (!navigator.mediaSession) {
+        Object.defineProperty(navigator, "mediaSession", {
+            configurable: true,
+            value: {
+                metadata: null,
+                playbackState: "none",
+                setActionHandler: function () {},
+                setPositionState: function () {}
+            }
+        });
+    }
+    if (!window.MediaMetadata) {
+        window.MediaMetadata = function (init) { Object.assign(this, init); };
+    }
+})();
 (function () {
     var USER = "${APP_USER}";
     var PASS = "${APP_PASSWORD}";
